@@ -10,11 +10,15 @@
             {% if f.thumb_uid and f.telegramId %}
             {# 全尺寸缩略图（320px 级，经 bridge /preview 代理 + 浏览器私有缓存一天）；
                chat/msg 供 /preview 在缩略图未就绪时经 GetMessage 定位补下载 #}
-            <img src="/preview/{{ f.telegramId }}/{{ f.thumb_uid }}?chat={{ f.chatId }}&amp;msg={{ f.messageId }}{% if f.thumb_heal %}&amp;heal=1{% endif %}"
+            {# t-bg / t-fg 两层：上层整帧 contain（全图不裁），下层同图模糊铺底填留白。
+               两层同一个 URL，浏览器只回源一次（/preview 带 private max-age=86400）。 #}
+            <img class="t-bg" src="/preview/{{ f.telegramId }}/{{ f.thumb_uid }}?chat={{ f.chatId }}&amp;msg={{ f.messageId }}{% if f.thumb_heal %}&amp;heal=1{% endif %}"
+                 alt="" aria-hidden="true" loading="lazy" decoding="async">
+            <img class="t-fg" src="/preview/{{ f.telegramId }}/{{ f.thumb_uid }}?chat={{ f.chatId }}&amp;msg={{ f.messageId }}{% if f.thumb_heal %}&amp;heal=1{% endif %}"
                  alt="{{ f.filename }}" loading="lazy" decoding="async">
             {% elif f.thumb %}
             {# 兜底：无 thumbnailUniqueId 时退回 minithumbnail（40px 级，模糊但聊胜于无） #}
-            <img src="data:image/jpeg;base64,{{ f.thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
+            <img class="t-fg" src="data:image/jpeg;base64,{{ f.thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
             {% else %}
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
             <span class="t-ext">{{ (f.filename.rsplit('.', 1)[-1] if '.' in f.filename else '文件') | upper }}</span>

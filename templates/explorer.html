@@ -2320,7 +2320,9 @@ window.__explorerRootSearch = async function (comp, immediate) {
             </label>
             <div class="t-img">
               {% if f.thumb %}
-                <img src="{{ f.thumb }}" alt="{{ f.name }}" loading="lazy" decoding="async">
+                {# t-bg / t-fg 两层：整帧 contain（全图不裁）+ 同图模糊铺底（填留白），同一 URL 只回源一次 #}
+                <img class="t-bg" src="{{ f.thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+                <img class="t-fg" src="{{ f.thumb }}" alt="{{ f.name }}" loading="lazy" decoding="async">
               {% else %}
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                   {% if f.is_video %}<use href="#ic-play"/>{% else %}<use href="#ic-file"/>{% endif %}

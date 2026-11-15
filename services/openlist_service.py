@@ -232,6 +232,35 @@ async def _openlist_relocate_after_rename(token: str, remote_path: str,
         return new_path
     if len(cands) > 1:
         log.info("改名重定位：同目录有 %d 个同大小文件，无法唯一确定，放弃", len(cands))
+
+    # 同目录里没有 —— 说明不只是改名，而是**被整理进了子文件夹**。
+    # 从最近的祖先目录起逐级向上，用递归索引在子树里找（索引覆盖整棵子树，
+    # 所以最深的那个祖先就足够；更上层只在缓存里顺手查一下，不阻塞）。
+    want = {old_name}
+    anc = parent
+    hops = 0
+    while anc and anc != "/" and hops < 3:
+        try:
+            idx = await _openlist_tree_index(anc, want, block=(hops == 0),
+                                             timeout=20)
+        except Exception as e:  # noqa: BLE001
+            log.debug("子目录重定位：索引不可用 %s: %s", anc, e)
+            idx = None
+        hit = _openlist_tree_locate(idx, old_name, size)
+        if hit:
+            log.info("子目录重定位：%s -> %s（名字唯一命中）", remote_path, hit)
+            return hit
+        if idx and size > 0:
+            # 连名字都改了：只能靠「整棵子树里唯一同大小」认人
+            same = [p for p in (idx.get("by_size", {}).get(size) or []) if p != remote_path]
+            if len(same) == 1:
+                log.info("子目录重定位：%s -> %s（子树内同大小唯一匹配）", remote_path, same[0])
+                return same[0]
+        nxt = posixpath.dirname(anc)
+        if not nxt or nxt == anc:
+            break
+        anc = nxt
+        hops += 1
     return None
 
 
@@ -417,6 +446,231 @@ async def _openlist_list_all(token: str, path: str, per_page: int = _OPENLIST_LI
         seen.add(key)
         deduped.append(it)
     return 200, deduped, ""
+
+
+# ---------------------------------------------------------------------
+# 归档目录递归索引 —— 容忍 OpenList 侧把文件整理进任意层子文件夹
+# ---------------------------------------------------------------------
+# 线上场景：用户把归档目录 /onedrive/yello 下的 500 多个视频按名字整理成
+#   /onedrive/yello/悠悠/悠悠.mp4
+#   /onedrive/yello/>100/xxx.mp4
+# …然后归档记录里的 remote_path 还停在整理前的扁平路径。云端归档页只列
+# **父目录一层**，于是 501 张卡片全部被判成「云端失效」——文件其实好端端
+# 躺在子目录里，只是没人去树里找。
+#
+# 这里按根目录建一份递归索引（文件名 → 路径列表、字节数 → 路径列表），
+# 供云端归档页 / 取回链路把「被移动过」的文件重新定位。索引按 TTL 缓存、
+# 后台单飞构建；构建支持「只找这几个名字」，命中即收工，避免为定位几个
+# 文件把整棵树爬穿。
+_OPENLIST_TREE_TTL = float(os.environ.get("BRIDGE_OPENLIST_TREE_TTL", "180"))
+_OPENLIST_TREE_MAX_DEPTH = int(os.environ.get("BRIDGE_OPENLIST_TREE_MAX_DEPTH", "8"))
+_OPENLIST_TREE_MAX_DIRS = int(os.environ.get("BRIDGE_OPENLIST_TREE_MAX_DIRS", "300"))
+_OPENLIST_TREE_CONCURRENCY = int(os.environ.get("BRIDGE_OPENLIST_TREE_CONCURRENCY", "6"))
+_OPENLIST_TREE_TIMEOUT = float(os.environ.get("BRIDGE_OPENLIST_TREE_TIMEOUT", "45"))
+
+# root -> {"by_name", "by_size", "files", "complete", "ok", "dirs", "ts"}
+_OPENLIST_TREE: Dict[str, Dict[str, Any]] = {}
+_OPENLIST_TREE_INFLIGHT: Dict[str, Any] = {}
+
+
+def _tree_norm_root(root: str) -> str:
+    """归一化索引根目录：/onedrive/yello、onedrive/yello/ 都收敛成一个键。"""
+    raw = str(root or "").strip().replace("\\", "/").lstrip("/")
+    if not raw or raw == ".":
+        return "/"
+    norm = posixpath.normpath("/" + raw)
+    return norm if norm.startswith("/") else "/" + norm
+
+
+async def _openlist_tree_build(token: str, root: str,
+                               wanted: Optional[set] = None) -> Dict[str, Any]:
+    """递归遍历 root 建索引。返回的 complete=True 才允许推导「这棵树里没有它」。
+
+    wanted 非空时只关心这些文件名：全部命中就提前收工（complete 置 False，
+    因为没爬完），这样「文件就在第一层子目录里」的常见情形只需 1~2 次列目录。
+    """
+    root = _tree_norm_root(root)
+    idx: Dict[str, Any] = {"root": root, "by_name": {}, "by_size": {}, "files": {},
+                           "dirs": 0, "ok": True, "complete": False, "ts": time.monotonic()}
+    if not token:
+        try:
+            token = await _openlist_token()
+        except Exception as e:  # noqa: BLE001
+            log.debug("递归索引：取 OpenList 令牌失败 %s", e)
+            idx["ok"] = False
+            idx["ts"] = 0.0
+            return idx
+
+    want = {str(w) for w in (wanted or ()) if w}
+    found: set = set()
+    sem = asyncio.Semaphore(max(1, _OPENLIST_TREE_CONCURRENCY))
+    frontier: List[Tuple[str, int]] = [(root, 0)]
+    visited = 0
+    truncated = False
+    early = False
+
+    async def _list_dir(d: str):
+        async with sem:
+            return await _openlist_list_all(token, d)
+
+    while frontier:
+        wave = frontier
+        frontier = []
+        results = await asyncio.gather(*[_list_dir(d) for d, _ in wave],
+                                       return_exceptions=True)
+        for (d, depth), res in zip(wave, results):
+            visited += 1
+            if isinstance(res, BaseException):
+                idx["ok"] = False
+                continue
+            code, content, _msg = res
+            if code in (401, 403):
+                # 令牌失效：这份索引不可信，且继续爬只会刷 401
+                idx["ok"] = False
+                idx["auth"] = True
+                frontier = []
+                break
+            if code != 200:
+                idx["ok"] = False
+                continue
+            for c in content:
+                if not isinstance(c, dict):
+                    continue
+                name = str(c.get("name") or "")
+                if not name:
+                    continue
+                full = (d.rstrip("/") + "/" + name) if d != "/" else "/" + name
+                if c.get("is_dir"):
+                    if depth + 1 > _OPENLIST_TREE_MAX_DEPTH:
+                        truncated = True
+                    elif visited + len(frontier) >= _OPENLIST_TREE_MAX_DIRS:
+                        # 目录数超预算：标记不完整，绝不用这份索引下「不存在」结论
+                        truncated = True
+                    else:
+                        frontier.append((full, depth + 1))
+                    continue
+                try:
+                    size = int(c.get("size") or 0)
+                except (TypeError, ValueError):
+                    size = 0
+                idx["by_name"].setdefault(name, []).append(full)
+                if size > 0:
+                    idx["by_size"].setdefault(size, []).append(full)
+                idx["files"][full] = size
+                if want and name in want:
+                    found.add(name)
+        if want and want.issubset(found):
+            early = True
+            break
+
+    idx["dirs"] = visited
+    idx["complete"] = bool(idx["ok"]) and not early and not truncated and not frontier
+    return idx
+
+
+def _openlist_tree_locate(idx: Optional[Dict[str, Any]], name: str,
+                          size: int = 0) -> Optional[str]:
+    """在索引里定位文件：同名唯一 / 同名同大小唯一 / 同大小唯一，才给结论。"""
+    if not idx:
+        return None
+    name = str(name or "")
+    if not name:
+        return None
+    try:
+        size = int(size or 0)
+    except (TypeError, ValueError):
+        size = 0
+    cands = list(idx.get("by_name", {}).get(name) or [])
+    if len(cands) == 1:
+        return cands[0]
+    if len(cands) > 1:
+        # 同名多份（整理出多套同名文件）：只有大小也唯一的那个才敢认
+        if size > 0:
+            exact = [p for p in cands if int(idx.get("files", {}).get(p) or 0) == size]
+            if len(exact) == 1:
+                return exact[0]
+        return None
+    if size > 0:
+        same = list(idx.get("by_size", {}).get(size) or [])
+        if len(same) == 1:
+            return same[0]
+    return None
+
+
+async def _openlist_tree_refresh(root: str, wanted: Optional[set] = None) -> Dict[str, Any]:
+    """重建一份索引并写进缓存（单飞入口，失败也缓存一个 ok=False 的空索引）。"""
+    root = _tree_norm_root(root)
+    idx: Dict[str, Any]
+    try:
+        token = await _openlist_token()
+        idx = await asyncio.wait_for(
+            _openlist_tree_build(token, root, wanted), timeout=_OPENLIST_TREE_TIMEOUT)
+    except Exception as e:  # noqa: BLE001
+        log.debug("递归索引构建失败(%s): %s", root, e)
+        idx = {"root": root, "by_name": {}, "by_size": {}, "files": {},
+               "dirs": 0, "ok": False, "complete": False, "ts": time.monotonic()}
+    _OPENLIST_TREE[root] = idx
+    _OPENLIST_TREE_INFLIGHT.pop(root, None)
+    return idx
+
+
+def _openlist_tree_spawn(root: str, wanted: Optional[set] = None) -> None:
+    """后台重建索引；同根目录同时只跑一个（单飞）。"""
+    root = _tree_norm_root(root)
+    task = _OPENLIST_TREE_INFLIGHT.get(root)
+    if task is not None and not task.done():
+        return
+    task = asyncio.create_task(_openlist_tree_refresh(root, wanted))
+
+    def _swallow(fut):
+        try:
+            fut.exception()
+        except Exception:  # noqa: BLE001
+            pass
+
+    task.add_done_callback(_swallow)
+    _OPENLIST_TREE_INFLIGHT[root] = task
+
+
+def _openlist_tree_get(root: str) -> Optional[Dict[str, Any]]:
+    """取缓存索引（不判新鲜度）。"""
+    return _OPENLIST_TREE.get(_tree_norm_root(root))
+
+
+def _openlist_tree_fresh(root: str) -> bool:
+    idx = _openlist_tree_get(root)
+    if not idx:
+        return False
+    return (time.monotonic() - float(idx.get("ts") or 0.0)) < _OPENLIST_TREE_TTL
+
+
+async def _openlist_tree_index(root: str, wanted: Optional[set] = None,
+                              block: bool = False,
+                              timeout: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """拿根目录的递归索引。
+
+    block=True  —— 等这一轮构建跑完（清理失效、取回这类「要真相」的调用方）；
+    block=False —— 立刻返回手里最新的一份（哪怕过期），过期就丢后台刷新，
+                   一次索引都没有时给 50ms 极短窗口，拿不到就转后台。
+    """
+    root = _tree_norm_root(root)
+    idx = _OPENLIST_TREE.get(root)
+    if idx is not None and (time.monotonic() - float(idx.get("ts") or 0.0)) < _OPENLIST_TREE_TTL:
+        return idx
+    if block:
+        try:
+            return await asyncio.wait_for(_openlist_tree_refresh(root, wanted),
+                                          timeout=timeout or _OPENLIST_TREE_TIMEOUT)
+        except Exception:  # noqa: BLE001
+            return _OPENLIST_TREE.get(root)
+    if idx is None:
+        try:
+            return await asyncio.wait_for(_openlist_tree_refresh(root, wanted), timeout=0.05)
+        except Exception:  # noqa: BLE001
+            _openlist_tree_spawn(root, wanted)
+            return _OPENLIST_TREE.get(root)
+    _openlist_tree_spawn(root, wanted)
+    return idx
 
 
 async def _openlist_stat(token: str, remote_path: str) -> Optional[Dict[str, Any]]:
