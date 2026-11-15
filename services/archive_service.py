@@ -27,6 +27,7 @@ from core.logging import log, LOG_STORE
 from services.openlist_service import (
     _openlist_token, _openlist_relogin, _openlist_mkdir_tree, _openlist_put_once, _openlist_ready, _openlist_direct_url, _openlist_client, _openlist_env, _OpenListAuthErr, _openlist_stat,
     _openlist_stat_ex, _openlist_verify_size, _openlist_list_all,
+    _openlist_tree_index, _openlist_tree_locate, _openlist_tree_spawn,
     STAT_OK, STAT_MISSING, STAT_UNKNOWN,
 )
 from services.notification_service import notify_archive_success, notify_archive_failed
@@ -318,6 +319,12 @@ _REMOTE_DIR_LIST_CACHE: Dict[str, Tuple[float, int, set, List[Dict[str, Any]]]] 
 # 冷时 10s），整页被它堵住；而这份数据只用来给卡片打「云端在存 / 已失效」角标。
 # 现在：永远先用手里最新快照渲染（哪怕过期），过期了在后台刷新，下一次访问即新值。
 _CLOUD_VERIFY_TTL = 90.0
+# 单次渲染最多发几路「目录快照后台刷新」。归档目录被整理成几十个子目录后，
+# 每个子目录都要单独列一次；不设上限就是一次几十个并发打到 OpenList。
+_CLOUD_VERIFY_SPAWN_CAP = 12
+# 刚归档完的文件在目录快照里可能还没刷新出来（上传完成不失效快照、TTL 90s）。
+# 这个宽限期内一律按「核验中」显示，不判云端失效。
+_CLOUD_FRESH_GRACE = 300.0
 _CLOUD_VERIFY_CACHE: Dict[str, Dict[str, Any]] = {}      # dir -> {names, files, ts}
 _CLOUD_VERIFY_INFLIGHT: Dict[str, Any] = {}              # dir -> asyncio.Task（单飞）
 
@@ -422,6 +429,155 @@ async def _raw_files_map(sync: bool = False) -> Dict[str, Dict[str, Any]]:
     return dict(_RAW_FILES_CACHE)
 
 
+def _cloud_drive_of(remote_path: str) -> str:
+    """归档文件属于哪个网盘（路径第一段）。路径被重定位后要跟着重算。"""
+    rp = str(remote_path or "").strip()
+    if not rp:
+        return "默认网盘"
+    body = rp.strip("/")
+    return body.split("/")[0] if "/" in body else "默认网盘"
+
+
+def _apply_cloud_relocation(row: Dict[str, Any], new_path: str) -> None:
+    """把重定位结果写进行与归档记录（内存），按钮 URL / 状态一并刷新。"""
+    new_path = str(new_path or "")
+    if not new_path:
+        return
+    name = posixpath.basename(new_path)
+    new_dir = posixpath.dirname(new_path)
+    job = _ARCHIVE_JOBS.get(str(row.get("id") or ""))
+    if job is not None:
+        job["remote_path"] = new_path
+        job["remote_dir"] = new_dir
+        job["filename"] = name
+    url = _openlist_direct_url(new_path)
+    row.update({
+        "filename": name,
+        "remote_dir": new_dir,
+        "remoteDir": new_dir,
+        "remote_path": new_path,
+        "remotePath": new_path,
+        "cloud_path": new_path,
+        "cloudPath": new_path,
+        "drive": _cloud_drive_of(new_path),
+        "status": "archived",
+        "exists": True,
+        "verifyPending": False,
+        "openlist_url": url,
+        "directUrl": url,
+        "openlistUrl": url,
+    })
+
+
+async def _heal_cloud_rows(missing_rows: List[Dict[str, Any]],
+                          remote_files_by_dir: Dict[str, List[Dict[str, Any]]],
+                          sync_mode: bool = False) -> None:
+    """把「被改名 / 被整理进子文件夹」的归档记录重新定位并回写。
+
+    两步由近及远：
+      ① 同目录按「相同大小唯一」匹配 —— 只改名没挪窝，用已有快照，零额外请求；
+      ② 递归索引按「子树内名字唯一 / 同大小唯一」匹配 —— 被整理进任意层子目录。
+    只有**唯一命中**才回写；多匹配、无匹配一律保持原状。
+    收尾：整棵子树都爬完（complete）才允许维持「真缺失」，否则改成「核验中」——
+    云端归档页宁可晚一轮给结论，也不能把 500 张好卡刷成红色「云端失效」。
+    """
+    if not missing_rows:
+        return
+    pending: List[Dict[str, Any]] = []
+    healed = False
+
+    # ---- ① 同目录（只改名）----
+    for row in missing_rows:
+        r_dir = str(row.get("remote_dir") or "")
+        r_size = int(row.get("sizeBytes") or 0)
+        new_path = None
+        if r_size > 0 and r_dir in remote_files_by_dir:
+            old_name = posixpath.basename(str(row.get("remote_path") or ""))
+            cands = [str(c.get("name") or "") for c in remote_files_by_dir[r_dir]
+                     if int(c.get("size") or 0) == r_size
+                     and str(c.get("name") or "") != old_name]
+            if len(cands) == 1:
+                new_path = posixpath.join(r_dir, cands[0])
+        if new_path:
+            _apply_cloud_relocation(row, new_path)
+            healed = True
+        else:
+            pending.append(row)
+    if not pending:
+        if healed:
+            _archive_save_quiet()
+        return
+
+    # ---- ② 递归索引（被整理进子文件夹）----
+    roots: List[str] = []
+    try:
+        default_dir = str(_archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or "")) or "")
+    except Exception:  # noqa: BLE001
+        default_dir = ""
+    for cand in [default_dir] + [str(r.get("remote_dir") or "") for r in pending]:
+        cand = str(cand or "").strip()
+        if cand and cand not in roots:
+            roots.append(cand)
+    roots = roots[:4]
+    wanted = {str(r.get("filename") or "") for r in pending if r.get("filename")}
+    idx_map: Dict[str, Any] = {}
+    for root in roots:
+        try:
+            idx_map[root] = await _openlist_tree_index(
+                root, wanted, block=bool(sync_mode),
+                # 阻塞通道（清理失效这类不可逆操作）也只等这么久：真等不到
+                # 就退化为「核验中」，绝不把超时当成「文件不存在」。
+                timeout=(20.0 if sync_mode else None))
+        except Exception as e:  # noqa: BLE001
+            log.debug("云端重定位：递归索引不可用(%s): %s", root, e)
+            idx_map[root] = None
+
+    unresolved: List[Dict[str, Any]] = []
+    for row in pending:
+        r_size = int(row.get("sizeBytes") or 0)
+        name = str(row.get("filename") or "")
+        hit = None
+        for root in roots:
+            hit = _openlist_tree_locate(idx_map.get(root), name, r_size)
+            if hit:
+                break
+        if hit and hit != str(row.get("remote_path") or ""):
+            _apply_cloud_relocation(row, hit)
+            healed = True
+        else:
+            unresolved.append(row)
+
+    # ---- ③ 没定位到的：整棵子树爬完才算真缺失 ----
+    for row in unresolved:
+        authoritative = False
+        for root in roots:
+            idx = idx_map.get(root)
+            if idx and idx.get("ok") and idx.get("complete"):
+                authoritative = True
+                break
+        if not authoritative:
+            row["status"] = "archived"
+            row["exists"] = True
+            row["verifyPending"] = True
+
+    if unresolved and wanted:
+        # 这批名字还没全命中过：让后台再爬一轮（命中即收工，爬完就完整）
+        for root in roots:
+            idx = idx_map.get(root)
+            if not (idx and idx.get("complete")):
+                _openlist_tree_spawn(root, wanted)
+    if healed:
+        _archive_save_quiet()
+
+
+def _archive_save_quiet() -> None:
+    """落盘失败不能影响页面渲染（只影响下一次自愈的起点）。"""
+    try:
+        _archive_save()
+    except Exception as e:  # noqa: BLE001
+        log.debug("归档记录落盘失败: %s", e)
+
+
 async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
     """云端归档行。
 
@@ -449,6 +605,7 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
     if check_remote:
         dirs = sorted({str(j.get("remote_dir") or "") for j in rows if j.get("remote_dir")})
         now_m = time.monotonic()
+        spawned = 0
         for d in dirs:
             snap = _CLOUD_VERIFY_CACHE.get(d)
             fresh = bool(snap) and (now_m - float(snap.get("ts") or 0.0)) < _CLOUD_VERIFY_TTL
@@ -456,9 +613,13 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
                 if sync_mode:
                     await _cloud_verify_remote_dir(d)
                     snap = _CLOUD_VERIFY_CACHE.get(d)
-                else:
-                    # 常态：立刻用旧快照渲染，刷新丢到后台（下一次访问就是新结果）
+                elif spawned < _CLOUD_VERIFY_SPAWN_CAP:
+                    # 常态：立刻用旧快照渲染，刷新丢到后台（下一次访问就是新结果）。
+                    # 目录可能被整理成几十个子目录（每个都要单独列一次），这里按
+                    # 单次请求上限发车，剩下的下一轮继续 —— 不给 OpenList 一次几十
+                    # 个并发请求，也不让页面为了凑齐快照干等。
                     _cloud_verify_spawn(d)
+                    spawned += 1
             if snap:
                 remote_names[d] = snap["names"]
                 remote_files_by_dir[d] = snap["files"]
@@ -475,11 +636,18 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
         exists = True
         if check_remote and rd in remote_names:
             exists = fn in remote_names[rd]
-        drive = (rp.strip("/").split("/")[0] if "/" in rp.strip("/") else "默认网盘") if rp else "默认网盘"
+        drive = _cloud_drive_of(rp)
         status = "archived"
         if d_name := str(j.get("remote_dir") or ""):
-            if d_name in remote_names:
-                status = "archived" if fn in remote_names[d_name] else "missing"
+            if d_name in remote_names and fn not in remote_names[d_name]:
+                # 快照里没有：刚归档完的给一段宽限期（快照本身有 90s TTL），
+                # 别让「刚传完」显示成「云端失效」。
+                _stamp = float(j.get("archived_at") or j.get("created_at") or 0.0)
+                if _stamp and (time.time() - _stamp) < _CLOUD_FRESH_GRACE:
+                    pending_dirs.add(d_name)
+                    exists = True
+                else:
+                    status = "missing"
         # 同一行内 _fmt_time / _openlist_direct_url 各被调用 2~3 次填同值别名键
         # （archived_time/archivedAt、openlist_url/directUrl/openlistUrl）。
         # 实测 50 行归档 → _openlist_direct_url 被调用 150 次（应为 50）。
@@ -518,64 +686,21 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
             "localPath": j.get("local_path") or "",
         })
 
-    # ---------------- 改名自愈 ----------------
-    # 用户在 OpenList 网页里改过文件名 -> 记录里的 remote_path 失效，
-    # status 判为 missing、OpenList 按钮回落首页、取回失败。
-    # 这里对 missing 行尝试按"同目录 + 相同文件大小"重定位；唯一匹配则回写
-    # 记录（内存 + 落盘），按钮 URL 与状态同步刷新。多匹配/无匹配保持 missing
-    # —— 宁可如实失败也不静默指错文件。
+    # ---------------- 云端重定位自愈（改名 / 被整理进子目录） ----------------
+    # 两种历史演变都会让归档记录里的 remote_path 失效：
+    #   ① 用户在 OpenList 里改了文件名 —— 同目录还在，名字变了；
+    #   ② 用户把归档目录整理成多层子文件夹 —— 名字多半没变，目录变了
+    #      （线上真实发生：yello 下 500+ 个视频被整理成 yello/悠悠/悠悠.mp4、
+    #        yello/>100/xxx.mp4，云端归档页却只列父目录一层，501 张卡片全部
+    #        被判成「云端失效」）。
+    # 由近及远两步定位：同目录按「相同大小唯一」→ 递归索引按「子树内唯一」。
+    # 只有唯一命中才回写记录；多匹配/无匹配保持原状 —— 宁可如实失败也不静默
+    # 指错文件。
     if status_missing := [r for r in out if r.get("status") == "missing" and r.get("remote_path")]:
         try:
-            from services.openlist_service import _openlist_relocate_after_rename
-            _tok = ""
-            try:
-                _tok = await _openlist_token()
-            except Exception:  # noqa: BLE001
-                _tok = ""
-            if _tok:
-                saved_dirty = False
-                for row in status_missing:
-                    r_dir = str(row.get("remote_dir") or "")
-                    r_size = int(row.get("sizeBytes") or 0)
-                    new_path = None
-                    if r_dir in remote_files_by_dir:
-                        if r_size > 0:
-                            old_name = posixpath.basename(str(row["remote_path"]))
-                            cands = [
-                                str(c.get("name") or "")
-                                for c in remote_files_by_dir[r_dir]
-                                if int(c.get("size") or 0) == r_size and str(c.get("name") or "") != old_name
-                            ]
-                            if len(cands) == 1:
-                                new_path = posixpath.join(r_dir, cands[0])
-                    else:
-                        new_path = await _openlist_relocate_after_rename(
-                            _tok, str(row["remote_path"]), r_size)
-                    if new_path:
-                        rid = str(row.get("id") or "")
-                        job = _ARCHIVE_JOBS.get(rid)
-                        if job is not None:
-                            job["remote_path"] = new_path
-                            job["filename"] = posixpath.basename(new_path)
-                            saved_dirty = True
-                        row["remote_path"] = new_path
-                        row["remotePath"] = new_path
-                        row["cloud_path"] = new_path
-                        row["cloudPath"] = new_path
-                        row["filename"] = posixpath.basename(new_path)
-                        row["status"] = "archived"
-                        row["exists"] = True
-                        _url2 = _openlist_direct_url(new_path)
-                        row["openlist_url"] = _url2
-                        row["directUrl"] = _url2
-                        row["openlistUrl"] = _url2
-                if saved_dirty:
-                    try:
-                        _archive_save()
-                    except Exception:  # noqa: BLE001
-                        pass
+            await _heal_cloud_rows(status_missing, remote_files_by_dir, sync_mode)
         except Exception as e:  # noqa: BLE001
-            log.debug("改名自愈批处理跳过: %s", e)
+            log.debug("云端重定位批处理跳过: %s", e)
 
     # 卡片化联查（历史缺陷：云端页旧表格只有文件维度字段，缩略图/消息定位
     # 存放在 TG 任务记录里，模板拿不到，卡片化后无图可显）。
@@ -1013,21 +1138,47 @@ async def _auto_archive_sweep_impl() -> int:
             # unverified：上传已成功、只差云端大小确认。绝不能在这里重新入队——
             # worker 第一步就是覆盖上传，会把几个 GB 白传一遍。它由
             # _archive_resume_pending 的核验-only 复查路径负责推进。
-            if st in ("queued", "uploading", "done", "cancelled", "unverified"):
+            if st == "done":
+                # 「这个 uid 归档过」不等于「磁盘上这份已经归档」：
+                # 归档完成后用户又下载了同一个文件（uniqueId 不变），旧记录
+                # 仍是 done，旧逻辑在这里无条件 continue → 新副本永远不上传、
+                # 永远不清理（线上 2026-11-02 重新下载的三份 1.3GB 即如此）。
+                # 判据只看大小：与云端已归档副本一致 → 磁盘上就是那份，交给
+                # _archive_reconcile_local_cleanup 删；不一致 → 新副本，重新归档。
+                lp_done = _resolve_host_local_path(t.get("local_path"))
+                size_done = _local_file_size(lp_done) if lp_done else 0
+                if size_done <= 0:
+                    continue
+                if latest.get("reconcile_needs_reupload"):
+                    # 对账已确认云端副本不见了（同尺寸但 fs/get 明确 missing），
+                    # 本地这份是唯一副本，必须重新归档。
+                    attempts = 0
+                elif size_done == int(latest.get("remote_size") or 0):
+                    # 同尺寸 → 磁盘上就是已归档那份（或它的同内容重下副本），
+                    # 交给 _archive_reconcile_local_cleanup 核验并清理，别重传。
+                    continue
+                elif int(latest.get("remote_size") or 0) <= 0:
+                    # 云端大小没记录（历史/手工记录）：无法证明本地是新副本，
+                    # 按「已归档」处理，宁可不重传也不重复占用带宽。
+                    continue
+                else:
+                    attempts = 0
+            elif st in ("queued", "uploading", "cancelled", "unverified"):
                 continue
-            attempts = int(latest.get("auto_attempts") or 0)
-            # 永久性失败（本地源文件已丢失等）不再自动重试：重扫一轮也注定再失败一次，
-            # 既白耗 I/O，又会让失败列表越来越长。用户重新下载后会产生新的 job。
-            if not _is_retryable_archive_error(str(latest.get("error") or "")):
-                continue
-            if attempts >= _AUTO_ARCHIVE_MAX_ATTEMPTS:
-                continue
-            # 指数退避：旧实现没有退避，30s 一轮的 sweep 会立刻把失败任务重新入队，
-            # 三次尝试在一两分钟内烧完（实测 4 条「云端核验未完成」就是这样被反复
-            # 重传、又反复撞上 OpenList 探测慢窗口），最后只能由用户手动点重试。
-            # 现在每次失败后的等待时间是 30s → 2min → 8min，给云端和网盘一个冷却期。
-            if not _archive_retry_due(latest, attempts):
-                continue
+            else:
+                attempts = int(latest.get("auto_attempts") or 0)
+                # 永久性失败（本地源文件已丢失等）不再自动重试：重扫一轮也注定再失败一次，
+                # 既白耗 I/O，又会让失败列表越来越长。用户重新下载后会产生新的 job。
+                if not _is_retryable_archive_error(str(latest.get("error") or "")):
+                    continue
+                if attempts >= _AUTO_ARCHIVE_MAX_ATTEMPTS:
+                    continue
+                # 指数退避：旧实现没有退避，30s 一轮的 sweep 会立刻把失败任务重新入队，
+                # 三次尝试在一两分钟内烧完（实测 4 条「云端核验未完成」就是这样被反复
+                # 重传、又反复撞上 OpenList 探测慢窗口），最后只能由用户手动点重试。
+                # 现在每次失败后的等待时间是 30s → 2min → 8min，给云端和网盘一个冷却期。
+                if not _archive_retry_due(latest, attempts):
+                    continue
         lp = _resolve_host_local_path(t.get("local_path"))
         if not lp or not os.path.exists(lp):
             continue
@@ -1344,6 +1495,7 @@ async def _archive_heal_false_failures() -> int:
         log.debug("复核假失败跳过（OpenList 不可用）: %s", e)
         return 0
     healed = 0
+    need_clean: List[Dict[str, Any]] = []
     for job in candidates:
         expected = int(job.get("size_bytes") or 0)
         if expected <= 0:
@@ -1364,10 +1516,141 @@ async def _archive_heal_false_failures() -> int:
             job["remote_size"] = size
             job["healed_from_false_failure"] = True
             healed += 1
+            if job.get("delete_local"):
+                # 关键：自愈也是「归档成功」，必须与正常成功路径一致地执行
+                # deleteLocal。历史事故：这里只改状态不删本地 → 前端显示已归档、
+                # 磁盘文件一直留着，而 sweep 又因「同 uid 已有 done」再不处理，
+                # 于是永久占盘（线上 4 条 1.6GB 就是这么卡住的）。
+                need_clean.append(job)
     if healed:
         _archive_save()
         log.info("归档告警自愈：%d 条「核验失败」实为云端已完整，已自动改判为已归档", healed)
+    for job in need_clean:
+        try:
+            await _delete_local_file_by_job(job)
+        except Exception as e:  # noqa: BLE001
+            log.warning("自愈后补删本地失败（%s）: %s", job.get("filename"), e)
     return healed
+
+
+def _local_file_size(lp: str) -> int:
+    """本地文件字节数；不存在/不可读一律 0（0 代表「没得删」）。"""
+    try:
+        st = os.stat(lp)
+    except Exception:  # noqa: BLE001
+        return 0
+    return int(getattr(st, "st_size", 0) or 0)
+
+
+def _archive_local_is_new_copy(job: Dict[str, Any], lp: str) -> bool:
+    """磁盘上这份文件，是不是「归档完成之后又重新下载/写入的一份新副本」。
+
+    判据（任一成立即为新副本）：
+      1. 该记录已经删过一次本地（local_deleted=True）—— 现在还在，只能是又下回来了；
+      2. 本地大小与云端已归档副本不一致 —— 内容都变了，肯定是新的；
+      3. 本地 mtime 晚于 archived_at —— 归档时这份文件已经存在，之后又被写过。
+    线上实测（2026-11-02 重新下载的三份 1.3GB）：记录 local_deleted=True、
+    大小与云端一致、mtime 晚于归档时间 —— 旧代码对这类既不再归档也不再清理。
+    """
+    if not lp or not os.path.exists(lp):
+        return False
+    if job.get("local_deleted"):
+        return True
+    local_size = _local_file_size(lp)
+    remote_size = int(job.get("remote_size") or 0)
+    if remote_size > 0 and local_size > 0 and local_size != remote_size:
+        return True
+    try:
+        mtime = float(os.stat(lp).st_mtime)
+    except Exception:  # noqa: BLE001
+        return False
+    archived_at = float(job.get("archived_at") or 0.0)
+    return bool(archived_at > 0 and mtime > archived_at + 1.0)
+
+
+async def _archive_reconcile_local_cleanup() -> int:
+    """对账：记录已 done、本地却还在的文件，按 deleteLocal 语义补删。
+
+    为什么必须有这一层（线上实测，2026-11-08 复盘）：
+      * 删除本地只写在归档 worker 的成功出口里。任何「非 worker 出口」把任务
+        改判成 done（例如 _archive_heal_false_failures 的核验自愈、历史版本
+        的批量改判）都不会删，记录就停在 done + local_deleted=False；
+      * 自动 sweep 见到「同 uid 已有 done」直接跳过（见 _auto_archive_sweep_impl），
+        所以这些记录再也不会被任何路径处理；
+      * 唯一的补偿 _disk_guard_check 只在磁盘 >=85% 或可用 <5GB 时才跑，
+        正常水位下等于不存在。
+    结果就是「页面上已归档、磁盘上还在」，直到磁盘被撑爆。
+
+    安全边界（宁可留一份也不误删）：
+      * 只处理 delete_local 为真的 done 记录；用户关掉「归档后删本地」的一律不动；
+      * 云端 remote_size 与本地实际字节数不一致 → 内容都变了，绝不删，交 sweep 重传；
+      * 本地是归档之后又下的新副本（同 uniqueId 同尺寸）→ 先向 OpenList 复核云端
+        副本尺寸，确认一致才删；复核发现云端已没有 → 打标记让 sweep 重新归档；
+      * 没有 remote_size 记录的一律不删（无法确认云端完整性）。
+    """
+    cleaned = 0
+    token: Optional[str] = None
+    for job in list(_ARCHIVE_JOBS.values()):
+        if str(job.get("state") or "") != "done":
+            continue
+        if not job.get("delete_local"):
+            continue
+        lp = _resolve_host_local_path(str(job.get("local_path") or ""))
+        if not lp or not os.path.exists(lp):
+            continue
+        local_size = _local_file_size(lp)
+        remote_size = int(job.get("remote_size") or 0)
+        if local_size <= 0:
+            continue
+        if remote_size <= 0:
+            log.info("归档对账：云端大小未知，保留本地文件待核验: %s", lp)
+            continue
+        if local_size != remote_size:
+            if job.pop("reconcile_needs_reupload", None):
+                _archive_save()
+            log.info(
+                "归档对账：本地与云端已归档副本大小不同（本地 %d / 云端 %d），"
+                "判定为新内容副本，保留并交自动归档重新上传: %s",
+                local_size, remote_size, lp)
+            continue
+        if _archive_local_is_new_copy(job, lp):
+            # 同一 uniqueId + 同尺寸 → 同一份内容。先确认云端副本还在，
+            # 在就直接清理本地，免得为了删个本地文件把几个 GB 重传一遍。
+            if token is None:
+                try:
+                    token = await _openlist_token()
+                except Exception as e:  # noqa: BLE001
+                    log.debug("归档对账：OpenList 不可用，新副本核验跳过: %s", e)
+                    break
+            try:
+                code, cloud_size = await _openlist_verify_size(
+                    token, str(job.get("remote_path") or ""))
+            except _OpenListAuthErr:
+                break
+            except Exception as e:  # noqa: BLE001
+                log.debug("归档对账：新副本云端核验异常: %s", e)
+                code, cloud_size = STAT_UNKNOWN, 0
+            if code == STAT_OK and int(cloud_size or 0) == local_size:
+                ok, err = await _delete_local_file_by_job(job)
+                if ok:
+                    cleaned += 1
+                    log.info("归档对账：本地是重新下载的副本，云端已有同尺寸归档，已清理本地: %s", lp)
+                else:
+                    log.debug("归档对账补删失败（%s）: %s", lp, err)
+                continue
+            if code == STAT_MISSING:
+                job["reconcile_needs_reupload"] = True
+                _archive_save()
+                log.info("归档对账：云端已无该副本，标记待重新归档（本地保留）: %s", lp)
+            continue
+        ok, err = await _delete_local_file_by_job(job)
+        if ok:
+            cleaned += 1
+        else:
+            log.debug("归档对账补删失败（%s）: %s", lp, err)
+    if cleaned:
+        log.info("归档对账：已补删 %d 个「已归档但本地仍在」的文件", cleaned)
+    return cleaned
 
 
 async def _auto_archive_loop() -> None:
@@ -1392,6 +1675,12 @@ async def _auto_archive_loop() -> None:
                     await _archive_resume_pending()
                 except Exception as e:  # noqa: BLE001
                     log.debug("待核验复查跳过: %s", e)
+                # 对账：done 但本地还在的按 deleteLocal 补删（不依赖磁盘水位，
+                # 否则正常水位下永远不清理，见函数注释里的线上复盘）。
+                try:
+                    await _archive_reconcile_local_cleanup()
+                except Exception as e:  # noqa: BLE001
+                    log.debug("归档本地对账跳过: %s", e)
                 await _disk_guard_check()
                 await _check_and_wake_waiting_disk_tasks()
                 # 过期取回残片清理（失败保留的 .part 供断点续传，但不能永久堆积）

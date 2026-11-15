@@ -1337,15 +1337,29 @@ button.input.focused {
   flex: none;                          /* 缩略图不吃弹性空间，始终 16:10 */
 }
 .thumb .t-img svg { width: 34px; height: 34px; }
-/* 本地在存网格真实缩略图（同 browse-card：铺满 16:10 框，徽标浮于其上） */
+/* 卡片缩略图：**整帧可见**（object-fit: contain），绝不裁切。
+   历史行为是 cover 铺满 16:10 框，而 Telegram 缩略图长宽比千奇百怪
+   （实测线上：180x320 竖屏、320x148 超宽、320x180、320x240），
+   cover 会把竖屏 9:16 裁掉约 2/3 高度、4:3 裁掉上下各 17%，
+   用户看到的就是「缩略图总缺一角」。
+   留白不用色块糊：t-bg 是同一帧的模糊放大铺底（模板里紧随其后渲染），
+   前景 t-fg 整帧 contain 叠在上面，视觉上等同播放器的「模糊底 + 全图」。 */
 .thumb .t-img img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   position: absolute;
   inset: 0;
 }
+.thumb .t-img img.t-bg {
+  object-fit: cover;
+  filter: blur(18px) saturate(1.2) brightness(0.5);
+  transform: scale(1.15);
+  z-index: 0;
+  pointer-events: none;
+}
+.thumb .t-img img.t-fg { z-index: 1; }
 .thumb .t-img .t-badge { position: absolute; top: 10px; right: 10px; }
 .thumb .t-body {
   padding: var(--space-3) var(--space-4) var(--space-4);
@@ -2118,7 +2132,8 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 .browse-card .t-img img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* 同 .thumb .t-img img：整帧可见，不裁切（这条规则加载更晚，必须同步改） */
+  object-fit: contain;
   display: block;
   position: absolute;
   inset: 0;
