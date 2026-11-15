@@ -10,11 +10,25 @@
   <div class="page-header">
     <div>
       <h1>提交下载</h1>
-      <p>粘贴 Telegram 消息链接，支持批量（每行一条）</p>
+      <p x-show="mode === 'tg'">粘贴 Telegram 消息链接，支持批量（每行一条）</p>
+      <p x-show="mode === 'm3u8'" x-cloak>粘贴 m3u8 / HLS 播放列表链接，多条用逗号或换行分隔</p>
     </div>
   </div>
 
-  <div class="card pad-lg">
+  <!-- 模式切换 -->
+  <div class="row" style="gap:8px;margin-bottom:var(--space-4);">
+    <button type="button" class="btn" :class="mode === 'tg' ? 'primary' : 'ghost'" @click="switchMode('tg')">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-send"/></svg>
+      Telegram 链接
+    </button>
+    <button type="button" class="btn" :class="mode === 'm3u8' ? 'primary' : 'ghost'" @click="switchMode('m3u8')">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
+      M3U8 链接
+    </button>
+  </div>
+
+  <!-- ==================== Telegram 链接 ==================== -->
+  <div class="card pad-lg" x-show="mode === 'tg'">
     <div class="field">
       <label for="submitLinks">消息链接</label>
       <textarea class="textarea" id="submitLinks" name="links"
@@ -55,6 +69,69 @@
       </button>
     </div>
   </div>
+
+  <!-- ==================== M3U8 链接 ==================== -->
+  <div class="card pad-lg" x-show="mode === 'm3u8'" x-cloak>
+    <div class="field">
+      <label for="m3u8Urls">m3u8 播放列表链接</label>
+      <textarea class="textarea" id="m3u8Urls" name="urls"
+        x-ref="m3u8Text" @input="parseM3u8()"
+        placeholder="https://example.com/hls/master.m3u8 第一集&#10;https://example.com/hls/02.m3u8, https://example.com/hls/03.m3u8 第三集"></textarea>
+      <div class="hint">
+        多条链接用<b style="color:var(--text-1);">逗号</b>（中英文均可）、<b style="color:var(--text-1);">顿号</b>、<b style="color:var(--text-1);">分号</b>或<b style="color:var(--text-1);">换行</b>分隔。<br>
+        链接后面可以跟自定义名称（空格或 <code>｜</code> 分隔），作为成品/归档文件名；不写就按链接末段自动命名。<br>
+        master 播放列表会自动选<b style="color:var(--text-1);">最高码率</b>那一档；AES-128 加密会自动解密；fMP4 自动前置 init 段。
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="m3u8Names">自定义名称（可选，按行对应上面的链接）</label>
+      <textarea class="textarea" id="m3u8Names" name="names" rows="3"
+        x-ref="m3u8Names"
+        placeholder="第一集&#10;第二集" style="min-height:76px;"></textarea>
+      <div class="hint">这里填的名称按<b style="color:var(--text-1);">出现顺序</b>一一对应链接；已在链接行内写了名称的条目会被跳过。两处都留空就用链接自动命名。</div>
+    </div>
+
+    <div class="field">
+      <label for="m3u8RemoteDir">归档目录（可选）</label>
+      <input class="input" type="text" id="m3u8RemoteDir" x-ref="m3u8Dir"
+             placeholder="留空 = 设置页「归档与自动转存」里的默认目录">
+      <div class="hint">填 OpenList 绝对路径，如 <code>/onedrive/剧集</code>。必须是 <code>/</code> 开头的具体子目录；留空走默认目录（未配置时回落到 <code>/m3u8</code>）。</div>
+    </div>
+
+    <!-- m3u8 校验摘要 -->
+    <div class="card" style="padding:14px 16px;margin-bottom:var(--space-4);background:var(--glass-bg-strong);">
+      <div class="row between">
+        <span style="font-weight:600;font-size:13px;">格式校验</span>
+        <span style="font-size:13px;color:var(--text-2);">
+          <span class="tnum" x-text="m3u8ValidCount">0</span> 合法 · <span class="tnum" style="color:var(--err);" x-text="m3u8InvalidCount">0</span> 非法
+        </span>
+      </div>
+      <div style="display:grid;gap:4px;margin-top:10px;max-height:160px;overflow-y:auto;">
+        <template x-for="row in m3u8Rows" :key="row.key">
+          <div class="fmt-row" :class="row.valid ? 'ok' : 'bad'">
+            <svg class="t-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <template x-if="row.valid"><polyline points="20 6 9 17 4 12"/></template>
+              <template x-if="!row.valid"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></template>
+            </svg>
+            <span style="word-break:break-all;">
+              <span x-text="row.url"></span>
+              <span x-show="row.title" style="color:var(--text-3);" x-text="'  →  ' + row.title"></span>
+            </span>
+          </div>
+        </template>
+        <div x-show="m3u8Rows.length===0" style="color:var(--text-3);font-size:13px;padding:8px 0;">尚未输入，输入后实时显示每条的合法性。</div>
+      </div>
+    </div>
+
+    <div class="row" style="justify-content:flex-end;">
+      <button class="btn primary" @click="submitM3u8()" :disabled="m3u8ValidCount===0 || m3u8Busy">
+        <span x-show="m3u8Busy" class="spinner"></span>
+        <svg x-show="!m3u8Busy" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
+        <span x-text="m3u8Busy ? '提交中…' : '加入下载队列'"></span>
+      </button>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -62,9 +139,21 @@
 <script>
   function submitForm() {
     return {
+      mode: 'tg',
       rows: [],
+      m3u8Rows: [],
+      m3u8Busy: false,
       get validCount() { return this.rows.filter(function(r){ return r.valid; }).length; },
       get invalidCount() { return this.rows.filter(function(r){ return !r.valid; }).length; },
+      get m3u8ValidCount() { return this.m3u8Rows.filter(function(r){ return r.valid; }).length; },
+      get m3u8InvalidCount() { return this.m3u8Rows.filter(function(r){ return !r.valid; }).length; },
+
+      switchMode: function (m) {
+        this.mode = m;
+        if (m === 'm3u8') this.parseM3u8();
+      },
+
+      /* ---------------- Telegram 链接 ---------------- */
       parse: function () {
         var text = (this.$refs.text && this.$refs.text.value) || '';
         var self = this;
@@ -94,7 +183,6 @@
         if (this.validCount === 0) { window.__toast('没有合法链接', 'error'); return; }
         var rows = this.rows.filter(function (r) { return r.valid; });
         var links = rows.map(function (r) { return r.link; });
-        /* 带上备注：后端按链接绑定为文件名（无备注就留空，沿用视频自带名字） */
         var notes = {};
         rows.forEach(function (r) { if (r.note) notes[r.link] = r.note; });
         fetch('/tasks', {
@@ -111,6 +199,91 @@
           }
           return null;
         }).catch(function (e) {
+          window.__toast('提交失败', 'error', '网络错误：' + e);
+          return null;
+        });
+      },
+
+      /* ---------------- M3U8 链接 ---------------- */
+      /* 逗号 / 中文逗号 / 顿号 / 分号 / 换行 / 空格 混合分隔，链接后可跟自定义名称 */
+      parseM3u8: function () {
+        var raw = (this.$refs.m3u8Text && this.$refs.m3u8Text.value) || '';
+        var namesRaw = (this.$refs.m3u8Names && this.$refs.m3u8Names.value) || '';
+        var names = namesRaw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+
+        var items = [];
+        var self = this;
+        raw.split(/\r?\n/).forEach(function (line) {
+          line = line.trim();
+          if (!line) return;
+          // 先按分隔符切；再处理「空格后紧跟 http」的情况
+          var parts = line.split(/\s*[,，、;；|]\s*/);
+          var expanded = [];
+          parts.forEach(function (p) {
+            p = p.trim();
+            if (!p) return;
+            var segs = p.split(/\s+(?=https?:\/\/)/i);
+            segs.forEach(function (s) { if (s.trim()) expanded.push(s.trim()); });
+          });
+          expanded.forEach(function (part) {
+            var m = part.match(/https?:\/\/[^\s,，、;；|｜]+/i);
+            if (!m) { items.push({ url: part, title: '', valid: false }); return; }
+            var url = m[0].replace(/[.,;]+$/, '');
+            var note = (part.slice(m.index + m[0].length) || '').trim()
+                    || (part.slice(0, m.index) || '').trim();
+            note = note.replace(/^[\s|｜,，、;；]+|[\s|｜,，、;；]+$/g, '').replace(/["'“”「」《》]/g, '');
+            items.push({ url: url, title: note, valid: /^https?:\/\/.+\..+/.test(url) });
+          });
+        });
+
+        // 名称输入框按顺序补位（只补行内无名称的）
+        if (names.length) {
+          var idx = 0;
+          items.forEach(function (it) {
+            if (!it.title && idx < names.length) it.title = names[idx];
+            idx++;
+          });
+        }
+        items.forEach(function (it, i) { it.key = i; });
+        this.m3u8Rows = items;
+      },
+      submitM3u8: function () {
+        var self = this;
+        this.parseM3u8();
+        var valid = this.m3u8Rows.filter(function (r) { return r.valid; });
+        if (!valid.length) { window.__toast('没有合法的 m3u8 链接', 'error'); return; }
+
+        var dir = (this.$refs.m3u8Dir && this.$refs.m3u8Dir.value || '').trim();
+        this.m3u8Busy = true;
+        fetch('/api/m3u8/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({
+            urls: valid.map(function (r) { return r.url; }),
+            names: valid.map(function (r) { return r.title || ''; }),
+            remote_dir: dir
+          })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          self.m3u8Busy = false;
+          if (d && d.ok) {
+            var dup = (d.results || []).filter(function (x) { return x.duplicate; }).length;
+            window.__toast(
+              '已提交 ' + d.ok_count + '/' + d.total + ' 条',
+              'success',
+              (dup ? dup + ' 条服务端已存在（未重复下载）' : '已加入下载队列') +
+              (d.remote_dir ? ' · 归档到 ' + d.remote_dir : '')
+            );
+            self.m3u8Rows = [];
+            if (self.$refs.m3u8Text) self.$refs.m3u8Text.value = '';
+            if (self.$refs.m3u8Names) self.$refs.m3u8Names.value = '';
+          } else {
+            var first = (d && d.results && d.results.filter(function (x) { return !x.ok; })[0]) || null;
+            window.__toast('提交失败', 'error',
+              (d && d.message || '后端返回错误') + (first && first.message ? ' · ' + first.message : ''));
+          }
+          return null;
+        }).catch(function (e) {
+          self.m3u8Busy = false;
           window.__toast('提交失败', 'error', '网络错误：' + e);
           return null;
         });

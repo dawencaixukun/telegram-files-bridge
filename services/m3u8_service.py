@@ -888,10 +888,6 @@ async def retry_m3u8_task(task_id: str) -> bool:
     return True
 
 
-# 模块导入时初始化
-_m3u8_tasks_load()
-get_or_create_ext_token()
-
 # ---------------------------------------------------------------------
 # 9. 插件 Token 管理（门户设置页用，需登录 + CSRF 保护）
 # ---------------------------------------------------------------------
@@ -1001,6 +997,61 @@ async def delete_m3u8_task(task_id: str) -> Tuple[bool, str, int]:
     _M3U8_ACTIVE_TASKS.pop(task_id, None)
     _m3u8_tasks_save()
     return True, "已删除", freed
+
+
+_M3U8_URL_RE = re.compile(r"^https?://[^\s]+$", re.I)
+
+
+def normalize_m3u8_inputs(raw_urls, raw_names=None):
+    """把提交页粘进来的 m3u8 链接规整成 [{"url":..,"title":..}, ...]。
+
+    支持：逗号/中文逗号/顿号/分号/换行/空格混合分隔；每行「链接 + 自定义名称」
+    （空格或 ｜ 分隔，前后都认）；也可在单独的「名称」输入框里按行对应填写。
+    非法行不静默丢弃，收进 rejects 交前端提示。
+    """
+    items, rejects = [], []
+    if isinstance(raw_urls, (list, tuple)):
+        text = "\n".join(str(x or "") for x in raw_urls)
+    else:
+        text = str(raw_urls or "")
+
+    if isinstance(raw_names, (list, tuple)):
+        names = [str(x or "").strip() for x in raw_names]
+    else:
+        names = [s.strip() for s in str(raw_names or "").splitlines()]
+    names = [n for n in names if n]
+
+    for line in re.split(r"[\r\n]+", text):
+        line = line.strip()
+        if not line:
+            continue
+        # 一行里可能塞了多条：按分隔符切，或在下一个 http 前断开
+        parts = re.split(r"\s*(?:,|，|、|;|；|\|)\s*|\s+(?=https?://)", line)
+        for part in parts:
+            part = part.strip()
+            if not part:
+                continue
+            m = re.search(r"https?://[^\s,，、;；|｜]+", part, re.I)
+            if not m:
+                rejects.append({"raw": part[:120], "reason": "不是 http/https 链接"})
+                continue
+            url = m.group(0).rstrip(".,;")
+            note = (part[m.end():] or "").strip()
+            if not note:
+                note = part[:m.start()].strip()
+            note = note.strip(" \t|｜,，、;；")
+            items.append({"url": url, "title": note})
+
+    # 名称输入框补位：只补行内没写名称的条目，按出现顺序对齐
+    if names:
+        idx = 0
+        for it in items:
+            if not it["title"]:
+                if idx < len(names):
+                    it["title"] = names[idx]
+            idx += 1
+
+    return items, rejects
 
 
 # 模块导入时初始化

@@ -28,6 +28,7 @@ from services import (
     reset_ext_token,
     ext_archive_dirs,
     delete_m3u8_task,
+    normalize_m3u8_inputs,
     _M3U8_TASKS,
     _M3U8_MAX_QUEUE,
 )
@@ -264,6 +265,90 @@ async def portal_m3u8_tasks(limit: int = 50):
         limit = 50
     limit = min(200, max(1, limit))
     return JSONResponse(get_m3u8_tasks(limit=limit))
+
+
+@router.post("/api/m3u8/submit")
+async def portal_m3u8_submit(request: Request):
+    """提交下载页的 M3U8 批量提交（门户 Cookie + CSRF 鉴权）。
+
+    请求体：
+      { "urls": "链接1,链接2\n链接3 自定义名称",  "names": "名称1\n名称2",
+        "remote_dir": "/onedrive/剧集" }   # remote_dir 可选
+
+    逐条提交，收集成功/失败明细返回，不做「一条失败全批回滚」——
+    用户粘十几条时，坏的那条不该拖累其余。
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求体格式错误"}, status_code=400)
+
+    raw = body.get("urls")
+    if raw is None:
+        raw = body.get("links")
+
+    items, rejects = normalize_m3u8_inputs(raw, body.get("names"))
+    if not items and not rejects:
+        return JSONResponse({"ok": False, "message": "请至少填写一条 m3u8 链接"}, status_code=400)
+
+    # 归档目标目录（可选）：与插件端点同一套校验
+    from core.config import _archive_norm_dir
+    raw_dir = str(body.get("remote_dir") or "").strip()
+    remote_dir = ""
+    if raw_dir:
+        norm = _archive_norm_dir(raw_dir)
+        if norm is None or norm == "/" or ".." in norm:
+            return JSONResponse(
+                {"ok": False, "message": "remote_dir 非法：必须是 / 开头的具体子目录"},
+                status_code=400,
+            )
+        remote_dir = norm
+
+    active_count = sum(1 for t in _M3U8_TASKS.values() if t.get("state") in ("queued", "running"))
+    results = []
+    ok_count = 0
+
+    for it in items:
+        url = it["url"]
+        title = it["title"] or ""
+        safe, reason = is_ssrf_safe_url(url)
+        if not safe:
+            results.append({"url": url, "title": title, "ok": False, "message": reason})
+            continue
+        if active_count >= _M3U8_MAX_QUEUE:
+            results.append({"url": url, "title": title, "ok": False,
+                            "message": "排队任务已达上限，请稍后再试"})
+            continue
+        try:
+            task, duplicate = await submit_m3u8_task(
+                url, headers=None, title=title, remote_dir=remote_dir)
+        except Exception as e:  # noqa: BLE001
+            results.append({"url": url, "title": title, "ok": False, "message": str(e)})
+            continue
+        if task.get("state") in ("queued", "running"):
+            active_count += 1
+        ok_count += 1
+        results.append({
+            "url": url,
+            "title": title,
+            "ok": True,
+            "task_id": task["id"],
+            "duplicate": duplicate,
+            "filename": task.get("filename") or "",
+            "message": "服务端已有相同任务（未重复下载）" if duplicate else "已提交",
+        })
+
+    return JSONResponse({
+        "ok": ok_count > 0,
+        "ok_count": ok_count,
+        "total": len(items),
+        "rejected": rejects,
+        "results": results,
+        "remote_dir": remote_dir,
+        "message": f"已提交 {ok_count}/{len(items)} 条" if ok_count else "全部提交失败",
+    })
 
 
 @router.post("/api/m3u8/cancel")
