@@ -1,0 +1,67 @@
+{
+  "manifest_version": 3,
+  "name": "OmniSnag - 媒体嗅探与链接提取器",
+  "version": "1.8.0",
+  "description": "专业级流媒体嗅探(m3u8/mpd/fMP4·m4s/ts/mp4)、按作品归并去重与可播放性标注、防盗链请求头捕获与传参下载、远端下载桥接为下载主导路径(探测/清晰度选择/任务看板)、历史按域名隔离并自动压缩、批量采集与页内面板",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "打开 OmniSnag 媒体与链接面板",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "declarativeNetRequest",
+    "storage",
+    "cookies",
+    "sidePanel",
+    "scripting",
+    "activeTab",
+    "downloads",
+    "tabs",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content-scripts/main-world-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content-scripts/fab-ui.js"],
+      "run_at": "document_idle",
+      "world": "ISOLATED",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "content-scripts/main-world-hook.js",
+        "sidepanel/*",
+        "lib/mux.min.js"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
