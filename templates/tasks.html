@@ -67,6 +67,101 @@
   </form>
 </div>
 
+<!-- 网页下载（浏览器插件接入的 M3U8 任务）：与 TG 任务分开，走独立的 /api/m3u8/*
+     接口。插件在网页上嗅探到 .m3u8 后提交到本服务，下载完成自动入队归档。
+     有 queued/running 任务时每 4 秒刷新，空闲自动停表。 -->
+<div class="card pad-lg mb-4" x-data="webDownloadPanel()" x-init="init()" style="margin-bottom:var(--space-4);">
+  <div class="card-head" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+    <div style="min-width:0;">
+      <h2 class="card-title" style="margin-bottom:2px;">网页下载</h2>
+      <div class="card-sub">浏览器插件（OmniSnag）提交的 M3U8 任务 · 下载完成后自动归档到 OpenList</div>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;">
+      <span class="pill" :class="active > 0 ? 'download' : 'pending'">
+        <span class="p-dot"></span><span x-text="active > 0 ? ('进行中 ' + active) : '空闲'"></span>
+      </span>
+      <button type="button" class="btn sm ghost" @click="load()" title="立即刷新">
+        <span x-show="loading" class="spinner"></span>
+        <svg x-show="!loading" class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
+        刷新
+      </button>
+    </div>
+  </div>
+
+  <div x-show="error" x-cloak class="alert error" style="margin-top:12px;">
+    <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
+    <div x-text="error"></div>
+  </div>
+
+  <template x-if="!error && tasks.length === 0">
+    <div class="empty" style="padding:28px 0;">
+      <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div>
+      <h3>还没有网页下载任务</h3>
+      <p>在视频网页播放时用 OmniSnag 扩展嗅探到 <code>.m3u8</code>，点「☁️ 推送下载」即可提交到这里。</p>
+    </div>
+  </template>
+
+  <div class="table-wrap" x-show="tasks.length > 0" x-cloak>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:190px;">文件名</th>
+          <th style="width:104px;">阶段</th>
+          <th style="width:200px;">进度</th>
+          <th style="width:110px;text-align:right;">大小</th>
+          <th style="width:120px;">归档目录</th>
+          <th style="width:150px;">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="t in tasks" :key="t.id">
+          <tr>
+            <td>
+              <div style="font-weight:600;word-break:break-all;" x-text="t.filename || '未命名任务'"></div>
+              <div class="hint" style="font-size:11px;margin-top:2px;"
+                   x-text="t.error ? ('⚠ ' + t.error) : (t.duration_secs ? formatDuration(t.duration_secs) : '')"></div>
+            </td>
+            <td>
+              <span class="pill sm" :class="stateClass(t.state)">
+                <span class="p-dot"></span><span x-text="stateLabel(t.state)"></span>
+              </span>
+            </td>
+            <td>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div style="flex:1;height:6px;border-radius:3px;background:rgba(148,163,184,.22);overflow:hidden;">
+                  <div style="height:100%;border-radius:3px;background:var(--accent,#6366f1);transition:width .3s;"
+                       :style="{ width: pct(t) + '%' }"></div>
+                </div>
+                <span class="tnum" style="font-size:11px;color:var(--text-3);min-width:52px;text-align:right;"
+                      x-text="pct(t) + '%'"></span>
+              </div>
+              <div class="hint" style="font-size:11px;margin-top:2px;"
+                   x-text="(t.total_segments ? (t.done_segments + '/' + t.total_segments + ' 片') : '探测中') + (t.speed_bps ? (' · ' + fmtSpeed(t.speed_bps)) : '')"></div>
+            </td>
+            <td style="text-align:right;" class="tnum">
+              <span x-text="fmtSize(t.output_size || t.downloaded_bytes)"></span>
+            </td>
+            <td>
+              <span class="hint" style="font-size:11px;word-break:break-all;"
+                    x-text="t.remote_dir || (t.archived_job_id ? '已入队归档' : '默认目录')"></span>
+            </td>
+            <td>
+              <div class="row" style="gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn xs ghost" :disabled="busy === t.id"
+                        x-show="t.state === 'queued' || t.state === 'running'" @click="act(t, 'cancel')">取消</button>
+                <button type="button" class="btn xs ghost" :disabled="busy === t.id"
+                        x-show="t.state === 'failed' || t.state === 'cancelled'" @click="act(t, 'retry')">重试</button>
+                <button type="button" class="btn xs danger" :disabled="busy === t.id"
+                        x-show="t.state === 'done' || t.state === 'failed' || t.state === 'cancelled'" @click="act(t, 'delete')">删除</button>
+              </div>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+</div>
+
 <!-- Tasks table -->
 {% include "partials/_tasks_table.html" %}
 {% endblock %}
