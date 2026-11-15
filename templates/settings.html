@@ -641,6 +641,74 @@
     </div>
   </div>
 
+
+  <!-- 浏览器插件接入：OmniSnag 扩展远程下载（VPS 下载功能） -->
+  <div class="card pad-lg mb-4" x-data="extPluginCard()" x-init="load()">
+    <div class="card-head" style="justify-content:space-between;align-items:flex-start;gap:12px;">
+      <div style="min-width:0;">
+        <h2 class="card-title" style="margin-bottom:2px;">浏览器插件接入</h2>
+        <div class="hint">给 Chrome 扩展 <b>OmniSnag</b> 用的 M3U8 远程下载 API：插件在网页上嗅探到 .m3u8 后，交给本服务下载、自动归档到 OpenList</div>
+      </div>
+      <span class="pill" :class="cfg.token ? 'archived' : 'pending'" style="flex-shrink:0;margin-top:2px;">
+        <span class="p-dot"></span>
+        <span x-text="cfg.token ? 'Token 已就绪' : '未初始化'"></span>
+      </span>
+    </div>
+
+    <div class="set-group">
+      <div class="set-group-title">插件 Token</div>
+      <div class="field">
+        <label for="extTokenInput">Token（插件「设置 → VPS 远程下载桥接 → 插件 Token」里填这个值）</label>
+        <div class="row" style="gap:8px;flex-wrap:wrap;">
+          <input id="extTokenInput" class="input" type="text" x-model="cfg.token" readonly
+                 style="flex:1;min-width:260px;font-family:var(--font-mono);font-size:13px;" spellcheck="false">
+          <button type="button" class="btn sm ghost" @click="copyToken()" title="复制完整 Token">
+            <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-copy"/></svg>
+            复制 Token
+          </button>
+          <button type="button" class="btn sm danger" :disabled="busy" @click="resetToken()" title="旧 Token 立即失效">
+            <span x-show="busy" class="spinner"></span>
+            <span x-text="busy ? '重置中…' : '重置 Token'">重置 Token</span>
+          </button>
+        </div>
+        <div class="hint" style="margin-top:6px;">
+          存储于服务端 <code x-text="cfg.path || '.ext_token'"></code>（权限 0600）。
+          重置后旧 Token 立刻失效，需要回插件重新填写。
+        </div>
+      </div>
+    </div>
+
+    <div class="set-group">
+      <div class="set-group-title">插件侧怎么填</div>
+      <div class="grid g-2">
+        <div class="field" style="margin-bottom:0;">
+          <label>服务器地址</label>
+          <input class="input" type="text" :value="apiBase" readonly style="font-family:var(--font-mono);font-size:13px;">
+          <div class="hint" style="margin-top:6px;">插件只填「协议 + 域名 + 端口」，<code>/api/ext/m3u8</code> 由插件自动拼接。</div>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>当前文件名清洗 / 归档目录</label>
+          <div class="hint" style="padding-top:8px;">
+            成品落到本地 <code>downloads/</code>，随后自动入队归档，目标目录用「归档与自动转存」里的默认目录；
+            插件提交时也可以显式指定 <code>remote_dir</code>。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="set-group" style="margin-bottom:0;">
+      <div class="set-group-title">接口速查</div>
+      <div class="hint" style="line-height:1.9;font-family:var(--font-mono);font-size:12px;">
+        POST <code>/api/ext/m3u8/resolve</code> 探测播放列表（master → 选清晰度）<br>
+        POST <code>/api/ext/m3u8/submit</code> 提交下载（可带 title / headers / remote_dir）<br>
+        GET&nbsp; <code>/api/ext/m3u8/tasks</code> 任务列表（进行中优先）<br>
+        POST <code>/api/ext/m3u8/cancel</code> / <code>retry</code> / <code>delete</code><br>
+        GET&nbsp; <code>/api/ext/m3u8/dirs?path=/</code> 归档目录浏览<br>
+        鉴权头 <code>X-Ext-Token</code>，限流 60 秒 / 120 次
+      </div>
+    </div>
+  </div>
+
   <!-- System Doctor 全链路系统健康与自检看板 -->
   <div class="card pad-lg mb-4" id="systemDoctorCard" x-data="doctorCard()" x-init="init()" style="margin-bottom:var(--space-5);">
     <div class="card-head" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">

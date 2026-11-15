@@ -24,6 +24,10 @@ from services import (
     get_m3u8_tasks,
     cancel_m3u8_task,
     retry_m3u8_task,
+    ext_token_info,
+    reset_ext_token,
+    ext_archive_dirs,
+    delete_m3u8_task,
     _M3U8_TASKS,
     _M3U8_MAX_QUEUE,
 )
@@ -103,13 +107,29 @@ async def ext_m3u8_submit(request: Request):
 
     title = str(body.get("title") or "").strip()
     headers = body.get("headers")
-    task, duplicate = await submit_m3u8_task(url, headers=headers, title=title)
+
+    # 归档目标目录：插件可选传 remote_dir（别名 archive_dir）。
+    # 必须是 / 开头的具体子目录，禁止 .. 与根目录，否则 400。
+    from core.config import _archive_norm_dir
+    raw_dir = str(body.get("remote_dir") or body.get("archive_dir") or "").strip()
+    remote_dir = ""
+    if raw_dir:
+        norm = _archive_norm_dir(raw_dir)
+        if norm is None or norm == "/" or ".." in norm:
+            return JSONResponse(
+                {"ok": False, "message": "remote_dir 非法：必须是 / 开头的具体子目录"},
+                status_code=400,
+            )
+        remote_dir = norm
+
+    task, duplicate = await submit_m3u8_task(url, headers=headers, title=title, remote_dir=remote_dir)
 
     return JSONResponse({
         "ok": True,
         "task_id": task["id"],
         "duplicate": duplicate,
         "state": task["state"],
+        "remote_dir": remote_dir,
         "message": "服务端已有相同任务（未重复下载）" if duplicate else "已成功提交下载任务",
     })
 
@@ -184,3 +204,110 @@ async def ext_m3u8_retry(request: Request):
         "state": "queued",
         "message": "任务已重新入队",
     })
+
+
+@router.get("/api/ext/m3u8/dirs")
+async def ext_m3u8_dirs(request: Request):
+    """归档目录浏览（给插件选 remote_dir，实现与网页端 /openlist/dirs 一致）。"""
+    auth_err = _authenticate_ext_request(request)
+    if auth_err:
+        return auth_err
+    path = request.query_params.get("path") or "/"
+    res = await ext_archive_dirs(path)
+    return JSONResponse(res)
+
+
+@router.post("/api/ext/m3u8/delete")
+async def ext_m3u8_delete(request: Request):
+    """删除终态任务（回收分片暂存目录与任务记录）。"""
+    auth_err = _authenticate_ext_request(request)
+    if auth_err:
+        return auth_err
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求体格式错误"}, status_code=400)
+
+    task_id = str(body.get("task_id") or "").strip()
+    if not task_id:
+        return JSONResponse({"ok": False, "message": "缺少 task_id 参数"}, status_code=400)
+
+    ok, message, freed = await delete_m3u8_task(task_id)
+    if not ok:
+        return JSONResponse({"ok": False, "message": message, "freed": 0}, status_code=404)
+    return JSONResponse({"ok": True, "message": message, "freed": freed})
+
+
+# ==================== 门户侧（需登录 + CSRF）====================
+@router.get("/api/ext-token/info")
+async def ext_token_info_ep():
+    """设置页读取插件 Token（明文 + 掩码），走门户门禁。"""
+    return JSONResponse(ext_token_info())
+
+
+@router.post("/api/ext-token/reset")
+async def ext_token_reset_ep():
+    """设置页重置插件 Token：旧值立即失效。"""
+    res = reset_ext_token()
+    return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+
+
+@router.get("/api/m3u8/tasks")
+async def portal_m3u8_tasks(limit: int = 50):
+    """任务队列页「网页下载」分区：M3U8 任务列表（门户 Cookie 鉴权）。"""
+    try:
+        limit = int(limit or 50)
+    except (TypeError, ValueError):
+        limit = 50
+    limit = min(200, max(1, limit))
+    return JSONResponse(get_m3u8_tasks(limit=limit))
+
+
+@router.post("/api/m3u8/cancel")
+async def portal_m3u8_cancel(request: Request):
+    """任务队列页取消 M3U8 任务。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    task_id = str((body or {}).get("task_id") or "").strip()
+    if not task_id:
+        return JSONResponse({"ok": False, "message": "缺少 task_id 参数"}, status_code=400)
+    if not await cancel_m3u8_task(task_id):
+        return JSONResponse({"ok": False, "message": "任务不存在，或当前状态不允许取消"}, status_code=404)
+    return JSONResponse({"ok": True, "message": "任务已取消"})
+
+
+@router.post("/api/m3u8/retry")
+async def portal_m3u8_retry(request: Request):
+    """任务队列页重试 M3U8 任务（断点续传）。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    task_id = str((body or {}).get("task_id") or "").strip()
+    if not task_id:
+        return JSONResponse({"ok": False, "message": "缺少 task_id 参数"}, status_code=400)
+    if not await retry_m3u8_task(task_id):
+        return JSONResponse({"ok": False, "message": "任务不存在，或当前状态不允许重试"}, status_code=404)
+    return JSONResponse({"ok": True, "message": "任务已重新入队", "task_id": task_id})
+
+
+@router.post("/api/m3u8/delete")
+async def portal_m3u8_delete(request: Request):
+    """任务队列页删除 M3U8 任务（回收分片目录）。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    task_id = str((body or {}).get("task_id") or "").strip()
+    if not task_id:
+        return JSONResponse({"ok": False, "message": "缺少 task_id 参数"}, status_code=400)
+    ok, message, freed = await delete_m3u8_task(task_id)
+    if not ok:
+        return JSONResponse({"ok": False, "message": message, "freed": 0}, status_code=404)
+    return JSONResponse({"ok": True, "message": message, "freed": freed})
+

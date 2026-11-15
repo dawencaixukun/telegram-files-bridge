@@ -690,7 +690,9 @@ async def _download_worker(task_id: str) -> None:
             task["speed_bps"] = 0
             task["error"] = ""
             task["updated_at"] = time.time()
+            task["output_path"] = final_out_path
             shutil.rmtree(tmp_dir, ignore_errors=True)
+            _archive_enqueue_task(task, final_out_path)
             _clean_old_m3u8_tasks()
             _m3u8_tasks_save()
 
@@ -715,7 +717,56 @@ async def _download_worker(task_id: str) -> None:
 # ---------------------------------------------------------------------
 # 8. 对外业务接口封装
 # ---------------------------------------------------------------------
-async def submit_m3u8_task(url: str, headers: Optional[Dict[str, Any]] = None, title: str = "") -> Tuple[Dict[str, Any], bool]:
+
+# ---- 完成后自动归档（复用既有归档管线；受设置页「自动归档」总开关约束）----
+def _archive_enqueue_task(task: Dict[str, Any], out_path: str) -> None:
+    """成品落盘后登记一条归档任务。失败只记日志，不改任务结果。"""
+    try:
+        import hashlib
+        from services.archive_service import _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _archive_enqueue
+        from core.config import _archive_norm_dir, _archive_join
+
+        if not bool(_ARCHIVE_CONFIG.get("autoArchive", True)):
+            log.info("自动归档开关已关闭，跳过 m3u8 任务 %s", task.get("id"))
+            return
+        remote_dir = _archive_norm_dir(str(task.get("remote_dir") or ""))
+        if not remote_dir:
+            remote_dir = _archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or ""))
+        if not remote_dir or remote_dir == "/":
+            remote_dir = "/m3u8"
+        clean_name = str(task.get("filename") or os.path.basename(out_path) or "m3u8.mp4")
+        digest = hashlib.sha1(str(task.get("url") or "").encode("utf-8")).hexdigest()[:16]
+        uid = f"m3u8-{digest}"
+        job = {
+            "id": secrets.token_hex(6),
+            "unique_id": uid,
+            "filename": clean_name,
+            "raw_filename": clean_name,
+            "size_bytes": os.path.getsize(out_path) if os.path.exists(out_path) else None,
+            "local_path": out_path,
+            "remote_dir": remote_dir,
+            "remote_path": _archive_join(remote_dir, clean_name),
+            "policy": "m3u8",
+            "delete_local": bool(_ARCHIVE_CONFIG.get("deleteLocal", True)),
+            "state": "queued",
+            "progress": 0,
+            "error": "",
+            "created_at": time.time(),
+            "updated_at": time.time(),
+            "archived_at": 0.0,
+            "auto": True,
+            "auto_attempts": 1,
+            "rule_id": "m3u8",
+        }
+        _ARCHIVE_JOBS[job["id"]] = job
+        _archive_enqueue(job)
+        task["archived_job_id"] = job["id"]
+        task["remote_dir"] = remote_dir
+        log.info("m3u8 任务 %s 已入队归档 → %s", task.get("id"), job["remote_path"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("m3u8 任务自动归档失败（%s）: %s", task.get("id"), e)
+
+async def submit_m3u8_task(url: str, headers: Optional[Dict[str, Any]] = None, title: str = "", remote_dir: str = "") -> Tuple[Dict[str, Any], bool]:
     """提交下载任务，返回 (task, is_duplicate)。"""
     norm_url = url.strip()
     # 查重：同一 url 已有活跃或成功任务则复用
@@ -742,6 +793,8 @@ async def submit_m3u8_task(url: str, headers: Optional[Dict[str, Any]] = None, t
         "output_size": 0,
         "error": "",
         "headers": headers or {},
+        "remote_dir": str(remote_dir or ""),
+        "archived_job_id": "",
         "created_at": time.time(),
         "updated_at": time.time(),
     }
@@ -780,6 +833,8 @@ def get_m3u8_tasks(limit: int = 50) -> Dict[str, Any]:
             "duration_secs": t.get("duration_secs") or 0.0,
             "encrypted": bool(t.get("encrypted")),
             "output_size": t.get("output_size") or 0,
+            "archived_job_id": t.get("archived_job_id") or "",
+            "remote_dir": t.get("remote_dir") or "",
             "error": t.get("error") or ""
         })
     return {"ok": True, "active": active_count, "tasks": res_tasks}
@@ -831,6 +886,121 @@ async def retry_m3u8_task(task_id: str) -> bool:
     t = asyncio.create_task(_download_worker(task_id))
     _M3U8_ACTIVE_TASKS[task_id] = t
     return True
+
+
+# 模块导入时初始化
+_m3u8_tasks_load()
+get_or_create_ext_token()
+
+# ---------------------------------------------------------------------
+# 9. 插件 Token 管理（门户设置页用，需登录 + CSRF 保护）
+# ---------------------------------------------------------------------
+_EXT_TOKEN_MASK_HEAD = 4
+
+
+def ext_token_info() -> Dict[str, Any]:
+    """返回给设置页展示的 Token 摘要（明文 + 掩码 + 长度）。"""
+    token = get_or_create_ext_token()
+    masked = ""
+    if token:
+        head = token[:_EXT_TOKEN_MASK_HEAD]
+        tail = token[-4:] if len(token) > _EXT_TOKEN_MASK_HEAD + 4 else ""
+        masked = f"{head}****{tail}"
+    return {"ok": True, "token": token, "masked": masked,
+            "length": len(token or ""), "path": _ext_token_path()}
+
+
+def reset_ext_token() -> Dict[str, Any]:
+    """重置 Token：写入新值，旧值立即失效（校验时重新读文件）。"""
+    new_token = secrets.token_hex(20)
+    path = _ext_token_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new_token + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except Exception as e:  # noqa: BLE001
+        log.error("重置 .ext_token 失败: %s", e)
+        return {"ok": False, "message": f"写入 Token 失败: {e}"}
+    _RATE_LIMITS.clear()
+    return {"ok": True, "token": new_token,
+            "masked": f"{new_token[:_EXT_TOKEN_MASK_HEAD]}****{new_token[-4:]}",
+            "length": len(new_token), "path": path,
+            "message": "Token 已重置，插件的旧 Token 立即失效"}
+
+
+# ---------------------------------------------------------------------
+# 10. 归档目录（给插件选目标目录）
+# ---------------------------------------------------------------------
+async def ext_archive_dirs(path: str = "/") -> Dict[str, Any]:
+    """插件端点版的归档目录浏览：与网页端 /openlist/dirs 同一实现。"""
+    try:
+        from services.openlist_service import openlist_dirs as _dirs
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "message": f"目录服务不可用: {e}"}
+    return await _dirs(path)
+
+
+# ---------------------------------------------------------------------
+# 11. 删除任务（回收分片暂存目录与任务记录）
+# ---------------------------------------------------------------------
+def _task_dir_of(task: Dict[str, Any]) -> Optional[str]:
+    """任务的分片暂存目录（下载期是 DOWNLOADS_DIR/.m3u8_tmp_<id>）。"""
+    task_id = str(task.get("id") or "")
+    if not task_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", task_id):
+        return None
+    return os.path.join(DOWNLOADS_DIR, f".m3u8_tmp_{task_id}")
+
+
+def _safe_remove_task_dir(task: Dict[str, Any]) -> int:
+    """删除任务暂存目录，带目录红线：真实路径必须落在 DOWNLOADS_DIR 内。"""
+    target = _task_dir_of(task)
+    if not target:
+        return 0
+    try:
+        real_base = os.path.realpath(DOWNLOADS_DIR)
+        real_target = os.path.realpath(target)
+    except OSError:
+        return 0
+    if not real_target.startswith(real_base + os.sep):
+        log.warning("拒绝删除越界目录: %s", real_target)
+        return 0
+    if os.path.basename(real_target) != f".m3u8_tmp_{task.get('id')}":
+        return 0
+    if not os.path.isdir(real_target):
+        return 0
+    freed = 0
+    for root, _dirs, files in os.walk(real_target):
+        for fn in files:
+            try:
+                freed += os.path.getsize(os.path.join(root, fn))
+            except OSError:
+                pass
+    shutil.rmtree(real_target, ignore_errors=True)
+    return freed
+
+
+async def delete_m3u8_task(task_id: str) -> Tuple[bool, str, int]:
+    """删除一个终态任务：回收分片目录、移除任务记录。返回 (ok, message, freed)。"""
+    task = _M3U8_TASKS.get(str(task_id or ""))
+    if not task:
+        return False, "任务不存在", 0
+    state = str(task.get("state") or "")
+    if state in ("queued", "running"):
+        return False, "任务仍在进行中，请先取消再删除", 0
+    active = _M3U8_ACTIVE_TASKS.get(task_id)
+    if active is not None and not active.done():
+        return False, "任务协程仍在收尾，请稍后再试", 0
+    freed = _safe_remove_task_dir(task)
+    _M3U8_TASKS.pop(task_id, None)
+    _M3U8_ACTIVE_TASKS.pop(task_id, None)
+    _m3u8_tasks_save()
+    return True, "已删除", freed
 
 
 # 模块导入时初始化

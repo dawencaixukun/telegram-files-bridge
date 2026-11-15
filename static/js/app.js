@@ -2356,6 +2356,177 @@
     };
   };
 
+/* ---------------- 浏览器插件接入：Token 管理 ---------------- */
+  window.extPluginCard = function extPluginCard() {
+    return {
+      cfg: { token: '', masked: '', length: 0, path: '.ext_token' },
+      apiBase: '',
+      busy: false,
+      load: function () {
+        var self = this;
+        var proto = location.protocol === 'https:' ? 'https:' : 'http:';
+        self.apiBase = proto + '//' + location.host;
+        fetch('/api/ext-token/info', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) {
+              self.cfg.token = d.token || '';
+              self.cfg.masked = d.masked || '';
+              self.cfg.length = d.length || 0;
+              self.cfg.path = d.path || '.ext_token';
+            }
+          })
+          .catch(function () {});
+      },
+      copyToken: function () {
+        var t = this.cfg.token || '';
+        if (!t) { window.__toast('Token 尚未加载', 'error'); return; }
+        var done = function () { window.__toast('Token 已复制', 'success', '粘贴到插件设置即可'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(t).then(done).catch(function () { window.__toast('复制失败，请手动选择', 'error'); });
+        } else {
+          window.__toast('当前环境不支持剪贴板', 'error');
+        }
+      },
+      resetToken: function () {
+        var self = this;
+        if (!window.confirm('重置后旧 Token 立即失效，需要用新 Token 回插件重新填写。确定重置？')) return;
+        self.busy = true;
+        fetch('/api/ext-token/reset', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
+          },
+          body: JSON.stringify({})
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            self.busy = false;
+            if (d && d.ok) {
+              window.__toast('Token 已重置', 'success', '请到插件里更新 Token');
+              self.load();
+            } else {
+              window.__toast('重置失败', 'error', (d && d.message) || '服务端异常');
+            }
+          })
+          .catch(function (e) {
+            self.busy = false;
+            window.__toast('重置失败', 'error', '网络异常: ' + e);
+          });
+      }
+    };
+  };
+
+/* ---------------- 任务队列：网页下载（插件 M3U8 任务） ---------------- */
+  window.webDownloadPanel = function webDownloadPanel() {
+    return {
+      tasks: [],
+      active: 0,
+      loading: false,
+      error: '',
+      busy: '',
+      _timer: null,
+      init: function () {
+        this.load();
+      },
+      load: function () {
+        var self = this;
+        self.loading = true;
+        fetch('/api/m3u8/tasks?limit=50', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            self.loading = false;
+            if (d && d.ok) {
+              self.error = '';
+              self.tasks = d.tasks || [];
+              self.active = d.active || 0;
+            } else {
+              self.error = (d && d.message) || '读取网页下载任务失败';
+              self.tasks = [];
+              self.active = 0;
+            }
+            self.schedule();
+          })
+          .catch(function (e) {
+            self.loading = false;
+            self.error = '读取网页下载任务失败: ' + e;
+            self.schedule();
+          });
+      },
+      schedule: function () {
+        var self = this;
+        if (self._timer) { clearTimeout(self._timer); self._timer = null; }
+        // 只在有排队/下载中任务时轮询，空闲自动停表
+        if (self.active > 0) {
+          self._timer = setTimeout(function () { self.load(); }, 4000);
+        }
+      },
+      pct: function (t) {
+        var total = Number(t.total_segments) || 0;
+        var done = Number(t.done_segments) || 0;
+        if (t.state === 'done') return 100;
+        if (!total) return 0;
+        return Math.max(0, Math.min(100, Math.round(done * 100 / total)));
+      },
+      stateLabel: function (s) {
+        return ({ queued: '排队', running: '下载中', done: '已完成', failed: '失败', cancelled: '已取消' })[s] || (s || '未知');
+      },
+      stateClass: function (s) {
+        return ({ queued: 'queued', running: 'download', done: 'archived', failed: 'failed', cancelled: 'paused' })[s] || 'pending';
+      },
+      fmtSize: function (n) {
+        n = Number(n) || 0;
+        if (n <= 0) return '—';
+        var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0, v = n;
+        while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+        return (i === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + u[i];
+      },
+      fmtSpeed: function (bps) {
+        var b = (Number(bps) || 0) / 8;
+        if (b <= 0) return '0 B/s';
+        var u = ['B/s', 'KB/s', 'MB/s', 'GB/s'], i = 0;
+        while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+        return (i === 0 ? b : b.toFixed(1)) + ' ' + u[i];
+      },
+      formatDuration: function (secs) {
+        var s = Math.round(Number(secs) || 0);
+        var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+        var pad = function (x) { return (x < 10 ? '0' : '') + x; };
+        return h ? (h + ':' + pad(m) + ':' + pad(sec)) : (m + ':' + pad(sec));
+      },
+      act: function (t, action) {
+        var self = this;
+        var label = ({ cancel: '取消', retry: '重试', delete: '删除' })[action] || action;
+        if (action === 'delete' && !window.confirm('删除任务「' + (t.filename || t.id) + '」？会回收本地分片暂存目录，云端已归档的文件不受影响。')) return;
+        self.busy = t.id;
+        fetch('/api/m3u8/' + action, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
+          },
+          body: JSON.stringify({ task_id: t.id })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            self.busy = '';
+            if (d && d.ok) {
+              var extra = (action === 'delete' && d.freed) ? ('，释放 ' + self.fmtSize(d.freed)) : '';
+              window.__toast('已' + label, 'success', (d.message || '') + extra);
+              self.load();
+            } else {
+              window.__toast(label + '失败', 'error', (d && d.message) || '服务端异常');
+            }
+          })
+          .catch(function (e) {
+            self.busy = '';
+            window.__toast(label + '失败', 'error', '网络异常: ' + e);
+          });
+      }
+    };
+  };
+
   /* ---------------- 云端在线播放与播放器联动 ---------------- */
   var curStreamUrl = '';
   window.__playCloudVideo = function (cloudPath, filename) {
