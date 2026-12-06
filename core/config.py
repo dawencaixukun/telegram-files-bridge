@@ -101,6 +101,9 @@ OPENLIST_URL = os.environ.get("OPENLIST_URL", "http://127.0.0.1:5244").rstrip("/
 PORTAL_COOKIE = "tf_portal"
 CSRF_COOKIE = "tf_portal_csrf"
 CSRF_HEADER = "X-CSRF-Token"
+# 浏览页「上次看的会话」：值是 tg:chat:type。刷新页面、从导航栏再次点进
+# /browse（不带参数）都回到这个会话，而不是每次都跳回默认的收藏（用户 m03983）。
+BROWSE_LAST_COOKIE = "tf_browse_last"
 
 _SECRET_FILE = os.path.join(APP_ROOT_DIR, ".bridge_secret")
 _INIT_FLAG_FILE = os.path.join(APP_ROOT_DIR, ".bridge_initialized")

@@ -165,6 +165,25 @@
     hideArchived: {{ 'true' if hide_archived else 'false' }}
   };
 
+  /* 记住当前会话（用户 m03983）：同步改 URL 与 tf_browse_last cookie。
+     URL 让「F5 刷新」停在原会话；cookie 让从导航栏再点一次「浏览下载」
+     （不带参数）也回到这里 —— 服务端 browse_page 缺参时会读同名 cookie。
+     值形如 tg:chat:type，三个字段都来自服务端渲染的状态，不含用户输入。 */
+  window.__browseRemember = function () {
+    var s = window.__BROWSE_STATE || {};
+    var vals = [s.tg || '', s.chat || '', s.type || 'media'];
+    try {
+      document.cookie = 'tf_browse_last=' + vals.join(':')
+        + ';path=/;max-age=' + (30 * 86400) + ';samesite=lax';
+    } catch (e) { /* 隐私模式下写不了 cookie：URL 仍在，刷新照样不丢 */ }
+    try {
+      history.replaceState(history.state, '',
+        '/browse?tg=' + encodeURIComponent(vals[0])
+        + '&chat=' + encodeURIComponent(vals[1])
+        + '&type=' + encodeURIComponent(vals[2]));
+    } catch (e) {}
+  };
+
   /* 切换聊天 */
   window.__browseSelectChat = function (btn) {
     if (!btn) return;
@@ -179,6 +198,7 @@
     var titleEl = document.getElementById('browseCurTitle');
     if (titleEl) titleEl.textContent = title;
     window.__browseToggleSidePanel(true);   // 弹层形态：选中即收起
+    window.__browseRemember();
     window.__browseReload();
   };
 
@@ -189,6 +209,7 @@
     document.querySelectorAll('.browse-tools .type-chip').forEach(function (btn) {
       btn.classList.toggle('active', btn.dataset.type === t);
     });
+    window.__browseRemember();
     window.__browseReload();
   };
 
