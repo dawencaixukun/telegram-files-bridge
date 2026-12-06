@@ -6,8 +6,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/TDLib-后端下载-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="TDLib">
-  <img src="https://img.shields.io/badge/OpenList-网盘归档-FF6B35?style=for-the-badge" alt="OpenList">
+  <img src="https://img.shields.io/badge/TDLib-downloader-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="TDLib">
+  <img src="https://img.shields.io/badge/OpenList-storage-FF6B35?style=for-the-badge" alt="OpenList">
   <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="MIT">
 </p>
 
