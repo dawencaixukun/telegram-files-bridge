@@ -8,6 +8,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% if variant == 'init' %}初始化管理员{% else %}登录 · TG 归档台{% endif %}</title>
+  {# 登录页是独立 head（不继承 base.html），图标要自己写一份。
+     版本戳仍走 asset_v()：换图标后不必手动改数字。 #}
+  {% set _v = asset_v() %}
+  <link rel="icon" href="/static/favicon.ico?v={{ _v.favicon_ico }}" sizes="16x16 32x32 48x48 64x64 128x128">
+  <link rel="apple-touch-icon" href="/static/favicon.png?v={{ _v.favicon_png }}">
   <script>
     (function () {
       try {
