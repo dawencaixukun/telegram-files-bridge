@@ -64,6 +64,27 @@ def _cloud_groups_for_page(groups, page_size: int = CLOUD_PAGE_SIZE):
         })
     return out
 
+def _local_rows(tasks_list: List[Dict[str, Any]], openlist_ready: bool) -> List[Dict[str, Any]]:
+    """本地在存的行 = 后端任务记录 + downloads/ 落地文件。
+
+    downloads/ 里是 m3u8 / 扩展下载的产物，从不写进 Java 后端的 FileRecord，
+    只按任务聚合就永远读不到它们：页面里看不到、下不了、删不了，只能占盘
+    （用户 m03675 报的就是这个）。合成 uid 前缀 local:，删除时路径只从扫描
+    结果还原，不信任请求体。
+    """
+    _ai = _archive_index_snapshot()
+    rows = [_enrich_archive(f, openlist_ready, _ai)
+            for f in _dedup_files([_to_local_file_from_task(t) for t in tasks_list])]
+    known = [_resolve_host_local_path(str(t.get("local_path") or "")) for t in tasks_list]
+    for f in _downloads_orphan_rows(known):
+        row = _enrich_archive(f, openlist_ready, _ai)
+        # 合成条目没有后端 uid，归档调用会打空：按钮禁用并说明来源。
+        row["arch_btn"] = {"enabled": False, "label": "仅本地",
+                           "title": "来自下载目录（m3u8 / 扩展下载），没有 TG 记录，只能下载或删除"}
+        rows.append(row)
+    return rows
+
+
 @router.get("/library/local", response_class=HTMLResponse)
 async def library_local(request: Request, category: str = ""):
     tasks_list, openlist_ready, sources, ctx = await asyncio.gather(
@@ -74,7 +95,7 @@ async def library_local(request: Request, category: str = ""):
     )
     # 本地在存：所有文件记录经过严格在盘门禁过滤，已归档且本地已删除的文件自动隐藏
     _ai = _archive_index_snapshot()
-    all_files = [_enrich_archive(f, openlist_ready, _ai) for f in _dedup_files([_to_local_file_from_task(t) for t in tasks_list])]
+    all_files = _local_rows(tasks_list, openlist_ready)
     in_stock_files = [f for f in all_files if _is_local_in_stock(f)]
     unarchived_count = sum(1 for f in in_stock_files if not (f.get("archive") and f.get("archive", {}).get("state") == "done"))
     archived_count = sum(1 for f in in_stock_files if f.get("archive") and f.get("archive", {}).get("state") == "done")
@@ -189,7 +210,7 @@ async def partial_local_files(request: Request, source: str = "", type: str = ""
     tasks_list = await tasks_all()
     openlist_ready = await _openlist_ready()
     _ai = _archive_index_snapshot()
-    all_files = [_enrich_archive(f, openlist_ready, _ai) for f in _dedup_files([_to_local_file_from_task(t) for t in tasks_list])]
+    all_files = _local_rows(tasks_list, openlist_ready)
     files = [f for f in all_files if _is_local_in_stock(f)]
     filtered = _filter_local_files(files, source=source, ftype=type, fsize=size, archive_status=category)
     return templates.TemplateResponse("partials/_local_files.html", {
@@ -240,6 +261,16 @@ async def library_local_delete(request: Request):
     for uid in uids:
         t = by_uid.get(uid)
         if not t:
+            # 下载目录里的存量文件（uid 形如 local:<sha1>）：路径只从扫描结果还原
+            op = _downloads_orphan_path(uid)
+            if op:
+                ok, err = await _safe_delete_local_path(op)
+                if not ok:
+                    errors.append({"uniqueId": uid, "message": f"删除磁盘文件失败: {err}"})
+                    continue
+                _downloads_scan_invalidate()
+                deleted.append(uid)
+                continue
             if uid in _DELETED_LOCAL_UIDS:
                 deleted.append(uid)
                 continue

@@ -766,7 +766,11 @@ def _sum_human(files: List[Dict[str, Any]]) -> str:
     total = 0
     has_any = False
     for f in files:
+        # 任务行只带 _size_bytes（_to_local_file_from_task 的产物），
+        # 只读 size_bytes 会让整页显示「合计 0 B」，文件明明都在盘上。
         b = f.get("size_bytes")
+        if b is None:
+            b = f.get("_size_bytes")
         if b is not None:
             try:
                 total += int(b)
