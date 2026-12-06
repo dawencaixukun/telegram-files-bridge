@@ -104,6 +104,143 @@ def _local_stock_exists(task: Dict[str, Any]) -> bool:
         return False
 
 
+# ---------------------------------------------------------------------
+# 下载落地目录（downloads/）：m3u8 与扩展下载的产物不写进 Java 后端的
+# FileRecord，只按任务记录聚合就永远读不到它们 —— 页面看不到、下不了、
+# 删不了，只能占着磁盘（用户 m03675）。按磁盘扫描补成同构行。
+# ---------------------------------------------------------------------
+_DOWNLOADS_DIR = os.path.join(APP_ROOT_DIR, "downloads")
+_DOWNLOADS_UID_PREFIX = "local:"
+_DOWNLOADS_SCAN_TTL = 5.0
+_DOWNLOADS_SCAN: Dict[str, Any] = {"ts": 0.0, "items": []}
+
+# 只用来给合成行填 _type/_mimeType（页面按类型筛选、选图标都要它）。
+_MIME_BY_EXT = {
+    ".mp4": "video/mp4", ".mkv": "video/x-matroska", ".webm": "video/webm",
+    ".mov": "video/quicktime", ".ts": "video/mp2t", ".m4v": "video/x-m4v",
+    ".flv": "video/x-flv", ".avi": "video/x-msvideo",
+    ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".flac": "audio/flac", ".wav": "audio/wav",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".webp": "image/webp", ".gif": "image/gif",
+    ".pdf": "application/pdf",
+}
+
+
+def _downloads_scan_invalidate() -> None:
+    """删除/新增落地文件后立刻让下一次渲染重扫，不等 TTL。"""
+    _DOWNLOADS_SCAN["ts"] = 0.0
+
+
+def _m3u8_busy_paths() -> set:
+    """正在下载/合并的 m3u8 输出文件：合并中途的成品是半截字节，不算本地存量。"""
+    try:
+        from services import m3u8_service as _m3u8
+    except Exception:  # noqa: BLE001
+        return set()
+    tasks = getattr(_m3u8, "_M3U8_TASKS", {}) or {}
+    busy = set()
+    for t in tasks.values():
+        if str(t.get("state") or "") in ("queued", "running"):
+            p = str(t.get("output_path") or t.get("filename") or "")
+            if p:
+                busy.add(os.path.abspath(p if os.path.isabs(p) else os.path.join(_DOWNLOADS_DIR, p)))
+    return busy
+
+
+def _downloads_dir_scan() -> List[Dict[str, Any]]:
+    """扫 downloads/ 顶层普通文件（跳过 .m3u8_tmp_* 之类的点号临时目录）。"""
+    now = time.monotonic()
+    if _DOWNLOADS_SCAN["ts"] and now - _DOWNLOADS_SCAN["ts"] < _DOWNLOADS_SCAN_TTL:
+        return _DOWNLOADS_SCAN["items"]
+    items: List[Dict[str, Any]] = []
+    try:
+        with os.scandir(_DOWNLOADS_DIR) as it:
+            for ent in it:
+                name = ent.name
+                if name.startswith("."):
+                    continue
+                try:
+                    if not ent.is_file(follow_symlinks=False):
+                        continue
+                    st = ent.stat()
+                except OSError:
+                    continue
+                items.append({
+                    "uid": _DOWNLOADS_UID_PREFIX + hashlib.sha1(name.encode("utf-8")).hexdigest()[:16],
+                    "name": name,
+                    "path": os.path.abspath(ent.path),
+                    "size_bytes": int(getattr(st, "st_size", 0) or 0),
+                    "mtime": float(getattr(st, "st_mtime", 0) or 0),
+                })
+    except OSError as e:  # noqa: BLE001
+        log.debug("扫描下载目录失败: %s", e)
+        items = []
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    _DOWNLOADS_SCAN["ts"] = now
+    _DOWNLOADS_SCAN["items"] = items
+    return items
+
+
+def _downloads_orphan_rows(known_paths: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """把 downloads/ 里没有被任务记录覆盖的文件合成「本地在存」行。
+
+    known_paths：任务记录已占用的本地路径，避免同一个文件出现两遍。
+    """
+    known = set()
+    for p in (known_paths or ()):
+        sp = str(p or "").strip()
+        if sp:
+            known.add(os.path.abspath(sp))
+    busy = _m3u8_busy_paths()
+    out: List[Dict[str, Any]] = []
+    for it in _downloads_dir_scan():
+        if it["path"] in known or it["path"] in busy:
+            continue
+        ext = os.path.splitext(it["name"])[1].lower()
+        mime = _MIME_BY_EXT.get(ext, "")
+        if mime.startswith("video/"):
+            ftype = "video"
+        elif mime.startswith("image/"):
+            ftype = "photo"
+        elif mime.startswith("audio/"):
+            ftype = "audio"
+        else:
+            ftype = "document"
+        out.append({
+            "filename": it["name"],
+            "size": _fmt_size(it["size_bytes"]),
+            "size_bytes": it["size_bytes"],
+            # 来源给固定值：任务行的 source 是聊天标题，筛选下拉里不会和它撞。
+            "source": "下载目录",
+            "time": _fmt_time(it["mtime"]),
+            "status": "completed",
+            "local_path": it["path"],
+            "_unique_id": it["uid"],
+            "_download_status": "completed",
+            "_transfer_status": "",
+            "_type": ftype,
+            "_mimeType": mime,
+            "_size_bytes": it["size_bytes"],
+            "_orphan": True,
+        })
+    return out
+
+
+def _downloads_orphan_path(uid: str) -> str:
+    """合成 uid → 磁盘路径。只认扫描结果，请求体里塞的任何路径都到不了这里。"""
+    s = str(uid or "")
+    if not s.startswith(_DOWNLOADS_UID_PREFIX):
+        return ""
+    for cache_pass in (True, False):
+        if not cache_pass:
+            _downloads_scan_invalidate()
+        for it in _downloads_dir_scan():
+            if it["uid"] == s and os.path.isfile(it["path"]):
+                return it["path"]
+    return ""
+
+
 def _stable_task_id(unique_id: Any, index: int) -> int:
     if unique_id:
         h = hashlib.sha1(str(unique_id).encode()).hexdigest()[:12]
@@ -1267,7 +1404,10 @@ async def _ctx(request: Any, page_id="", active_nav="", active_page="", extra=No
             # （下载完成 + 文件真实在磁盘 + uid 未标记删除）。
             # 旧口径 status not in (archived, isolated) 会把「下载中/失败/
             # 本地文件已删」全算进去，导致徽标 5、页面只有 2。
-            "local_unarchived": sum(1 for t in tasks if _local_stock_exists(t)),
+            "local_unarchived": (sum(1 for t in tasks if _local_stock_exists(t))
+                                 + len(_downloads_orphan_rows(
+                                     [_resolve_host_local_path(str(t.get("local_path") or ""))
+                                      for t in tasks]))),
             "isolated_count": await _isolated_count(tasks),
             "alert_count": sum(1 for a in alerts if a["unread"]),
             "alerts": alerts,
