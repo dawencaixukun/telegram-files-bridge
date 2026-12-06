@@ -16,6 +16,7 @@ import re
 import secrets
 import shutil
 import socket
+import threading
 import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
@@ -41,6 +42,12 @@ _M3U8_ACTIVE_TASKS: Dict[str, asyncio.Task] = {}
 _M3U8_SUBPROCESSES: Dict[str, asyncio.subprocess.Process] = {}
 _M3U8_CANCELLED_SET = set()
 _M3U8_SEMAPHORE: Optional[asyncio.Semaphore] = None
+
+# 落地路径分配锁：同名任务并发合并时，os.path.exists 检查会同时通过，
+# 两个任务都拿到同一个 name.mp4，后者（ffmpeg -y）覆盖前者。这里用进程内
+# 保留集合把「已分配但还没落盘」的名字也算成占用，任务结束后再释放。
+_OUTPUT_PATH_LOCK = threading.Lock()
+_RESERVED_OUTPUT_PATHS: set = set()
 
 # 限流记录：token -> [timestamps]
 _RATE_LIMITS: Dict[str, List[float]] = {}
@@ -383,13 +390,31 @@ def _clean_m3u8_filename(title: str, url: str) -> str:
 
 
 def _resolve_unique_filepath(downloads_dir: str, filename: str) -> str:
+    """分配一个不与他人冲突的落地路径，并**立刻保留**它。
+
+    只查 os.path.exists 不够：两个同名任务并发合并时文件都还没落盘，两边
+    会同时通过检查拿到同一个路径，后写的那个覆盖前一个（ffmpeg -y）。
+    保留集合把「已分配、未落盘」也算作占用；任务结束由 _release_output_path 释放。
+    """
     base, ext = os.path.splitext(filename)
     candidate = filename
     counter = 1
-    while os.path.exists(os.path.join(downloads_dir, candidate)):
-        candidate = f"{base}_{counter}{ext}"
-        counter += 1
-    return os.path.join(downloads_dir, candidate)
+    with _OUTPUT_PATH_LOCK:
+        while True:
+            path = os.path.abspath(os.path.join(downloads_dir, candidate))
+            if not os.path.exists(path) and path not in _RESERVED_OUTPUT_PATHS:
+                _RESERVED_OUTPUT_PATHS.add(path)
+                return path
+            candidate = f"{base}_{counter}{ext}"
+            counter += 1
+
+
+def _release_output_path(path: str) -> None:
+    """任务结束（成功/失败/取消）后释放路径保留，避免集合无界增长。"""
+    if not path:
+        return
+    with _OUTPUT_PATH_LOCK:
+        _RESERVED_OUTPUT_PATHS.discard(os.path.abspath(path))
 
 
 # ---------------------------------------------------------------------
@@ -439,6 +464,7 @@ async def _download_worker(task_id: str) -> None:
         tmp_dir = os.path.join(DOWNLOADS_DIR, f".m3u8_tmp_{task_id}")
         os.makedirs(tmp_dir, exist_ok=True)
 
+        final_out_path = ""
         try:
             # 1. 获取最新 playlist
             async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, trust_env=False) as client:
@@ -739,6 +765,8 @@ async def _download_worker(task_id: str) -> None:
             task["updated_at"] = time.time()
             _m3u8_tasks_save()
         finally:
+            # 成功时文件已在磁盘（exists 会继续挡住同名），失败/取消时释放名字给后来者。
+            _release_output_path(final_out_path)
             _M3U8_ACTIVE_TASKS.pop(task_id, None)
             _M3U8_SUBPROCESSES.pop(task_id, None)
             _M3U8_CANCELLED_SET.discard(task_id)
@@ -754,7 +782,8 @@ def _archive_enqueue_task(task: Dict[str, Any], out_path: str) -> None:
     try:
         import hashlib
         from services.archive_service import _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _archive_enqueue
-        from core.config import _archive_norm_dir, _archive_join
+        from core.config import _archive_norm_dir, _archive_join, _archive_unique_name
+        from core.state import _archive_path_owners
 
         if not bool(_ARCHIVE_CONFIG.get("autoArchive", True)):
             log.info("自动归档开关已关闭，跳过 m3u8 任务 %s", task.get("id"))
@@ -764,19 +793,25 @@ def _archive_enqueue_task(task: Dict[str, Any], out_path: str) -> None:
             remote_dir = _archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or ""))
         if not remote_dir or remote_dir == "/":
             remote_dir = "/m3u8"
-        clean_name = str(task.get("filename") or os.path.basename(out_path) or "m3u8.mp4")
+        raw_name = str(task.get("filename") or os.path.basename(out_path) or "m3u8.mp4")
         digest = hashlib.sha1(str(task.get("url") or "").encode("utf-8")).hexdigest()[:16]
         uid = f"m3u8-{digest}"
+        # 云端同名唯一化：本地唯一化只看 downloads/ 目录，管不到网盘上已有的同名
+        # 文件；直接 PUT 到同一 remote_path 是覆盖语义（远端只剩后写的那个），
+        # 而 deleteLocal 默认 True，本地副本也会被删 —— 两头落空。
+        clean_name = _archive_unique_name(
+            remote_dir, raw_name, owner_of=_archive_path_owners(), uid=uid)
+        task["filename"] = clean_name
         job = {
             "id": secrets.token_hex(6),
             "unique_id": uid,
             "filename": clean_name,
-            "raw_filename": clean_name,
+            "raw_filename": raw_name,
             "size_bytes": os.path.getsize(out_path) if os.path.exists(out_path) else None,
             "local_path": out_path,
             "remote_dir": remote_dir,
             "remote_path": _archive_join(remote_dir, clean_name),
-            "policy": "m3u8",
+            "policy": "skip" if str(_ARCHIVE_CONFIG.get("policy") or "").lower() == "skip" else "overwrite",
             "delete_local": bool(_ARCHIVE_CONFIG.get("deleteLocal", True)),
             "state": "queued",
             "progress": 0,
