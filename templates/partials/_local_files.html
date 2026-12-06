@@ -57,6 +57,13 @@
            alt="" aria-hidden="true" loading="lazy" decoding="async">
       <img class="t-fg" src="/preview/{{ f._telegram_id }}/{{ pv_uid }}?chat={{ f._chat_id }}&amp;msg={{ f._msg_id }}{% if not f._thumb_uid %}&amp;heal=1{% endif %}"
            alt="{{ f.filename }}" loading="lazy" decoding="async">
+      {% elif f._local_thumb_uid %}
+      {# 本地落地文件（downloads/ 的 m3u8 / 扩展下载产物）：既没有 TG 消息也就没有
+         /preview，网盘里也还没有它。图片由服务端直出原文件，视频由 ffmpeg 抽帧
+         （按路径+大小+mtime 缓存一天）；抽不出来时前端 thumbFallback 会降级成
+         扩展名占位，不会留破图。 #}
+      <img class="t-bg" src="/library/local/thumb?uid={{ f._local_thumb_uid|urlencode }}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+      <img class="t-fg" src="/library/local/thumb?uid={{ f._local_thumb_uid|urlencode }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
       {% elif f._thumb %}
       {# 兜底：无 thumbnailUniqueId 且无法定位消息时退回 minithumbnail（40px 级） #}
       <img class="t-fg" src="data:image/jpeg;base64,{{ f._thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async">

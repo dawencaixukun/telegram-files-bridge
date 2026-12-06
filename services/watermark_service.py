@@ -271,6 +271,14 @@ async def _delete_local_file_by_job(job: Dict[str, Any]) -> Tuple[bool, str]:
             _DELETED_LOCAL_UIDS.add(uid)
         _archive_save()
         log.info("归档成功后已自动删除本地文件: %s", lp)
+        if uid.startswith("local:"):
+            # 下载目录落地文件：删除后立刻让 /library/local 的扫描缓存失效，
+            # 否则该行还会在页面上停留到 TTL 到期（点归档按钮会报文件不存在）。
+            try:
+                from services.task_service import _downloads_scan_invalidate
+                _downloads_scan_invalidate()
+            except Exception as e:  # noqa: BLE001
+                log.debug("失效下载目录扫描缓存失败: %s", e)
         await _notify_backend_remove_uid(uid)
         return True, ""
     job["local_delete_error"] = err
