@@ -5,19 +5,59 @@ routers/browse.py — 表现层路由模块：Telegram 频道资源浏览与文�
 """
 from core import *
 from services import *
+import re
 import time
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 # 「转发即下载」默认目录模板：转发场景会话名统一是收藏，按月份分目录。
 router = APIRouter()
 
+# 会话记忆 cookie 的存活期与合法字符（值形如 tg:chat:type；tg/chat 只允许数字）。
+_BROWSE_LAST_TTL = 30 * 86400
+_BROWSE_ID_RE = re.compile(r"-?[0-9]{1,25}")
+
+
+def _browse_has_chat(tree: List[Dict[str, Any]], tg: Any, chat: Any) -> bool:
+    """记住的会话是否仍存在：退群/改名/换账号后不能把用户钉在一个空会话上。"""
+    for acc in tree or []:
+        if str(acc.get("telegramId")) != str(tg):
+            continue
+        return any(str(c.get("chatId")) == str(chat) for c in (acc.get("chats") or []))
+    return False
+
+
+def _browse_parse_last(raw: Any) -> Optional[Tuple[str, str, str]]:
+    """解析「上次看的会话」cookie；格式非法一律当作没有（值来自浏览器，不可信）。"""
+    parts = unquote(str(raw or "")).split(":")
+    if len(parts) != 3:
+        return None
+    tg, chat, typ = (p.strip() for p in parts)
+    if not _BROWSE_ID_RE.fullmatch(tg) or not _BROWSE_ID_RE.fullmatch(chat):
+        return None
+    if typ not in {t for t, _ in _BROWSE_TYPES}:
+        typ = "media"
+    return tg, chat, typ
+
+
 @router.get("/browse", response_class=HTMLResponse)
-async def browse_page(request: Request, tg: str = "", chat: str = "", type: str = "media", hide_archived: str = ""):
-    """聊天浏览页：选聊天 → 浏览文件 → 勾选下载（收藏 Saved Messages 置顶）。"""
+async def browse_page(request: Request, tg: str = "", chat: str = "", type: str = "", hide_archived: str = ""):
+    """聊天浏览页：选聊天 → 浏览文件 → 勾选下载（收藏 Saved Messages 置顶）。
+
+    会话选择带记忆（用户 m03983）：URL 参数优先，其次上次记住的会话，最后才回落
+    默认的收藏；最终选择写回 cookie —— 刷新页面、或从导航栏再点一次「浏览下载」
+    （不带任何参数）都停在同一会话，不再跳回收藏。
+    """
     tree = await _browse_tree()
+    if not tg and not chat:
+        saved = _browse_parse_last(request.cookies.get(BROWSE_LAST_COOKIE, ""))
+        if saved and _browse_has_chat(tree, saved[0], saved[1]):
+            tg, chat = saved[0], saved[1]
+            if not type:
+                type = saved[2]
     if (not tg or not chat) and tree:
         tg = str(tree[0]["telegramId"])
         chats0 = tree[0]["chats"]
@@ -59,7 +99,16 @@ async def browse_page(request: Request, tg: str = "", chat: str = "", type: str 
         # 侧栏黑名单：模板据此显示「已隐藏 N 个会话 / 全部显示」提示条
         "browse_pins": _browse_pins_all(),
     })
-    return templates.TemplateResponse("browse.html", ctx)
+    resp = templates.TemplateResponse("browse.html", ctx)
+    # httponly=False：前端切会话时也要即时写同一个 cookie（省一次往返），
+    # 服务端这里只是兜底 —— 首次进入、或前端 JS 没跑起来时也能记住。
+    if tg and chat:
+        resp.set_cookie(
+            BROWSE_LAST_COOKIE, "%s:%s:%s" % (tg, chat, type),
+            max_age=_BROWSE_LAST_TTL, httponly=False, samesite="lax",
+            path="/", secure=SECURE_COOKIE,
+        )
+    return resp
 
 
 @router.get("/browse/account-tree", response_class=JSONResponse)

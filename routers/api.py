@@ -644,12 +644,24 @@ async def preview_file(request: Request, telegram_id: str, unique_id: str,
                             headers={"Cache-Control": "private, max-age=86400"})
         except Exception:
             pass
+        # 后端 /file/{uid} 只认它自己库里的 FileRecord，「链接」页解析出来的消息
+        # 不在文件库里 —— 缩略图其实早就补下载到本地磁盘了，后端照样回 500
+        # "File not found or not downloaded"，卡片就退化成 40px 糊图（用户 m03983）。
+        # 补图落盘时记过路径，这里直接读盘。
+        cached = _thumb_heal_local_bytes(unique_id)
+        if cached:
+            return Response(content=cached[0], media_type=cached[1],
+                            headers={"Cache-Control": "private, max-age=86400"})
     # 缩略图未在 TDLib 本地（后端 500 "not downloaded"）：补下载一次。
     # 注意补图后引用可能漂移 —— 用 heal 返回的**当前** uniqueId 取字节；
     # 且补图完成后后端的 uid 映射经 WS 异步更新，带两次短退避重试。
     new_uid = await _heal_thumbnail(unique_id, chat, msg)
     if not new_uid:
         return Response(content=b"", status_code=404, media_type="image/jpeg")
+    cached = _thumb_heal_local_bytes(new_uid) or _thumb_heal_local_bytes(unique_id)
+    if cached:
+        return Response(content=cached[0], media_type=cached[1],
+                        headers={"Cache-Control": "private, max-age=86400"})
     for wait in (0.0, 0.5, 1.5):
         if wait:
             await asyncio.sleep(wait)

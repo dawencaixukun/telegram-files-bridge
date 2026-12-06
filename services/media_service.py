@@ -6,10 +6,12 @@ services/media_service.py — 缩略图自愈引擎
 注：原 HTTP 206 范围请求解析、文件分片流式读取与 /api/media/* 系列接口
 （「边下边播 / 本地在线播放」）已按需求整体移除，本模块不再承担流式传输职责。
 """
+import os
 import time
 import asyncio
 from typing import Any, Dict, List, Optional, Set
 from core.backend import telegram_api_call
+from core.config import APP_ROOT_DIR
 from core.logging import log
 from services.throttle_service import throttle_thumb_allow as _throttle_thumb_allow
 
@@ -19,6 +21,75 @@ _thumb_heal_failed: Dict[str, float] = {}
 _thumb_heal_inflight: Set[str] = set()
 _thumb_heal_lock = asyncio.Lock()
 _THUMB_HEAL_SEM = asyncio.Semaphore(4)
+
+# 补图成功后落盘的本地路径（uid -> path）。
+# 后端 GET /api/{tg}/file/{uid} 只认它自己库里的 FileRecord：链接解析
+# （GetMessageLinkInfo）出来的消息不在文件库里，TDLib 明明把缩略图下载到盘上了，
+# 后端仍回 500 {"error":"File not found or not downloaded"}，/preview 就永远 404，
+# 卡片只能落 40px minithumbnail，视觉上就是一张黑色糊图（用户 m03983）。
+# 这里把路径记下来，/preview 直接读盘，不再反复问后端。
+_THUMB_HEAL_LOCAL: Dict[str, str] = {}
+_THUMB_HEAL_LOCAL_MAX = 400
+
+# 补图落地路径的「容器 → 宿主机」前缀映射：后端 tg-files-api 跑在 Docker 里
+# （/root/tg-files/app-data -> /app/data），它回报的是**容器内**路径；桥接进程
+# 在宿主机上，直接 open 容器路径只会 ENOENT（实测 exists=False），必须先换。
+_THUMB_HEAL_PATH_MAP = ("/app/data", "/data")
+
+
+def _thumb_heal_host_path(raw: Any) -> str:
+    """把后端报的文件路径换成本机可读路径；换完仍读不到返回空串。"""
+    p = str(raw or "")
+    if not p:
+        return ""
+    if os.path.isfile(p):
+        return p
+    for pref in _THUMB_HEAL_PATH_MAP:
+        if not p.startswith(pref + "/"):
+            continue
+        cand = os.path.join(APP_ROOT_DIR, p[len(pref) + 1:])
+        if os.path.isfile(cand):
+            return cand
+    return ""
+
+
+def _thumb_heal_remember(uid: Any, path: Any) -> None:
+    """记下补图落地的本地文件路径（带条数上限，按插入顺序淘汰）。"""
+    key = str(uid or "")
+    if not key:
+        return
+    val = _thumb_heal_host_path(path)
+    if not val:
+        log.info("thumb heal: 缩略图落地路径读不到 %s（%s）", key[:24], str(path)[:120])
+        return
+    if key not in _THUMB_HEAL_LOCAL and len(_THUMB_HEAL_LOCAL) >= _THUMB_HEAL_LOCAL_MAX:
+        _THUMB_HEAL_LOCAL.pop(next(iter(_THUMB_HEAL_LOCAL)), None)
+    _THUMB_HEAL_LOCAL[key] = val
+    log.debug("thumb heal: 本地缩略图 %s -> %s", key[:24], val)
+
+
+def _thumb_heal_local_bytes(uid: Any) -> Optional[tuple]:
+    """补图落地的缩略图字节 (bytes, ctype)；拿不到返回 None。
+
+    只读 /preview 用得到的图片级文件（补图目标本身就被 _THUMB_HEAL_MAX_BYTES
+    限制在 10 MB 内），文件消失时顺手摘掉记录，避免一直读空。
+    """
+    key = str(uid or "")
+    path = _THUMB_HEAL_LOCAL.get(key)
+    if not path:
+        return None
+    try:
+        if not os.path.isfile(path):
+            _THUMB_HEAL_LOCAL.pop(key, None)
+            return None
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        _THUMB_HEAL_LOCAL.pop(key, None)
+        return None
+    if not data:
+        return None
+    return data, "image/jpeg"
 
 
 def _collect_file_nodes(node: Any, out: List[Dict[str, Any]], depth: int = 0) -> None:
@@ -105,6 +176,10 @@ async def _heal_thumbnail(unique_id: str, chat_id: Any = None, message_id: Any =
             local = (dl if isinstance(dl, dict) else {}).get("local") or {}
             if local.get("isDownloadingCompleted") and local.get("path"):
                 log.info("thumb heal: 补图成功 %s -> %s", unique_id[:24], (target["uniqueId"] or "?")[:24])
+                # 两个 key 都记：补图后引用可能漂移，调用方手里的 uid 与 target 的
+                # uniqueId 未必相同，任一路径来都要能读到同一份字节。
+                _thumb_heal_remember(target["uniqueId"], local["path"])
+                _thumb_heal_remember(unique_id, local["path"])
                 return target["uniqueId"] or unique_id
             _thumb_heal_failed[unique_id] = time.monotonic()
             log.info("thumb heal: DownloadFile 未完成: %s", str(dl)[:160])
