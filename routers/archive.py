@@ -152,7 +152,7 @@ async def archive_status():
     active = [j for j in all_latest if j.get("state") in ("queued", "uploading")]
     inactive = [j for j in all_latest if j.get("state") not in ("queued", "uploading")]
     res_jobs = active + inactive[:500]
-    return {"ok": True, "jobs": [_archive_public(j) for j in res_jobs]}
+    return {"ok": True, "jobs": [_archive_public_local(j) for j in res_jobs]}
 
 
 @router.post("/archive/cancel")

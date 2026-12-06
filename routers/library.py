@@ -13,6 +13,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 import services.openlist_service as _openlist_mod
+import services.archive_service as _archive_mod
 
 
 
@@ -79,6 +80,20 @@ async def library_local(request: Request, category: str = ""):
     archived_count = sum(1 for f in in_stock_files if f.get("archive") and f.get("archive", {}).get("state") == "done")
     files = _filter_local_files(in_stock_files, archive_status=category) if category else in_stock_files
     total_size = _sum_human(files)
+
+    # 让「已归档」的文件尽快切到网盘缩略图：对涉及的归档目录发**后台**快照刷新。
+    # 只发不等（快照 90s TTL + 单轮 12 个目录上限，避免一次几十个并发打到
+    # OpenList），所以本页渲染不会因此变慢 —— 这一轮渲染不到网的，下次访问就有。
+    try:
+        _dirs = set()
+        for _f in files:
+            _rp = str((_f.get("archive") or {}).get("remotePath") or "")
+            if _rp and "/" in _rp:
+                _dirs.add(_rp.rsplit("/", 1)[0])
+        for _d in list(_dirs)[:8]:
+            _archive_mod._cloud_verify_spawn(_d)
+    except Exception as _e:  # noqa: BLE001
+        log.debug("本地在存：网盘缩略图快照刷新跳过: %s", _e)
     ctx.update({
         "files": files,
         "total_size": total_size,
@@ -96,11 +111,16 @@ async def library_local(request: Request, category: str = ""):
 async def library_cloud(request: Request):
     # 云端归档 = bridge 实际上传到 OpenList 的文件（归档日志为源，尽力经
     # OpenList fs/list 校验云端仍在）。Java 后端 transferStatus 与本页无关。
-    cloud_files, mounts_res, ctx = await asyncio.gather(
+    # 后端存活一并探掉：本页缩略图全部经 /preview 从 Java 后端取字节，
+    # 后端离线时整页只剩空白破图，与「图片本身坏了」无法区分。放在同一批
+    # gather 里并发，不额外串一个 RTT。
+    cloud_files, mounts_res, backend_probe, ctx = await asyncio.gather(
         _cloud_archive_rows(),
         openlist_mounts(),
+        BACKEND.ping(),
         _ctx(request, "library-cloud", "library", "cloud"),
     )
+    backend_ok, backend_msg = backend_probe
     mounts = list(mounts_res.get("mounts") or [])
     if not mounts_res.get("ok"):
         log.warning("网盘分类：读取 OpenList 挂载失败，退化为按归档记录聚合: %s",
@@ -116,6 +136,8 @@ async def library_cloud(request: Request):
         "openlist_public_base": str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
         "openlist_mounts": mounts,
         "openlist_mounts_ok": bool(mounts_res.get("ok")),
+        "backend_ok": bool(backend_ok),
+        "backend_msg": str(backend_msg or ""),
     })
     return templates.TemplateResponse("library_cloud.html", ctx)
 
@@ -203,6 +225,13 @@ async def library_local_delete(request: Request):
     if len(uids) > 100:
         return JSONResponse({"ok": False, "message": "单次最多删除 100 个文件"}, status_code=400)
 
+    # 破坏性操作门禁：单个删除直接放行（不折腾），批量 ≥10 个要求二次确认。
+    # 确认令牌绑定「这批 uid」的指纹 —— 确认后又改了勾选就过不了。
+    from core.confirm import gate as _confirm_gate
+    _v, _payload, _code = _confirm_gate(body, "local_delete", scope="local", targets=uids)
+    if _v != "pass":
+        return JSONResponse(_payload, status_code=_code)
+
     tasks_list = await tasks_all()
     by_uid = {str(t.get("_unique_id") or ""): t for t in tasks_list if t.get("_unique_id")}
 
@@ -236,6 +265,10 @@ async def library_local_delete(request: Request):
             _archive_save()
 
         _DELETED_LOCAL_UIDS.add(uid)
+        # 台账条目一并摘掉：用户主动删了本地文件，就该允许重新下载，
+        # 否则「已下载过」会把这条 uid 永久拦住。
+        if _downloaded_registry_forget(uid):
+            _downloaded_registry_save()
         deleted.append(uid)
         tg = t.get("_telegram_id")
         fid = t.get("_file_id")
@@ -300,6 +333,13 @@ async def library_cloud_delete(request: Request):
 
     if not paths_to_delete and not jids_to_delete:
         return JSONResponse({"ok": False, "message": "未指定要删除的云端文件或任务"}, status_code=400)
+
+    # 破坏性操作门禁（与本地删除同一套）：批量 ≥10 个走二次确认。
+    from core.confirm import gate as _confirm_gate
+    _v, _payload, _code = _confirm_gate(
+        body, "cloud_delete", scope="openlist", targets=paths_to_delete)
+    if _v != "pass":
+        return JSONResponse(_payload, status_code=_code)
 
     grouped: Dict[str, List[str]] = {}
     for rp in paths_to_delete:

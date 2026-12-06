@@ -581,10 +581,6 @@ body.drawer-open .scrim {
 .dd-item svg { width: 18px; height: 18px; opacity: 0.85; }
 .dd-sep { height: 1px; background: var(--glass-border); margin: var(--space-2) var(--space-3); }
 
-/* 顶栏「功能」菜单（仅 /explorer）：容器定位 + 下拉项字号微调 */
-.nav-feature-menu { position: relative; }
-.nav-feature-menu .dropdown .dd-item { font-size: 13px; }
-
 /* Notification list items */
 .notif-item {
   display: flex;
@@ -946,7 +942,7 @@ td .mono { font-family: var(--font-mono); font-size: 12px; }
    悬停时用系统高亮色，暗色主题下整块发白发亮。
    注意：这些 option 规则在部分浏览器（含 Chrome/Windows）只对未选中项生效，
    选中项的高亮仍由 UA 决定且不受控 —— 所以凡是「必须稳定跟主题」的下拉，
-   一律用自绘面板（见 explorer.html 的 .toolbar-sort），不要用原生 select。 */
+   一律用自绘面板（在模板内联），不要用原生 select。 */
 .select option, .select optgroup {
   background-color: #1a162b;
   color: #f1f5f9;
@@ -2218,6 +2214,205 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 }
 .browse-card .t-foot .sub { margin-top: 0; }
 
+/* ---- 浏览页「链接」卡片（链接消息，无媒体缩略图）----
+   没有预览图时 .t-img 里只剩「地球图标 + 站点域名」，用列布局居中；
+   有 webPage 预览图时退回 .t-img img 的绝对定位 contain 规则。 */
+.browse-link-card .t-img {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.browse-link-card .t-img .t-ext {
+  max-width: 92%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 预览描述两行截断：不把卡片撑得比同排文件卡更高 */
+.browse-link-card .lk-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-3);
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.browse-link-card .t-foot { justify-content: flex-start; }
+/* 解析后拿到视频缩略图：铺满卡片，隐藏「地球图标 + 域名」占位。
+   img 用绝对定位铺底（复用 .t-img img 的 contain 规则），占位元素直接隐藏。 */
+.browse-link-card.lk-has-thumb .t-img > svg,
+.browse-link-card.lk-has-thumb .t-img > .t-ext { display: none; }
+/* 预取到的真缩略图（用户 m02140）：未点「解析」也要看到画面。
+   __browseLinkFillThumb 插入的 <img> 复用 t-bg 类只为绝对定位，
+   但它是整帧画面本身 —— 必须盖掉 t-bg 的模糊/压暗/放大，并压在
+   40px minithumbnail 之上；旧前景图淡出，避免两张图互相打架。 */
+.browse-link-card .t-img img.t-bg.lk-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: none;
+  transform: none;
+  z-index: 1;
+  background: #0b0d11;
+}
+.browse-link-card.lk-has-thumb .t-img > img.t-fg {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+/* 一条链接含多个视频：卡片里铺成九宫格（用户 m02245）。
+   2 段并排、3 段并排、4 段 2x2；超出 4 段只铺前 4 格并在右下角标 +N。
+   .lk-mosaic img 必须压掉 .thumb .t-img img 的绝对定位（否则全部叠在同一格）。 */
+.browse-link-card .t-img .lk-mosaic {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  gap: 2px;
+  background: #0b0d11;
+  /* 单行铺满容器高度：不写 grid-auto-rows 时这一行按图片自身比例撑高，
+     竖屏视频（9:16）在两列布局里算出 238~280px，远超 16:10 的 169px，
+     九宫格就溢出到下面的标题，把「备注名」整行盖掉（用户 m02445 报障）。
+     100% 相对 .lk-mosaic 的确定高度（inset:0）解析，行高恒等于缩略图框。 */
+  grid-auto-rows: 100%;
+  overflow: hidden;                    /* 兜底：任何情况下都不许溢出卡片画面区 */
+}
+.browse-link-card .t-img .lk-mosaic.lk-n2 { grid-template-columns: repeat(2, 1fr); }
+.browse-link-card .t-img .lk-mosaic.lk-n3 { grid-template-columns: repeat(3, 1fr); }
+.browse-link-card .t-img .lk-mosaic.lk-n4 {
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+}
+.browse-link-card .t-img .lk-mosaic img.lk-cell {
+  position: static;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  /* grid 项自动最小尺寸 = 图片固有尺寸，竖屏图会顶破行高，必须清零 */
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  filter: none;
+  transform: none;
+  background: #0b0d11;
+}
+.browse-link-card .t-img .lk-more {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #fff;
+  background: rgba(8, 10, 14, 0.72);
+}
+
+
+/* ---- 链接解析的多文件选择器（相册/图集一条链接含多条视频）----
+   纯前端创建的浮层（browse.html __browseLinkPicker），样式集中在这里。 */
+.lk-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(8, 10, 14, 0.62);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+}
+.lk-dialog {
+  width: min(620px, 94vw);
+  max-height: min(78vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1, #14161b);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.lk-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 14px 16px 10px;
+  font-size: 14px;
+}
+.lk-head strong { flex: 1; font-weight: 600; }
+.lk-x {
+  border: 0;
+  background: transparent;
+  color: var(--text-3, #97a1b0);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.lk-x:hover { color: var(--text-1, #e8ecf2); }
+.lk-sub {
+  padding: 0 16px 10px;
+  font-size: 12px;
+  color: var(--text-3, #97a1b0);
+}
+.lk-list {
+  flex: 1;
+  overflow: auto;
+  padding: 0 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lk-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  cursor: pointer;
+}
+.lk-row:hover { border-color: rgba(255, 255, 255, 0.22); }
+.lk-thumb {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #0b0d11;
+}
+.lk-thumb-empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text-3, #97a1b0);
+}
+.lk-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lk-name {
+  font-size: 12.5px;
+  color: var(--text-1, #e8ecf2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.lk-meta { font-size: 11.5px; color: var(--text-3, #97a1b0); }
+.lk-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+}
+
 /* ---- 浏览页卡片底部的连体分段药丸（已归档 | OpenList）----
    历史缺陷：
    1. 两个独立 .badge（基类带 margin-left:auto）中间被撑出一道大缝；
@@ -2322,6 +2517,25 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 
 [data-theme="light"] .cap-btn.cap-dl { color: #0284c7; background: rgba(2, 132, 199, 0.08); border-color: rgba(2, 132, 199, 0.30); }
 [data-theme="light"] .cap-btn.cap-dl:hover { background: rgba(2, 132, 199, 0.14); }
+
+/* ---- 浏览卡片底部「改名」胶囊 + 按钮组（用户 m03284）----
+   已归档卡片底部同时有「改名」与「OpenList」两枚胶囊。两者都自带
+   margin-left:auto（各自右对齐的老规则），同一个 flex 容器里两个 auto
+   会把剩余空间对半分，按钮被顶到中间并排错位；所以外层用 .foot-group
+   收口、由它唯一右对齐，内部胶囊的 auto 归零。 */
+.foot-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;                          /* 不被卡片 flex 挤压变形 */
+  margin-left: auto;                   /* 整组右对齐（替代子元素各自的 auto） */
+}
+.foot-group .cap-btn,
+.foot-group .pill-group { margin-left: 0; }
+/* 改名是次要操作：中性色，不与下载/OpenList 争主操作权重 */
+.cap-btn.cap-rename { color: var(--text-2); }
+.cap-btn.cap-rename:hover { color: var(--text-1); }
+[data-theme="light"] .cap-btn.cap-rename { color: var(--text-2); }
 /* 浅色主题下的对比度微调 */
 [data-theme="light"] .pill-group { border-color: rgba(16, 150, 110, 0.32); background: rgba(16, 185, 129, 0.08); }
 [data-theme="light"] .pill-group .seg { color: #0e9f6e; }
@@ -2955,12 +3169,16 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 .ui-confirm-field { display: flex; flex-direction: column; gap: 6px; margin-top: var(--space-2); }
 .ui-confirm-field label { font-size: 13px; opacity: 0.7; }
 
-/* ---------- 卡片离屏渲染加速 & 顶部导航进度条 ---------- */
+/* ---------- 顶部导航进度条 ---------- */
+/* 历史事故（线上可复现）：这里曾给 .thumb 加 content-visibility: auto +
+   contain-intrinsic-size: auto 280px 做「离屏渲染加速」。Chrome 会把整张卡片
+   判定为 skipped subtree，其中的 <img loading="lazy"> 永远不会进入「接近视口」
+   状态 —— 页面 118 张缩略图 src 全部正确、URL 直接请求 200，却一个网络请求都不发
+   （服务端 journalctl 无任何 /preview 记录），用户看到的就是满屏空占位。
+   加速收益远小于「缩略图全不显示」，故整体移除；离屏优化交给原生 loading="lazy"。 */
 .thumb {
   min-width: 0;
   max-width: 100%;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 280px;
 }
 
 .top-nav-progress {
@@ -3042,7 +3260,7 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   #browseManageBackdrop .modal-head .icon-btn { width: 36px; height: 36px; }
 }
 
-/* ---- 云端传输进度条（explorer / library_cloud 共用，原两模板内联重复） ---- */
+/* ---- 云端传输进度条（library_cloud 使用，原模板内联、现集中于此） ---- */
 .cloud-transfer-progress {
   margin-top: 6px;
   padding: 4px 6px;
@@ -3073,3 +3291,20 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   border-radius: 3px;
   transition: width 0.25s ease;
 }
+
+
+/* 链接解析弹窗里的「已下载 / 已归档 / 队列中」小徽标 */
+.lk-name .lk-dup {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  vertical-align: middle;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.lk-name .lk-dup.hist { color: #7cc4ff; background: rgba(60, 140, 255, .14); border-color: rgba(60, 140, 255, .35); }
+.lk-name .lk-dup.cloud { color: var(--ok); background: rgba(70, 200, 130, .13); border-color: rgba(70, 200, 130, .32); }
+.lk-name .lk-dup.task { color: var(--warn); background: rgba(235, 180, 60, .13); border-color: rgba(235, 180, 60, .32); }

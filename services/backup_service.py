@@ -39,6 +39,18 @@ from services.openlist_service import (
 _SESSION_BACKUP_MAGIC = b"TGSNAP01"
 
 
+def session_backup_enabled() -> bool:
+    """Session 备份总开关（设置页「启用 Session 备份」）。
+
+    关闭后一律不生成快照：手动「立即备份」与还原前的回滚快照都跳过。
+    配置缺省（老 .archive_config.json 里没有该键）时按开启处理，保持历史行为。
+    """
+    try:
+        return bool(_ARCHIVE_CONFIG.get("sessionBackupEnabled", True))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _get_session_backup_secret() -> bytes:
     """获取会话备份主密钥材料（优先环境变量，次选受保护密钥文件，末选 portal 密钥）"""
     env_key = os.environ.get("TG_SESSION_BACKUP_KEY")
@@ -363,6 +375,17 @@ async def _upload_session_backup_to_openlist(filename: str, enc_bytes: bytes) ->
 
 
 async def create_session_backup(local_only: bool = False) -> Dict[str, Any]:
+    # 总开关关闭时不再落盘：否则「是否启用备份」只是个摆设，
+    # 还原前的回滚快照仍然会偷偷写文件、传云端。
+    if not session_backup_enabled():
+        log.info("Session 备份总开关已关闭，跳过快照生成")
+        return {
+            "ok": False,
+            "skipped": True,
+            "enabled": False,
+            "message": "Session 备份已关闭（设置页「启用 Session 备份」未开启），未生成任何快照",
+        }
+
     t0 = time.time()
     ts_str = time.strftime("%Y%m%d-%H%M%S", time.localtime(t0))
     filename = f"tg-session-{ts_str}.tar.gz.enc"
@@ -705,9 +728,16 @@ async def restore_session_backup_async(name: str, origin: str = "local", confirm
     elif not os.path.isfile(path):
         return {"ok": False, "message": f"本地不存在该备份包：{bname}"}
 
-    # 2) 还原前快照：任何还原都必须留下可回滚的一份
+    # 2) 还原前快照：默认留一份可回滚的；但用户关掉备份总开关时不再强加，
+    #    否则「是否启用备份」对还原路径无效，还是等于一刀切强制备份。
     pre_name = ""
-    if _SESSION_BACKUP_PRERESTORE:
+    pre_skipped = False
+    if not _SESSION_BACKUP_PRERESTORE:
+        pre_skipped = True
+    elif not session_backup_enabled():
+        pre_skipped = True
+        log.warning("Session 备份总开关已关闭，跳过还原前回滚快照，直接覆盖")
+    else:
         try:
             pre = await create_session_backup()
             pre_name = str(pre.get("filename") or "")
@@ -756,10 +786,12 @@ async def restore_session_backup_async(name: str, origin: str = "local", confirm
         "files": res.get("files"),
         "durationSec": round(duration, 2),
         "prerestoreName": pre_name,
+        "prerestoreSkipped": pre_skipped,
         "containerStopped": stopped,
         "containerRestarted": restart_ok,
         "message": f"已还原 {res.get('restored_count')} 个会话核心文件（耗时 {duration:.2f}s）"
                    + ("，后端容器已重启" if stopped and restart_ok else "")
+                   + ("；已跳过还原前回滚快照（Session 备份已关闭）" if pre_skipped else "")
                    + ("" if restart_ok else f"；但后端容器重启失败：{restart_msg}"),
     }
 
@@ -1028,6 +1060,8 @@ async def _get_session_backup_status() -> Dict[str, Any]:
         last_size_str = str(st.get("last_backup_size_str") or "")
         last_time_str = str(st.get("last_backup_time_str") or "")
 
+    enabled = session_backup_enabled()
+
     if last_time <= 0:
         status = dot_class = "warn"
         label = "尚未备份"
@@ -1045,6 +1079,13 @@ async def _get_session_backup_status() -> Dict[str, Any]:
             status = dot_class = "warn"
             label = "建议备份"
 
+    # 总开关优先：关闭时龄期/冗余判定都没有意义，直接如实标「已关闭」，
+    # 否则卡片会一直挂着「建议备份」，用户会以为开关没生效。
+    if not enabled:
+        status = "paused"
+        dot_class = "paused"
+        label = "备份已关闭"
+
     if last_name:
         msg = f"最近快照 {last_name}（{last_time_str}，{last_size_str}）· 本地 {len(local_items)} 份"
     else:
@@ -1055,9 +1096,12 @@ async def _get_session_backup_status() -> Dict[str, Any]:
         msg += f" · 云端 {remote_dir} {len(remote_items)} 份"
     if st.get("last_restore_time_str"):
         msg += f" · 最近还原 {st['last_restore_time_str']}"
+    if not enabled:
+        msg += " · 备份总开关已关闭：不再生成手动/还原前快照，可在上方重新启用"
 
     return {
         "ok": True,
+        "enabled": enabled,
         "status": status,
         "dotClass": dot_class,
         "label": label,

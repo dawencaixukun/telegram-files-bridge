@@ -279,7 +279,7 @@ async def openlist_public_base_save(request: Request):
     各有自己的弹窗、各存各的 key），于是出现「这个页面配了、那个页面还是内网地址」，
     而且换浏览器/清缓存就丢。现在收敛成服务端一份全局配置：
       * 写 _ARCHIVE_CONFIG["publicBaseUrl"]，随归档配置落盘；
-      * 所有渲染点（browse/library_cloud/explorer/base 顶栏）都读同一份；
+      * 所有渲染点（browse/library_cloud/base 顶栏）都读同一份；
       * 前端仍保留 localStorage 作为「同一浏览器内的即时覆盖」，但以服务端为准。
     """
     try:
@@ -350,6 +350,10 @@ async def openlist_login(request: Request):
     _OPENLIST.update({"baseUrl": target_url, "username": username, "password": password,
                       "token": token, "logged_at": time.time()})
     _openlist_save()
+    # 手动登录成功 = 人已经介入并解决了问题，清零熔断、恢复正常自动重登。
+    # 不清零的话，之前「连续 3 次失败」的停用标记会让后续 token 过期时
+    # 再也不自动续，用户还得再点一次。
+    _openlist_relogin_reset("手动登录成功")
     log.info("OpenList 登录成功（用户 %s，地址 %s，经 OpenList API 验证）", username, target_url)
     return {"ok": True, "username": username, "baseUrl": target_url, "verified": True}
 
@@ -364,7 +368,35 @@ async def openlist_logout():
         except Exception:  # noqa: BLE001
             pass
     _openlist_clear()
+    # 退出后清掉熔断计数：下一个手动登录是全新会话，不该继承旧的停用状态。
+    _openlist_relogin_reset("退出登录")
     return {"ok": True}
+
+
+@router.post("/openlist/relogin-reset")
+async def openlist_relogin_reset():
+    """手动恢复「自动重登」：清零连续失败计数与停用标记。
+
+    自动重登被熔断（连续 3 次失败）后**不会自己恢复** —— 那正是设计目的：
+    密码错了就停手，别把 OpenList 的登录接口打到限流、把账号锁死。
+    等人把密码改对（或 OpenList 那边解除锁定）后，点这里一次性放行。
+
+    重置后会立刻试一次登录并把结果返回，所以这个按钮同时充当「验证」——
+    成功就说明凭据真的对了，失败会带回 OpenList 的原始错误。
+    """
+    _openlist_relogin_reset("用户手动恢复")
+    try:
+        st = await _openlist_status()
+    except Exception as e:  # noqa: BLE001
+        log.error("恢复自动重登后检查状态失败: %s", e)
+        return {"ok": True, "verified": False, "message": "已恢复自动重登，但状态检查失败"}
+    ok = bool(st.get("verified"))
+    return {
+        "ok": True,
+        **(st or {}),
+        "message": "已恢复自动重登，且登录验证通过" if ok else
+                   ("已恢复自动重登，但登录仍失败：" + str(st.get("message") or "未知原因")),
+    }
 
 
 @router.get("/settings", response_class=HTMLResponse)
@@ -450,6 +482,20 @@ async def alerts_read(request: Request):
 async def _ep_openlist_dirs(path: str = "/"):
     """归档弹窗的目录选择器（实现见 services.openlist_service.openlist_dirs）。"""
     return await openlist_dirs(path)
+
+
+@router.get("/openlist/thumb")
+async def _ep_openlist_thumb(u: str = ""):
+    """OpenList 缩略图同源代理：相对/内网 thumb 由 bridge 中转，浏览器无需直连 OpenList。"""
+    from services.openlist_service import openlist_thumb_proxy_target, openlist_fetch_thumb
+    target = openlist_thumb_proxy_target(u)
+    if not target:
+        return Response(status_code=403)
+    code, data, ctype = await openlist_fetch_thumb(target)
+    if code != 200 or not data:
+        return Response(status_code=404)
+    return Response(content=data, media_type=ctype or "image/jpeg",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/openlist/stream-url")
@@ -667,6 +713,37 @@ async def api_session_backup_status(request: Request):
     except Exception as e:
         log.error("获取 Session 冷备状态失败: %s", e)
         return JSONResponse({"ok": False, "status": "err", "dotClass": "err", "label": "冷备异常", "message": str(e)}, status_code=500)
+
+
+@router.post("/api/session/backup/enabled")
+async def api_session_backup_enabled(request: Request):
+    """Session 备份总开关：是否启用备份。
+
+    关闭后不再生成任何快照 —— 手动「立即备份」被拒，
+    还原前的回滚快照也一并跳过（还原直接覆盖，失去回滚能力，前端会二次提示）。
+    单独成一个接口，和 /api/session/backup/dir 同样刻意不复用 /archive/config：
+    那个接口会把未提交的字段重置为默认值。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if not isinstance(body, dict) or "enabled" not in body:
+        return JSONResponse({"ok": False, "message": "缺少 enabled 字段"}, status_code=400)
+    enabled = bool(body.get("enabled"))
+
+    _ARCHIVE_CONFIG["sessionBackupEnabled"] = enabled
+    _archive_config_save()
+    log.info("Session 备份总开关已%s", "开启" if enabled else "关闭")
+    return JSONResponse({
+        "ok": True,
+        "enabled": enabled,
+        "message": (
+            "已启用 Session 备份：可手动备份，还原前也会自动留一份回滚快照"
+            if enabled else
+            "已关闭 Session 备份：不再生成任何快照（含还原前回滚快照）"
+        ),
+    })
 
 
 @router.get("/api/session/backups")
@@ -954,6 +1031,54 @@ async def api_throttle_queue_clear(request: Request):
         return JSONResponse({"ok": True, "removed": removed,
                              "message": f"已清空节流队列（{removed} 条）",
                              "status": throttle_status()})
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=500)
+
+
+# ----------------------------------------------------------------
+# 衍生品队列 / 稳定 ID 索引 / 结构化冷却 的运维视图
+# ----------------------------------------------------------------
+
+@router.get("/api/derivatives/stats")
+async def api_derivatives_stats():
+    """缩略图衍生队列 + 存储索引 + 后台任务 + 冷却的运行视图。"""
+    try:
+        from services.derivative_queue import derivative_queue
+        from services.storage_provider import storage_index
+        from core.task_registry import registry
+        from core.cooldown import cooldowns
+        return {
+            "ok": True,
+            "derivatives": derivative_queue.stats(),
+            "derivativeFailed": derivative_queue.snapshot(limit=20, state="failed"),
+            "storageIndex": storage_index.stats(),
+            "background": registry.stats(),
+            "backgroundTasks": registry.snapshot(),
+            "cooldowns": cooldowns.rows(),
+        }
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=500)
+
+
+@router.post("/api/derivatives/bootstrap")
+async def api_derivatives_bootstrap():
+    """手动重建存储索引（把历史归档记录灌进 uid 索引并补齐缩略图）。"""
+    try:
+        from services.derivative_queue import bootstrap_from_archive_jobs
+        res = await bootstrap_from_archive_jobs()
+        return {"ok": True, **res, "message": "索引初始化完成"}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=500)
+
+
+@router.get("/api/storage/index")
+async def api_storage_index(limit: int = 50):
+    """稳定 ID 索引快照：uid -> 最后已知路径/缩略图（含改名次数）。"""
+    try:
+        from services.storage_provider import storage_index
+        storage_index.load()
+        rows = storage_index.snapshot(limit=limit) if hasattr(storage_index, "snapshot") else []
+        return {"ok": True, "stats": storage_index.stats(), "rows": rows}
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"ok": False, "message": str(e)}, status_code=500)
 

@@ -68,6 +68,10 @@ class BackendClient:
         self._password: str = ""
         self._bs_cache: Optional[Dict[str, Any]] = None
         self._bs_cache_expire: float = 0.0
+        # 后端存活探测缓存：(expire_at, ok, message)。见 ping()
+        self._ping_cache: tuple = ()
+        # telegram 会话绑定结果缓存：(expire_at, telegram_id)。见 link_telegram()
+        self._link_cache: tuple = (0.0, None)
 
     def _csrf_token(self) -> Optional[str]:
         return self.client.cookies.get("tf_csrf")
@@ -75,6 +79,37 @@ class BackendClient:
     def set_credentials(self, username: str, password: str) -> None:
         self._username = username
         self._password = password
+
+    async def ping(self, ttl: float = 15.0) -> tuple:
+        """轻量后端存活探测，返回 (ok, message)。
+
+        缩略图经 /preview 从 Java 后端 :8123 取字节。后端一挂，页面上几十张
+        卡片的 <img> 全部 404 成空白破图 —— 从用户视角就是「缩略图坏了」，
+        跟「图片本身有问题」完全没法区分。页面在渲染前问一次这里，好在顶部
+        挂一条能看懂原因的告警。
+
+        TTL 缓存 15 秒：一页几十张卡片、翻页反复渲染，不缓存就是自己把自己
+        打穿（每张卡片一次 /telegrams）。
+        """
+        now = time.monotonic()
+        cached = self._ping_cache
+        if cached and cached[0] > now:
+            return cached[1], cached[2]
+        ok, msg = False, ""
+        try:
+            resp = await self.client.get("/telegrams", timeout=4.0)
+            if resp.status_code >= 400 and resp.status_code in (401, 403):
+                # 会话过期不等于离线：重登一次再判，否则每次重启后端都误报离线
+                if await self._relogin():
+                    resp = await self.client.get("/telegrams", timeout=4.0)
+            if resp.status_code < 400:
+                ok = True
+            else:
+                msg = "后端返回 HTTP %s" % resp.status_code
+        except Exception as e:  # noqa: BLE001
+            msg = "后端不可达（%s）：%s" % (TG_API_URL, type(e).__name__)
+        self._ping_cache = (now + ttl, ok, msg)
+        return ok, msg
 
     async def _relogin(self) -> bool:
         if not self._username:
@@ -104,7 +139,14 @@ class BackendClient:
         params: Optional[Dict[str, Any]] = None,
         raw: bool = False,
         retry_on_401: bool = True,
+        timeout: Optional[float] = None,
     ) -> Any:
+        # timeout 仅对慢端点按需覆盖（客户端默认 10 秒）。GetMessageLinkInfo
+        # 首次解析公开频道的 t.me 链接要现取消息，实测 20~30 秒 —— 用默认
+        # 超时必然 ReadTimeout，还会把异常吞成「链接解析不到可下载的文件」。
+        extra: Dict[str, Any] = {}
+        if timeout is not None:
+            extra["timeout"] = timeout
         headers = {}
         # 显式透传已认证的后端 Cookie，防止因后端设置 Secure 属性而导致 httpx 在 http 链路上默认过滤
         cookie_header = "; ".join(f"{k}={v}" for k, v in self.client.cookies.items() if v)
@@ -116,7 +158,7 @@ class BackendClient:
             csrf = self._csrf_token()
             if csrf:
                 headers["X-CSRF-Token"] = csrf
-        resp = await self.client.request(m, path, json=json, params=params, headers=headers)
+        resp = await self.client.request(m, path, json=json, params=params, headers=headers, **extra)
         # 只有 401（必要时含 403）才算认证丢失。旧代码把任意 3xx（除 304）
         # 也当认证丢失，遇到正常的重定向就会 _relogin() 并重放请求 —— 对
         # 凭据类 POST 会形成循环。
@@ -127,7 +169,7 @@ class BackendClient:
                 csrf = self._csrf_token()
                 if is_state_changing and path not in CSRF_WHITELIST and csrf:
                     headers["X-CSRF-Token"] = csrf
-                resp = await self.client.request(m, path, json=json, params=params, headers=headers)
+                resp = await self.client.request(m, path, json=json, params=params, headers=headers, **extra)
         if raw:
             return resp
         if resp.status_code in (420, 429):
@@ -251,6 +293,57 @@ class BackendClient:
         data = await self._request("GET", "/telegrams", params=params)
         return data if isinstance(data, list) else []
 
+    async def link_telegram(self, force: bool = False) -> Optional[str]:
+        """把 bridge 会话绑到某个已授权的 telegram 账号，返回绑定的 id。
+
+        后端 /telegram/api/:method 会校验「当前 session 链接了哪个 telegram」，
+        未绑定时一律 400 {"error":"Your session not link any telegram!"}。
+        缩略图补图（GetMessage）、消息定位全靠这一族接口 —— 不绑定，云端归档里
+        TDLib 本地没缓存的缩略图就永远是 404，而且没有任何日志，只能看破图。
+
+        绑定方式是 **query 参数**（不是 body，也不是自定义头）：
+            POST /telegrams/change?telegramId=<id>
+        前端 Next.js (Next) 就是这么调的：
+            (0,o.POST)(`${e}?telegramId=${t.accountId}`)
+        body / header 传参一律 200 但等于没绑（实测），所以不要把 id 塞进 json。
+        """
+        now = time.monotonic()
+        if not force and self._link_cache[0] > now:
+            return self._link_cache[1]
+        try:
+            accounts = await self.list_telegrams_raw()
+        except Exception as e:  # noqa: BLE001
+            log.warning("绑定 telegram：读账号列表失败: %s", str(e)[:120])
+            return None
+        cand: Optional[Dict[str, Any]] = None
+        for a in accounts if isinstance(accounts, list) else []:
+            if not isinstance(a, dict) or not a.get("id"):
+                continue
+            if str(a.get("status") or "").lower() in ("active", "authorized", "authorization_ready"):
+                cand = a
+                break
+            if cand is None:
+                cand = a
+        if cand is None:
+            log.warning("绑定 telegram：后端没有返回任何已授权账号")
+            return None
+        tid = str(cand.get("id"))
+        from urllib.parse import quote as _q
+        try:
+            resp = await self.client.post(
+                f"/telegrams/change?telegramId={_q(tid, safe='')}",
+                headers={"X-CSRF-Token": self._csrf_token() or ""},
+            )
+        except Exception as e:  # noqa: BLE001
+            log.warning("绑定 telegram：change 请求失败: %s", str(e)[:120])
+            return None
+        if resp.status_code < 300:
+            log.info("后端会话已绑定 telegram 账号 %s（%s）", tid, cand.get("name") or "未命名")
+            self._link_cache = (now + 300.0, tid)
+            return tid
+        log.warning("绑定 telegram：change 返回 %s %s", resp.status_code, (resp.text or "")[:120])
+        return None
+
     async def list_chats(self, telegram_id: Any, force: bool = False) -> List[Dict[str, Any]]:
         tg = self._safe_id(telegram_id)
         data = await self._cached(f"chats:{tg}", lambda: self._request("GET", f"/telegram/{tg}/chats"), force)
@@ -321,10 +414,17 @@ class BackendClient:
     async def list_all_files_page_info(self, force: bool = False) -> Any:
         return await self._cached("all_files_raw", lambda: self._request("GET", "/files", params={"limit": 500}), force)
 
-    async def resolve_link(self, telegram_id: Any, link: str) -> List[Dict[str, Any]]:
+    async def resolve_link(self, telegram_id: Any, link: str,
+                           timeout: float = 90.0) -> List[Dict[str, Any]]:
+        """t.me 链接 → 目标消息里的文件记录（一条链接可能返回多条：相册/图集）。
+
+        默认 90 秒：GetMessageLinkInfo 对没缓存过的频道要现取消息，实测
+        首次 24.8 秒、再次 0.5 秒（后端内部缓存）。用客户端默认的 10 秒会
+        稳定 ReadTimeout，还被吞成「链接解析不到可下载的文件」。
+        """
         tg = self._safe_id(telegram_id)
         data = await self._request("GET", f"/telegram/{tg}/chat/0/files",
-                                   params={"link": link, "limit": 50})
+                                   params={"link": link, "limit": 50}, timeout=timeout)
         return self._unwrap_files(data)
 
     async def start_download(self, telegram_id: Any, payload: Dict[str, Any]) -> Dict[str, Any]:

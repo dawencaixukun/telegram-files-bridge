@@ -18,7 +18,6 @@ import types
 import asyncio
 from typing import Any, Optional
 from fastapi import FastAPI, Request
-from fastapi.staticfiles import StaticFiles
 from core.templates import CachedStaticFiles
 
 # ---------------------------------------------------------------------
@@ -35,7 +34,8 @@ from routers import (
     system_router,
     api_router,
     ext_m3u8_router,
-    explorer_router,
+    media_router,
+    mcp_router,
 )
 
 
@@ -95,7 +95,9 @@ app.include_router(subscriptions_router)
 app.include_router(system_router)
 app.include_router(api_router)
 app.include_router(ext_m3u8_router)
-app.include_router(explorer_router)
+# 签名媒体出口（/m/*）与 MCP 接入（/mcp、/api/mcp/*）
+app.include_router(media_router)
+app.include_router(mcp_router)
 
 # ---------------------------------------------------------------------
 # 5. 应用全局生命周期管理
@@ -115,6 +117,28 @@ async def _warm_tasks_cache() -> None:
         await tasks_all(force=True)
     except Exception as e:  # noqa: BLE001
         log.debug("任务缓存预热失败: %s", e)
+
+
+async def _bind_backend_telegram() -> None:
+    """把 bridge 会话绑到 telegram 账号（启动时补一次，失败退避重试）。
+
+    后端 /telegram/api/:method 要求 session 已链接 telegram，未绑定直接 400
+    「Your session not link any telegram!」。缩略图补图（GetMessage）正是这一族
+    接口 —— 不绑定，云端归档里 TDLib 没缓存的缩略图全部 404，而且静默无声。
+
+    绑定状态**不落库**（后端 admin_session 表里没有 telegram 字段，是内存态），
+    所以后端容器一重启就得重绑。放在启动钩子里，覆盖「机器重启 / 容器重启 /
+    bridge 重启」三种情况；等不到后端就一直退避重试，不阻塞启动。
+    """
+    for attempt in range(20):
+        try:
+            tid = await BACKEND.link_telegram(force=True)
+            if tid:
+                return
+        except Exception as e:  # noqa: BLE001
+            log.debug("绑定 telegram 第 %d 轮失败: %s", attempt + 1, e)
+        await asyncio.sleep(6)
+    log.warning("绑定 telegram：20 轮仍失败（后端不可达或无已授权账号），缩略图补图将不可用")
 
 
 @app.on_event("startup")
@@ -151,6 +175,37 @@ async def _startup():
     # 拿到事件循环后在这里重新入队；「待核验」的任务同样在这一步重新核验。
     # 与 throttle_startup 同理 —— 模块导入期没有事件循环，create_task 会失败。
     asyncio.create_task(_archive_resume_pending())
+
+    # 后端 telegram 会话绑定：不绑定则 /telegram/api/* 全 400，缩略图补图失效
+    asyncio.create_task(_bind_backend_telegram())
+
+    # 云端目录快照预热：重启后快照为空，不预热则头几页卡片只能回落 TG 取图。
+    # 预热完「已下载好的视频」缩略图就能直接走网盘原生 thumb。
+    asyncio.create_task(_prewarm_cloud_thumbs())
+
+    # 衍生品队列（缩略图/预览）：入库即做、做完存着、重复不做。
+    # 状态落盘到 app-data/derivatives.json，重启后 processing 自动重置回 queued
+    # 续跑；同一 uid 抢占式领取，天然不会并发做两遍。
+    # 稳定 ID 索引同时载入：重启后按 unique_id 取网盘缩略图不再有空白窗口。
+    from services.derivative_queue import derivative_queue
+    from services.storage_provider import storage_index
+    storage_index.load()
+    from core.task_registry import registry as _task_registry
+    _task_registry.spawn("derivatives:worker", derivative_queue.worker_loop,
+                         label="衍生品队列")
+
+    # 索引初始化：把历史归档记录（几百条）灌进 uid -> 路径/缩略图 的持久索引。
+    # 索引是这次新引入的，历史记录不在里面，不补的话第一次打开云端页会看到
+    # 「有文件、没缩略图」。按目录分组刷新，595 条记录只发十几次列表请求。
+    async def _index_bootstrap_later():
+        await asyncio.sleep(20)   # 等后端会话/OpenList 登录态就绪
+        try:
+            from services.derivative_queue import bootstrap_from_archive_jobs
+            await bootstrap_from_archive_jobs()
+        except Exception as _be:  # noqa: BLE001
+            log.debug("存储索引初始化失败: %s", _be)
+
+    asyncio.create_task(_index_bootstrap_later())
 
 
 @app.on_event("shutdown")
@@ -196,6 +251,24 @@ async def _shutdown():
             pass
 
     throttle_shutdown()
+
+    # 统一收尾（第 3 项）：后台任务只管登记，不各自手写 cancel。
+    # 两个落盘状态强制 flush 一次，避免节流窗口里丢掉最后几秒的变更。
+    try:
+        from core.task_registry import registry as _task_registry
+        _task_registry.cancel_all()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from services.derivative_queue import derivative_queue as _dq
+        _dq.save(force=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from services.storage_provider import storage_index as _si
+        _si.save(force=True)
+    except Exception:  # noqa: BLE001
+        pass
 
     await BACKEND.close()
     for t in list(_ARCHIVE_TASKS.values()):

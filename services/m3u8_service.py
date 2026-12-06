@@ -427,6 +427,7 @@ async def _download_worker(task_id: str) -> None:
             return
 
         task["state"] = "running"
+        task["phase"] = "downloading"
         task["updated_at"] = time.time()
         _m3u8_tasks_save()
 
@@ -612,12 +613,38 @@ async def _download_worker(task_id: str) -> None:
                     task["downloaded_bytes"] = downloaded_bytes
                     task["updated_at"] = now
 
-            await asyncio.gather(*[_fetch_segment(s) for s in segment_items])
+            # 滚动窗口而不是 gather 全部：HLS 几千个分片时 gather 会一次性建几千个
+            # Task（1974MB 的机器上是实打实的内存峰值），且「一个分片卡在 CDN、
+            # 同批已经下完的几十个只能干等」。窗口法谁先完成谁补位，失败立刻停。
+            from collections import deque as _deque
+            from core.rolling import run_rolling_window
+            _seg_queue = _deque(segment_items)
+
+            async def _load_segments(_n: int):
+                out = []
+                while _seg_queue and len(out) < _n:
+                    out.append(_seg_queue.popleft())
+                return out
+
+            await run_rolling_window(
+                _M3U8_SEGMENT_CONCURRENCY,
+                _load_segments,
+                _fetch_segment,
+                is_cancelled=lambda: (task_id in _M3U8_CANCELLED_SET
+                                      or task.get("state") == "cancelled"),
+            )
 
             # 6. 合并分片
+            # 大文件 ffmpeg 拼接耗时明显（几十秒到数分钟），而此时分片计数已满、
+            # 进度 100%，前端看起来像卡死。单列 phase=merging 让页面能显示「合并中」。
             out_filename = task.get("filename") or _clean_m3u8_filename(task.get("title", ""), url)
             final_out_path = _resolve_unique_filepath(DOWNLOADS_DIR, out_filename)
             task["filename"] = os.path.basename(final_out_path)
+
+            task["phase"] = "merging"
+            task["speed_bps"] = 0
+            task["updated_at"] = time.time()
+            _m3u8_tasks_save()
 
             if task.get("init_segment"):
                 # fMP4: 直接字节拼接 init + 分片
@@ -686,6 +713,7 @@ async def _download_worker(task_id: str) -> None:
                 raise RuntimeError("合并输出文件生成失败或为空")
 
             task["state"] = "done"
+            task["phase"] = "done"
             task["output_size"] = os.path.getsize(final_out_path)
             task["speed_bps"] = 0
             task["error"] = ""
@@ -698,12 +726,14 @@ async def _download_worker(task_id: str) -> None:
 
         except asyncio.CancelledError:
             task["state"] = "cancelled"
+            task["phase"] = "cancelled"
             task["error"] = "用户取消"
             task["speed_bps"] = 0
             task["updated_at"] = time.time()
             _m3u8_tasks_save()
         except Exception as e:
             task["state"] = "failed"
+            task["phase"] = "failed"
             task["error"] = str(e)
             task["speed_bps"] = 0
             task["updated_at"] = time.time()
@@ -795,6 +825,7 @@ async def submit_m3u8_task(url: str, headers: Optional[Dict[str, Any]] = None, t
         "headers": headers or {},
         "remote_dir": str(remote_dir or ""),
         "archived_job_id": "",
+        "phase": "queued",
         "created_at": time.time(),
         "updated_at": time.time(),
     }
@@ -835,6 +866,8 @@ def get_m3u8_tasks(limit: int = 50) -> Dict[str, Any]:
             "output_size": t.get("output_size") or 0,
             "archived_job_id": t.get("archived_job_id") or "",
             "remote_dir": t.get("remote_dir") or "",
+            # 旧任务没有 phase 字段，按 state 兜底，保证前端永远拿到值
+            "phase": t.get("phase") or (t.get("state") or "queued"),
             "error": t.get("error") or ""
         })
     return {"ok": True, "active": active_count, "tasks": res_tasks}
@@ -997,9 +1030,6 @@ async def delete_m3u8_task(task_id: str) -> Tuple[bool, str, int]:
     _M3U8_ACTIVE_TASKS.pop(task_id, None)
     _m3u8_tasks_save()
     return True, "已删除", freed
-
-
-_M3U8_URL_RE = re.compile(r"^https?://[^\s]+$", re.I)
 
 
 def normalize_m3u8_inputs(raw_urls, raw_names=None):

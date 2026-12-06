@@ -7,7 +7,14 @@
              data-status="{{ f.status }}" data-remotedir="{{ f.remote_dir or '' }}"
              x-show="matches($el)">
           <div class="t-img">
-            {% if f.thumb_uid and f.telegramId %}
+            {% if f.ol_thumb %}
+            {% set _fb = ("/preview/" ~ f.telegramId ~ "/" ~ f.thumb_uid ~ "?chat=" ~ f.chatId ~ "&msg=" ~ f.messageId ~ ("&heal=1" if f.thumb_heal else "")) if (f.thumb_uid and f.telegramId) else "" %}
+            {# 首选：TG /preview（经 bridge 代理）。网盘原生 thumb 的签名可能已过期
+               （OneDrive 等），或 URL 被浏览器 ORB 拦截；/preview 直接读 TG 缩略图
+               更稳。原生 thumb 保留为 data-fb-src，仅在 /preview 失败时兜底。 #}
+            <img class="t-bg" src="{{ _fb if _fb else f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% endif %}>
+            <img class="t-fg" src="{{ _fb if _fb else f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% endif %}>
+            {% elif f.thumb_uid and f.telegramId %}
             {# 全尺寸缩略图（320px 级，经 bridge /preview 代理 + 浏览器私有缓存一天）；
                chat/msg 供 /preview 在缩略图未就绪时经 GetMessage 定位补下载 #}
             {# t-bg / t-fg 两层：上层整帧 contain（全图不裁），下层同图模糊铺底填留白。

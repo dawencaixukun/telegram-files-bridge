@@ -67,6 +67,18 @@
   </form>
 </div>
 
+<style>
+  /* 合并阶段：分片已下满但成品未出，用扫光明确表示“还在干活”，避免看着像卡在 100% */
+  @keyframes vpsMergeSweep {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  .vps-merge-sweep {
+    position: absolute; inset: 0; border-radius: 3px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+    animation: vpsMergeSweep 1.2s linear infinite;
+  }
+</style>
 <!-- 网页下载（浏览器插件接入的 M3U8 任务）：与 TG 任务分开，走独立的 /api/m3u8/*
      接口。插件在网页上嗅探到 .m3u8 后提交到本服务，下载完成自动入队归档。
      有 queued/running 任务时每 4 秒刷新，空闲自动停表。 -->
@@ -122,21 +134,21 @@
                    x-text="t.error ? ('⚠ ' + t.error) : (t.duration_secs ? formatDuration(t.duration_secs) : '')"></div>
             </td>
             <td>
-              <span class="pill sm" :class="stateClass(t.state)">
-                <span class="p-dot"></span><span x-text="stateLabel(t.state)"></span>
+              <span class="pill sm" :class="phaseClass(t)">
+                <span class="p-dot"></span><span x-text="phaseLabel(t)"></span>
               </span>
             </td>
             <td>
               <div style="display:flex;align-items:center;gap:8px;">
-                <div style="flex:1;height:6px;border-radius:3px;background:rgba(148,163,184,.22);overflow:hidden;">
+                <div style="flex:1;height:6px;border-radius:3px;background:rgba(148,163,184,.22);overflow:hidden;position:relative;">
                   <div style="height:100%;border-radius:3px;background:var(--accent,#6366f1);transition:width .3s;"
                        :style="{ width: pct(t) + '%' }"></div>
+                  <div class="vps-merge-sweep" x-show="isMerging(t)" x-cloak></div>
                 </div>
                 <span class="tnum" style="font-size:11px;color:var(--text-3);min-width:52px;text-align:right;"
-                      x-text="pct(t) + '%'"></span>
+                      x-text="isMerging(t) ? '合并中' : (pct(t) + '%')"></span>
               </div>
-              <div class="hint" style="font-size:11px;margin-top:2px;"
-                   x-text="(t.total_segments ? (t.done_segments + '/' + t.total_segments + ' 片') : '探测中') + (t.speed_bps ? (' · ' + fmtSpeed(t.speed_bps)) : '')"></div>
+              <div class="hint" style="font-size:11px;margin-top:2px;" x-text="phaseHint(t)"></div>
             </td>
             <td style="text-align:right;" class="tnum">
               <span x-text="fmtSize(t.output_size || t.downloaded_bytes)"></span>

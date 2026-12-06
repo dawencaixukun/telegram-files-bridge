@@ -36,12 +36,21 @@
                data-filename="{{ f.filename }}"
                data-size="{{ f.size }}"
                data-source="{{ f.source }}"
+               data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                data-arch-enabled="{{ '1' if ab.enabled else '0' }}"
                onchange="window.__localCheckChange(this)"
                aria-label="选择 {{ f.filename }}">
       </label>
       {% set pv_uid = f._thumb_uid or f._unique_id %}
-      {% if f._telegram_id and pv_uid and (f._thumb_uid or (f._chat_id and f._msg_id)) %}
+      {% if f.ol_thumb %}
+      {% set _fb = ("/preview/" ~ f._telegram_id ~ "/" ~ pv_uid ~ "?chat=" ~ f._chat_id ~ "&msg=" ~ f._msg_id ~ ("&heal=1" if not f._thumb_uid else "")) if (f._telegram_id and pv_uid and (f._thumb_uid or (f._chat_id and f._msg_id))) else "" %}
+      {# 已归档的视频：优先走 TG /preview（经 bridge 代理）。网盘原生 thumb 的签名
+         可能已过期（OneDrive 等），或被浏览器 ORB 拦截；/preview 直读 TG 缩略图
+         更稳。原生 thumb 保留为 data-fb-src，仅在 /preview 失败时兜底。
+         未归档（网盘里没有这个文件）的仍走下面的 /preview。 #}
+      <img class="t-bg" src="{{ _fb if _fb else f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% endif %}>
+      <img class="t-fg" src="{{ _fb if _fb else f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% endif %}>
+      {% elif f._telegram_id and pv_uid and (f._thumb_uid or (f._chat_id and f._msg_id)) %}
       {# 全尺寸缩略图（320px 级，经 bridge /preview 代理 + 浏览器私有缓存一天） #}
       {# t-bg / t-fg 两层：整帧 contain（全图不裁）+ 同图模糊铺底（填留白），同一 URL 只回源一次 #}
       <img class="t-bg" src="/preview/{{ f._telegram_id }}/{{ pv_uid }}?chat={{ f._chat_id }}&amp;msg={{ f._msg_id }}{% if not f._thumb_uid %}&amp;heal=1{% endif %}"
@@ -68,6 +77,7 @@
                 title="{{ ab.title }}"
                 data-arch-btn data-unique-id="{{ f.unique_id }}"
                 data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
+                data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                 onclick="event.stopPropagation(); window.__openArchive(this)">{{ ab.label }}</button>
         <button type="button" class="btn sm danger" style="padding:6px 10px;"
                 title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"
@@ -110,6 +120,7 @@
                      data-filename="{{ f.filename }}"
                      data-size="{{ f.size }}"
                      data-source="{{ f.source }}"
+                     data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                      data-arch-enabled="{{ '1' if ab.enabled else '0' }}"
                      onchange="window.__localCheckChange(this)"
                      aria-label="选择 {{ f.filename }}">
@@ -126,6 +137,7 @@
                         title="{{ ab.title }}"
                         data-arch-btn data-unique-id="{{ f.unique_id }}"
                         data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
+                        data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                         onclick="event.stopPropagation(); window.__openArchive(this)">{{ ab.label }}</button>
                 <button type="button" class="btn sm danger"
                         title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"

@@ -10,7 +10,7 @@ routers/ext_m3u8.py — 表现层路由模块：OmniSnag 扩展端 M3U8 远端�
   POST /api/ext/m3u8/retry    — 重试失败/取消任务
 """
 
-from typing import Any, Dict, Optional
+from typing import Optional
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 

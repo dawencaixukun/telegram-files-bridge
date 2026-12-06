@@ -72,18 +72,41 @@
          现已移除左段；资产详情入口仍可经缩略图徽章/卡片点击到达。
          msg N 已移除：会挤压按钮导致文字竖排换行；
          messageId 仍在卡片 dataset（data-msg）里，抽屉与调试不受影响。 #}
+      {# 已归档：底部给「改名」+ OpenList 两枚胶囊（用户 m03284）。
+         改名直接走云端归档页同一条路由 POST /library/cloud/rename：
+         OpenList fs/rename 真改名 + 回写归档记录 filename/remote_path，
+         浏览列表下次渲染即显示新名（_browse_rows 已归档行取归档记录名）。
+         用户 m03284 原话：「浏览下载」添加个改名功能，同步到 openlist 上。 #}
       {% if f.is_archived and f.openlist_url %}
-      <span class="pill-group">
-        <button type="button" class="seg seg-right" title="在 OpenList 中打开：{{ f.cloud_path }}"
-                onclick="event.stopPropagation(); window.__browseOpenOpenList(this)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-external"/></svg><span>OpenList</span>
+      <span class="foot-group">
+        <button type="button" class="cap-btn cap-rename"
+                title="重命名云端文件（同步 OpenList）：{{ f.cloud_path }}"
+                data-cloud-rename-btn data-cloud-path="{{ f.cloud_path }}"
+                data-filename="{{ f.cloud_name }}" data-uid="{{ f.uniqueId }}"
+                onclick="event.stopPropagation(); window.__renameCloudFile(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-edit"/></svg><span>改名</span>
         </button>
+        <span class="pill-group">
+          <button type="button" class="seg seg-right" title="在 OpenList 中打开：{{ f.cloud_path }}"
+                  onclick="event.stopPropagation(); window.__browseOpenOpenList(this)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-external"/></svg><span>OpenList</span>
+          </button>
+        </span>
       </span>
       {% elif f.is_archived %}
-      <button type="button" class="cap-btn" title="点击查看资产详情与操作"
-              onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-cloud"/></svg><span>资产详情</span>
-      </button>
+      <span class="foot-group">
+        <button type="button" class="cap-btn cap-rename"
+                title="重命名云端文件（同步 OpenList）：{{ f.cloud_path }}"
+                data-cloud-rename-btn data-cloud-path="{{ f.cloud_path }}"
+                data-filename="{{ f.cloud_name }}" data-uid="{{ f.uniqueId }}"
+                onclick="event.stopPropagation(); window.__renameCloudFile(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-edit"/></svg><span>改名</span>
+        </button>
+        <button type="button" class="cap-btn" title="点击查看资产详情与操作"
+                onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-cloud"/></svg><span>资产详情</span>
+        </button>
+      </span>
       {% elif f.is_downloaded or f.dl == 'completed' %}
       <button type="button" class="cap-btn" title="本地在存：{{ f.local_path }}，点击查看资产详情与操作"
               onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">

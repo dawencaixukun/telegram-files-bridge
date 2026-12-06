@@ -90,9 +90,6 @@
             <svg class="nav-icon"><use href="#ic-cloud"/></svg><span>云端归档</span>
             {% if isolated_count %}<span class="badge danger">{{ isolated_count }}</span>{% endif %}
           </a>
-          <a class="nav-item {% if active_page in ('explorer', 'browse_drive') %}active{% endif %}" href="/explorer" aria-label="浏览">
-            <svg class="nav-icon"><use href="#ic-folder"/></svg><span>浏览</span>
-          </a>
         </div>
 
         <div class="nav-group">
@@ -147,41 +144,6 @@
         {% block ctx_chip %}{% endblock %}
         <div class="spacer"></div>
         <div class="actions">
-          <!-- 旧「+ 提交下载」按钮已移除；/explorer 页在此位置渲染「功能」菜单
-               （刷新缓存 / OpenList 外跳 / OpenList 域名，从 explorer 工具条上移）。
-               独立 Alpine 组件：顶栏在 driveExplorer() x-data 作用域之外。 -->
-          {% if active_page == 'explorer' %}
-          <div class="nav-feature-menu" x-data="navFeatureMenu()" @click.outside="open = false" @keydown.escape.window="open = false">
-            <button type="button" class="icon-btn" @click="toggle()"
-                    :aria-expanded="open ? 'true' : 'false'"
-                    aria-haspopup="menu"
-                    title="功能仅在当前浏览页面生效">
-              <svg><use href="#ic-cog"/></svg>
-            </button>
-            <div class="dropdown" :class="{'show': open}" x-cloak
-                 style="right:0;left:auto;min-width:236px;">
-              <button type="button" class="dd-item" role="menuitem"
-                      data-refresh-path="{{ current_path }}"
-                      onclick="window.__refreshExplorerCache(this.getAttribute('data-refresh-path')); closeNavFeatureMenu();">
-                <svg><use href="#ic-refresh"/></svg><span>刷新缓存</span>
-              </button>
-              <a href="{{ openlist_url }}" target="_blank" rel="noopener noreferrer"
-                 class="dd-item" role="menuitem"
-                 data-cloud-path="{{ current_path }}"
-                 onclick="closeNavFeatureMenu(); return window.__openExplorerInOpenList(this, event);">
-                <svg><use href="#ic-external"/></svg><span>在 OpenList 中打开当前目录</span>
-              </a>
-              <!-- OpenList 对外域名已收敛到「设置 → OpenList 云端存储」的全局字段，
-                   顶栏只做跳转入口，不再自建弹窗（同一配置两处可改 = 之前「这页配了那页没配」）。 -->
-              <a class="dd-item" role="menuitem" href="/settings#openlistPublicBase"
-                 onclick="closeNavFeatureMenu();">
-                <svg><use href="#ic-globe"/></svg>
-                <span x-text="featureOpenlistBase ? ('OpenList 域名：' + featureDisplayDomain(featureOpenlistBase) + '（去设置修改）') : '设置 OpenList 域名'"></span>
-              </a>
-            </div>
-          </div>
-          {% endif %}
-
           <div class="user-menu" x-data="{open:false}" :class="{'open': open}"
                @click.outside="open=false" @keydown.escape.window="open=false">
             <button class="icon-btn" aria-label="告警提醒" @click="open=!open"
@@ -267,31 +229,6 @@
   <!-- Toast stack -->
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <!-- 顶栏「功能」菜单（仅 /explorer 渲染）：独立 Alpine 组件 + 域名弹窗胶水。
-       顶栏在 driveExplorer() x-data 作用域之外，这里用独立小组件实现，功能对齐原工具条 ⋯ 菜单。 -->
-  {% if active_page == 'explorer' %}
-  <script>
-    /* 组件工厂放 window 上供 x-data 引用；Alpine 在 app.js 之后加载，定义时机安全 */
-    window.navFeatureMenu = function navFeatureMenu() {
-      return {
-        open: false,
-        toggle: function () { this.open = !this.open; },
-      };
-    };
-    window.featureOpenlistBase = {{ (openlist_public_base or '') | tojson }} || localStorage.getItem('openlist_public_base') || '';
-    window.featureDisplayDomain = function (url) {
-      if (!url) return '';
-      try { return new URL(url).host; }
-      catch (e) { return url.replace(/^https?:\/\//, '').split('/')[0]; }
-    };
-    /* 域名入口已改为直达设置页，这里不再需要跨组件的弹窗胶水函数 */
-    /* 内联 onclick 关闭功能菜单：Alpine 组件的 open 状态通过 _x_dataStack 取（裸 open 会撞 document.open） */
-    window.closeNavFeatureMenu = function () {
-      var alp = document.querySelector('.nav-feature-menu');
-      if (alp && alp._x_dataStack && alp._x_dataStack[0]) alp._x_dataStack[0].open = false;
-    };
-  </script>
-  {% endif %}
 
   {% block modals %}{% include "partials/_submit_modal.html" %}{% include "partials/_archive_modal.html" %}{% include "partials/_spotlight_modal.html" %}{% include "partials/_asset_drawer.html" %}{% include "partials/_disk_breakdown_modal.html" %}{% endblock %}
 
