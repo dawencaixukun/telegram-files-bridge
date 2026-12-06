@@ -16,7 +16,7 @@ import time
 import argparse
 import subprocess
 import py_compile
-from typing import Dict, List, Set, Tuple
+from typing import Set
 
 _ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT_DIR not in sys.path:

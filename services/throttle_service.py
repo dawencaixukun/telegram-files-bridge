@@ -47,7 +47,11 @@ from core.state import (
 from core.logging import log, LOG_STORE
 
 # 缩略图补图最多可占用日预算的份额：翻长页面不能把当天的下载额度吃光。
-_THUMB_BUDGET_SHARE = 0.4
+# 缩略图补图占总日预算的比例。原值 0.4：robust 档预算 80 → 缩略图只有 32 次，
+# 而云端归档**一页就有 60 张卡片**（CLOUD_PAGE_SIZE），翻一页就把一天的配额烧光，
+# 之后所有未缓存的缩略图全部 404 且要等次日 0 点才恢复 —— 用户看到的就是
+# 「只有几个能加载」。GetMessage 是轻量请求（不是文件下载），占比可放宽。
+_THUMB_BUDGET_SHARE = 0.7
 
 _throttle_lock = asyncio.Lock()
 _throttle_task: Optional[asyncio.Task] = None

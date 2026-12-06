@@ -502,128 +502,6 @@ async def library_cloud(request: Request):
     return templates.TemplateResponse("library_cloud.html", ctx)
 
 
-PV_STORAGES = [
-    {"mount_path": "/onedrive", "name": "onedrive", "driver": "Onedrive", "display_name": "OneDrive", "status": "work", "status_label": "正常在线", "remark": "", "capacity_str": "就绪", "openlist_url": "http://127.0.0.1:5244/onedrive"},
-    {"mount_path": "/wopan", "name": "wopan", "driver": "WoPan", "display_name": "沃家云盘", "status": "work", "status_label": "正常在线", "remark": "", "capacity_str": "就绪", "openlist_url": "http://127.0.0.1:5244/wopan"},
-    {"mount_path": "/google", "name": "google", "driver": "GoogleDrive", "display_name": "Google Drive", "status": "work", "status_label": "正常在线", "remark": "", "capacity_str": "就绪", "openlist_url": "http://127.0.0.1:5244/google"},
-    {"mount_path": "/quark", "name": "quark", "driver": "Quark", "display_name": "夸克网盘", "status": "work", "status_label": "正常在线", "remark": "", "capacity_str": "就绪", "openlist_url": "http://127.0.0.1:5244/quark"},
-]
-
-PV_SAMPLE_ENTRIES = [
-    {"name": "yello", "path": "/onedrive/yello", "is_dir": True, "size": 0, "size_human": "—", "modified": "2026-08-20 12:02", "thumb": "", "type": 1, "is_video": False, "ext": "DIR", "drive": "onedrive", "drive_label": "OneDrive", "openlist_url": "http://127.0.0.1:5244/onedrive/yello"},
-    {"name": "EP01.mp4", "path": "/onedrive/tg-archive/EP01.mp4", "is_dir": False, "size": 104857600, "size_human": "100.0 MB", "modified": "2026-08-20 14:30", "thumb": "", "type": 2, "is_video": True, "ext": "MP4", "drive": "onedrive", "drive_label": "OneDrive", "openlist_url": "http://127.0.0.1:5244/onedrive/tg-archive/EP01.mp4"},
-    {"name": "Document.pdf", "path": "/onedrive/Document.pdf", "is_dir": False, "size": 5242880, "size_human": "5.0 MB", "modified": "2026-08-19 11:20", "thumb": "", "type": 0, "is_video": False, "ext": "PDF", "drive": "onedrive", "drive_label": "OneDrive", "openlist_url": "http://127.0.0.1:5244/onedrive/Document.pdf"},
-]
-
-
-@app.get("/explorer", response_class=HTMLResponse)
-@app.get("/library/browse", response_class=HTMLResponse)
-async def explorer_preview(request: Request, path: str = "/", q: str = ""):
-    norm_path = posixpath.normpath("/" + str(path or "").strip().replace("\\", "/").lstrip("/"))
-    if not norm_path or norm_path == ".":
-        norm_path = "/"
-    is_root = (norm_path == "/")
-    breadcrumbs = [{"name": "全部网盘", "path": "/", "is_last": is_root}]
-    if not is_root:
-        parts = [p for p in norm_path.strip("/").split("/") if p]
-        curr = ""
-        for i, p in enumerate(parts):
-            curr += "/" + p
-            breadcrumbs.append({"name": p, "path": curr, "is_last": (i == len(parts) - 1)})
-
-    quick_drives = []
-    for s in PV_STORAGES:
-        m_path = s["mount_path"]
-        is_active = (norm_path == m_path) or (norm_path.startswith(m_path + "/") if m_path != "/" else False)
-        quick_drives.append({
-            "name": s["name"],
-            "path": m_path,
-            "display_name": s["display_name"],
-            "driver": s["driver"],
-            "is_active": is_active,
-        })
-
-    entries = [] if is_root else PV_SAMPLE_ENTRIES
-    if q:
-        entries = [e for e in entries if q.lower() in e["name"].lower()]
-
-    # 根页工作台预览数据：chips 的 stats/visits 与生产同构（生产由
-    # routers/explorer._drive_chips 从 OpenList 统计 + 服务端记忆生成）
-    _pv_stats = {"/onedrive": (2, 14, "18.4 GB"), "/wopan": (1, 6, "2.1 GB"),
-                 "/google": (3, 41, "96.7 GB"), "/quark": (0, 3, "740 MB")}
-    _pv_visits = {"/onedrive": 12, "/google": 5, "/quark": 2}
-    drive_chips = []
-    for s in PV_STORAGES:
-        dirs, files, size = _pv_stats.get(s["mount_path"], (0, 0, "—"))
-        drive_chips.append({
-            "path": s["mount_path"], "name": s["name"],
-            "display_name": s["display_name"], "driver": s["driver"],
-            "status": "work", "status_label": "正常在线", "online": True,
-            "dirs": dirs, "files": files, "size": size,
-            "meta": (f"{dirs} 个目录" if dirs else "") + (f" · {files} 个文件" if files else "") + (f" · {size}" if size and size != "—" else ""),
-            "visits": _pv_visits.get(s["mount_path"], 0),
-            "is_current": False,
-        })
-    drive_chips.sort(key=lambda d: (-d["visits"], d["display_name"]))
-
-    ctx = _ctx(request, "library-explorer", "library", "explorer", extra={
-        "drive_chips": drive_chips if is_root else [],
-        "browse_last_path": "/onedrive/yello" if is_root else "",
-        "browse_last_label": "OneDrive" if is_root else "",
-        "current_path": norm_path,
-        "is_root": is_root,
-        "openlist_ready": True,
-        "storages": PV_STORAGES,
-        "mounts": ["/onedrive", "/wopan", "/google", "/quark"],
-        "quick_drives": quick_drives,
-        "breadcrumbs": breadcrumbs,
-        "parent_path": posixpath.dirname(norm_path) if norm_path != "/" else "/",
-        "entries": entries,
-        "all_entries_count": len(entries),
-        "dirs_count": len(PV_STORAGES) if is_root else 1,
-        "files_count": 0 if is_root else 2,
-        "total_size_human": "105.0 MB" if not is_root else "—",
-        "q": q,
-        "openlist_public_base": "",
-        "openlist_url": "http://127.0.0.1:5244" + (norm_path if norm_path != "/" else ""),
-        "active_tasks": [],
-        "error_message": "",
-    })
-    return templates.TemplateResponse("explorer.html", ctx)
-
-
-@app.get("/api/explorer/list")
-async def _pv_explorer_list(path: str = "/", q: str = ""):
-    entries = PV_SAMPLE_ENTRIES if path != "/" else []
-    if q:
-        entries = [e for e in entries if q.lower() in e["name"].lower()]
-    return JSONResponse({"ok": True, "path": path, "entries": entries, "total": len(entries)})
-
-
-@app.post("/api/explorer/rename")
-async def _pv_explorer_rename(request: Request):
-    return JSONResponse({"ok": True, "message": "重命名成功（预览模式）"})
-
-
-@app.post("/api/explorer/copy")
-async def _pv_explorer_copy(request: Request):
-    return JSONResponse({"ok": True, "message": "复制任务已提交（预览模式）"})
-
-
-@app.post("/api/explorer/move")
-async def _pv_explorer_move(request: Request):
-    return JSONResponse({"ok": True, "message": "移动任务已提交（预览模式）"})
-
-
-@app.get("/api/explorer/stream-url")
-async def _pv_explorer_stream_url(path: str = ""):
-    return JSONResponse({"ok": True, "url": "http://127.0.0.1:5244/d/sample.mp4", "directUrl": "http://127.0.0.1:5244/d/sample.mp4", "path": path})
-
-
-@app.get("/api/explorer/tasks")
-async def _pv_explorer_tasks():
-    return JSONResponse({"ok": True, "copy": [], "move": [], "total": 0})
-
 
 @app.get("/submit", response_class=HTMLResponse)
 async def submit(request: Request):
@@ -755,14 +633,13 @@ async def post_task(request: Request):
 # 浏览下载（/browse）预览 mock
 # ---------------------------------------------------------------------
 _BROWSE_TYPES = (
-    ("document", "全部"),
     ("media", "媒体"),
-    ("video", "视频"),
-    ("audio", "音频"),
+    ("link", "链接"),
 )
 # 「图片」分类已按用户要求移除（与 bridge_server 侧 _BROWSE_TYPES 同步）
 _BROWSE_TYPE_LABELS = {"video": "视频", "photo": "图片", "audio": "音频",
-                       "document": "文档", "file": "文件", "animation": "动图"}
+                       "document": "文档", "file": "文件", "animation": "动图",
+                       "link": "链接"}
 BROWSE_TREE = [
     {"telegramId": 8652569586, "name": "donk小", "chats": [
         {"chatId": 8652569586, "title": "收藏 (Saved Messages)", "saved": True},
@@ -814,21 +691,48 @@ def _browse_mock_rows(cursor=0):
     return rows, total, nxt
 
 
-def _browse_ctx_files(tg, chat, type_="document", cursor=0):
+# 「链接」页 mock：数据在 bridge 侧来自 TDLib 历史（不在文件索引里），
+# 预览只做卡片外观，字段必须与 _browse_links 的行结构一一对齐。
+_BROWSE_LINK_MOCK = [
+    ("https://t.me/example_channel/128", "示例频道 · 4K 纪录片片段", True,
+     "4K 纪录片的片段，原帖在频道里", "Telegram", "t.me"),
+    ("https://example.com/movie.torrent", "外站资源 · 仅展示", False,
+     "非 t.me 链接没有解析器，只能点「打开」", "Example", "example.com"),
+    ("https://t.me/c/1695180959/2048", "私密频道消息链接", True,
+     "私密频道的 /c/ 形式链接同样可解析", "Telegram", "t.me"),
+]
+
+
+def _browse_link_mock_rows(cursor=0):
+    """链接卡片 mock：游标翻页沿用 8/0 两段，便于验证「加载更多」行。"""
+    start = 0 if not cursor else 2
+    spec = _BROWSE_LINK_MOCK[start:start + 2] if not cursor else _BROWSE_LINK_MOCK[start:start + 1]
+    rows = []
+    for i, (url, title, downloadable, desc, site, host) in enumerate(spec):
+        links = [url] if downloadable else []
+        rows.append({
+            "telegramId": 8652569586, "chatId": 8652569586,
+            "messageId": 3792699392 - (start + i) * 512,
+            "links": links, "urls": [url], "primary": url, "host": host,
+            "title": title, "desc": desc, "site": site, "text": url,
+            "date_str": "2026-08-2%d 21:0%d" % (8 - (start + i) % 9, (start + i) % 10),
+            "thumb": "", "count": 1, "downloadable": downloadable,
+        })
+    total = len(_BROWSE_LINK_MOCK)
+    return rows, total, (8 if not cursor else 0)
+
+
+def _browse_ctx_files(tg, chat, type_="media", cursor=0):
+    if type_ == "link":
+        return _browse_link_mock_rows(cursor)
     rows, total, nxt = _browse_mock_rows(cursor)
-    if type_ == "media":
-        rows = [r for r in rows if r["type"] in ("video", "photo", "audio")]
-        total = len(rows)
-        nxt = 0
-    elif type_ in ("video", "photo", "audio"):
-        rows = [r for r in rows if r["type"] == type_]
-        total = len(rows)
-        nxt = 0
-    return rows, total, nxt
+    # 只剩「媒体 / 链接」两个入口：媒体里按用户要求只留视频（图片早已移除）。
+    rows = [r for r in rows if r["type"] == "video"]
+    return rows, len(rows), 0
 
 
 @app.get("/browse", response_class=HTMLResponse)
-async def browse(request: Request, tg: str = "", chat: str = "", type: str = "document"):
+async def browse(request: Request, tg: str = "", chat: str = "", type: str = "media"):
     sel_tg = tg or "8652569586"
     sel_chat = chat or "8652569586"
     cur_title = "—"
@@ -858,13 +762,15 @@ async def browse(request: Request, tg: str = "", chat: str = "", type: str = "do
 
 @app.get("/partials/browse-files", response_class=HTMLResponse)
 async def partial_browse_files(request: Request, tg: str = "", chat: str = "",
-                               type: str = "document", cursor: str = "0"):
+                               type: str = "media", cursor: str = "0"):
     try:
         cur = int(cursor or 0)
     except ValueError:
         cur = 0
     rows, total, nxt = _browse_ctx_files(tg, chat, type, cur)
-    return templates.TemplateResponse("partials/_browse_files.html", {
+    # 与 routers/browse.py 保持一致：链接行结构不同，必须换片段渲染
+    tpl_name = "partials/_browse_links.html" if type == "link" else "partials/_browse_files.html"
+    return templates.TemplateResponse(tpl_name, {
         "request": request, "browse_rows": rows, "browse_count": total,
         "browse_cursor": nxt, "sel_tg": tg, "sel_chat": chat, "sel_type": type,
         "browse_collapsed": 0, "browse_loaded": len(rows) + (6 if cur else 0),

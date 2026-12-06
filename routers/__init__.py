@@ -2,7 +2,7 @@
 """
 routers — 系统表现层路由集合包
 ==============================
-装配 9 大业务领域子路由，对外统一导出。
+装配各业务领域子路由，对外统一导出。
 """
 from routers.auth import router as auth_router
 from routers.dashboard import router as dashboard_router
@@ -14,7 +14,8 @@ from routers.subscriptions import router as subscriptions_router
 from routers.system import router as system_router
 from routers.api import router as api_router
 from routers.ext_m3u8 import router as ext_m3u8_router
-from routers.explorer import router as explorer_router
+from routers.media import router as media_router
+from routers.mcp import router as mcp_router
 
 __all__ = [
     "auth_router",
@@ -27,5 +28,6 @@ __all__ = [
     "system_router",
     "api_router",
     "ext_m3u8_router",
-    "explorer_router",
+    "media_router",
+    "mcp_router",
 ]

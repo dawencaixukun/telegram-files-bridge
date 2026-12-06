@@ -17,10 +17,12 @@ from core.config import (
     _ensure_archive_ext, _same_file_name,
     _archive_unique_name, _archive_name_suffix,
     _CUSTOM_FILE_NOTES, _is_meaningless_filename,
+    APP_ROOT_DIR,
 )
 from core.state import (
     _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _DELETED_LOCAL_UIDS, _QUICK_ARCHIVE_REGISTRY, _SUB_RULES, _archive_save, _archive_config_save, _archive_sem, _archive_registry_lookup, _archive_public, _archive_state_of, _archive_latest_raw_of,
     _archive_path_owners, _archive_upload_lock, _ARCHIVE_CONCURRENCY, _TASKS_CACHE,
+    _downloaded_registry_get,
 )
 from core.backend import BACKEND
 from core.logging import log, LOG_STORE
@@ -28,6 +30,7 @@ from services.openlist_service import (
     _openlist_token, _openlist_relogin, _openlist_mkdir_tree, _openlist_put_once, _openlist_ready, _openlist_direct_url, _openlist_client, _openlist_env, _OpenListAuthErr, _openlist_stat,
     _openlist_stat_ex, _openlist_verify_size, _openlist_list_all,
     _openlist_tree_index, _openlist_tree_locate, _openlist_tree_spawn,
+    _upgrade_thumb_url, _normalize_thumb_url,
     STAT_OK, STAT_MISSING, STAT_UNKNOWN,
 )
 from services.notification_service import notify_archive_success, notify_archive_failed
@@ -79,7 +82,9 @@ def _arch_button_view(f: Dict[str, Any], openlist_ready: bool, local_exists: boo
 
 def _enrich_archive(f: Dict[str, Any], openlist_ready: bool,
                     arch_index: Optional[Any] = None) -> Dict[str, Any]:
-    uid = f.get("_unique_id")
+    # 云端归档行用的是 camelCase 的 uniqueId，任务行用的是 _unique_id ——
+    # 只认其中一个会让 uid 索引在某一侧永久失效。三个都认。
+    uid = f.get("_unique_id") or f.get("unique_id") or f.get("uniqueId")
     uid_str = str(uid) if uid else ""
     f["unique_id"] = uid_str
     lp = _resolve_host_local_path(f.get("local_path"))
@@ -92,8 +97,43 @@ def _enrich_archive(f: Dict[str, Any], openlist_ready: bool,
         f["archive"] = _archive_public(latest_view) if latest_view else None
     else:
         f["archive"] = _archive_state_of(uid_str) if uid_str else None
+    # 记录说「本地已删」但文件确实在盘上（归档后又被重新下载、路径也换了），
+    # 不能让前端继续显示「已归档 (本地已删)」——那是在撒谎。纠正成待清理：
+    # 前端会显示「已归档 · 本地有新副本」，等对账核验云端一致后自动删掉。
+    arch_view = f.get("archive")
+    if local_exists and isinstance(arch_view, dict) and arch_view.get("localDeleted"):
+        arch_view["localDeleted"] = False
+        arch_view["localReappeared"] = True
     f["arch_btn"] = _arch_button_view(f, openlist_ready, local_exists)
+    # 已归档到网盘的文件，缩略图直接问网盘要（取不到就空串，模板退回 TG）。
+    _arch_view = f.get("archive") or {}
+    # 先按当前路径读最新目录快照，再按稳定 ID 兜底：快照刚由 _cloud_verify_remote_dir
+    # 刷新过，thumb 里的临时 token 是最新的；持久索引可能存着旧 token，不能反过来压住它。
+    f["ol_thumb"] = (_ol_thumb_of_path(
+                         _arch_view.get("remotePath") or _arch_view.get("remote_path") or "")
+                     or _ol_thumb_of_uid(uid_str))
     return f
+
+
+def _archive_public_local(job: Dict[str, Any]) -> Dict[str, Any]:
+    """_archive_public 的「本地实况校正」版本，供前端轮询用。
+
+    归档任务里的 local_deleted 是「当初删过」的历史事实，不代表现在磁盘上没有
+    同名同内容的新副本（重新下载、换账号目录都会产生）。前端只看 localDeleted
+    就写「已归档 (本地已删)」，于是出现「页面说已删、磁盘 2GB 还在」的矛盾。
+    这里按实况纠正：文件确实还在 → localDeleted=False + localReappeared=True，
+    前端改为「已归档 · 本地有新副本」，等对账核验云端一致后自动清理。
+    """
+    view = _archive_public(job)
+    if view.get("localDeleted"):
+        uid = str(job.get("unique_id") or "")
+        lp = _resolve_host_local_path(str(job.get("local_path") or ""))
+        if not (lp and os.path.exists(lp)):
+            lp = _archive_find_local_copy(job)
+        if lp and os.path.exists(lp) and uid not in _DELETED_LOCAL_UIDS:
+            view["localDeleted"] = False
+            view["localReappeared"] = True
+    return view
 
 
 from services.watermark_service import _delete_local_file_by_job
@@ -264,6 +304,24 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             job["remote_size"] = verify_size
             _archive_save()
             log.info("归档完成: %s → %s（已核验 %d 字节）", job["filename"], job["remote_path"], verify_size)
+            # 入库即做：把「取网盘原生缩略图」交给衍生品队列。
+            # 队列持久化 + 抢占 + 去重，重启不会重做已经做完的，也不会因为
+            # 两个人同时打开页面就把同一张图做两遍。
+            try:
+                from services.derivative_queue import derivative_queue
+                from services.storage_provider import storage_index
+                _uid = str(job.get("unique_id") or "")
+                _rp = str(job.get("remote_path") or "")
+                if _uid:
+                    if _rp:
+                        storage_index.remember(_uid, _rp,
+                                               name=job.get("filename"),
+                                               size=job.get("size"))
+                    derivative_queue.enqueue(
+                        _uid, name=str(job.get("filename") or ""),
+                        remote_path=_rp, source="archive")
+            except Exception as _de:  # noqa: BLE001
+                log.debug("归档完成入队衍生品失败: %s", _de)
             notify_archive_success(job)
             if job.get("delete_local"):
                 await _delete_local_file_by_job(job)
@@ -308,6 +366,14 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             notify_archive_failed(job)
         finally:
             _ARCHIVE_TASKS.pop(job.get("id"), None)
+            # 归档成功 → 延迟刷一次目录快照，让这个新文件的缩略图能走网盘
+            # （否则要等下一次有人访问云端页、且过了 90s TTL 才轮到它）。
+            if str(job.get("state") or "") == "done" and job.get("remote_dir"):
+                try:
+                    asyncio.get_running_loop().create_task(
+                        _refresh_cloud_thumbs_after_archive(str(job.get("remote_dir"))))
+                except Exception:  # noqa: BLE001
+                    pass
             from services.subscription_service import _sub_on_job_finished
             _sub_on_job_finished(job)
 
@@ -329,6 +395,70 @@ _CLOUD_VERIFY_CACHE: Dict[str, Dict[str, Any]] = {}      # dir -> {names, files,
 _CLOUD_VERIFY_INFLIGHT: Dict[str, Any] = {}              # dir -> asyncio.Task（单飞）
 
 
+def _ol_thumb_of_path(remote_path: str) -> str:
+    """按网盘绝对路径取「网盘原生缩略图」，取不到返回空串。
+
+    云端归档 / 本地在存两个页面都用它：只要文件已经在网盘里，图就问网盘要。
+    走 TG 的 /preview 要同时满足「TDLib 本地有该文件」「bridge 会话绑了 telegram」
+    「当天缩略图配额没用完」三个条件，任一不满足就是空白破图，而这三个条件
+    全在服务端，用户只能看到「缩略图坏了」。
+
+    只读 _CLOUD_VERIFY_CACHE，不发网络请求 —— 调用方在渲染整页卡片，不能等 IO。
+    快照缺失（刚重启、刚归档、目录还没轮到刷新）时返回空串，由模板退回 /preview。
+    """
+    rp = str(remote_path or "").strip()
+    if not rp:
+        return ""
+    d = posixpath.dirname(rp) or "/"
+    n = posixpath.basename(rp)
+    if not n:
+        return ""
+    snap = _CLOUD_VERIFY_CACHE.get(d)
+    if not snap:
+        return ""
+    thumbs = snap.get("thumbs")
+    if isinstance(thumbs, dict):
+        return _normalize_thumb_url(thumbs.get(n, ""))
+    # 兼容升级瞬间的旧快照（还没重建索引）
+    for f in snap.get("files") or []:
+        if str(f.get("name") or "") == n:
+            t = str(f.get("thumb") or "")
+            return _normalize_thumb_url(t) if t else ""
+    return ""
+
+
+def _ol_thumb_of_uid(uid: str) -> str:
+    """按**稳定 ID**取网盘缩略图 —— 改名/移动之后依然有效。
+
+    三级来源，都不发网络请求（调用方在渲染整页卡片，不能等 IO）：
+      1. storage_index：uid -> thumb 的持久索引，重启不丢；
+      2. derivative_queue：入库即做的衍生品队列，做完就存着；
+      3. 空串 —— 由模板退回 TG /preview 或占位图。
+
+    这三级的共同点是不看路径。旧方案只按 remote_path 查目录快照，文件在
+    OpenList 里被改名/移动后路径就漂了，图随之变空 —— 线上那三成空白缩略图
+    就是这么来的。
+    """
+    key = str(uid or "").strip()
+    if not key:
+        return ""
+    try:
+        from services.storage_provider import storage_index
+        t = _normalize_thumb_url(storage_index.thumb_of(key))
+        if t:
+            return t
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from services.derivative_queue import derivative_queue
+        t = _normalize_thumb_url(derivative_queue.thumb_of(key))
+        if t:
+            return t
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 async def _cloud_verify_remote_dir(d: str) -> None:
     """拉一次某个云端目录的全量列表并写进快照（翻页拉全，见 _openlist_list_all）。"""
     try:
@@ -338,11 +468,85 @@ async def _cloud_verify_remote_dir(d: str) -> None:
             return
         names = {str(c.get("name") or "") for c in content}
         files = [c for c in content if isinstance(c, dict) and not c.get("is_dir")]
-        _CLOUD_VERIFY_CACHE[d] = {"names": names, "files": files, "ts": time.monotonic()}
+        # 顺手把「文件名 → 网盘原生缩略图」建好索引：这份列表本来就带 thumb，
+        # 以前只用来判存在性，thumb 被白丢；而按目录建索引后取图是 O(1)，
+        # 整页几十张卡片不会为了缩略图反复遍历同一个列表。
+        thumbs = {}
+        for c in files:
+            _n = str(c.get("name") or "")
+            _t = str(c.get("thumb") or "")
+            if _n and _t:
+                thumbs[_n] = _normalize_thumb_url(_t)
+        _CLOUD_VERIFY_CACHE[d] = {"names": names, "files": files,
+                                  "thumbs": thumbs, "ts": time.monotonic()}
+        # 顺手把「uid -> 路径/缩略图」写进持久索引：目录快照是内存态、90s TTL，
+        # 重启即空；索引落盘后按 unique_id 取图不再有重启空白窗口。
+        try:
+            from services.storage_provider import storage_index
+            for c in files:
+                _uid = str(c.get("unique_id") or c.get("uid") or "")
+                if not _uid:
+                    continue
+                storage_index.remember(
+                    _uid, posixpath.join(d, str(c.get("name") or "")),
+                    name=str(c.get("name") or ""),
+                    size=c.get("size"),
+                    thumb=_normalize_thumb_url(str(c.get("thumb") or "")))
+        except Exception as _e:  # noqa: BLE001
+            log.debug("写存储索引失败(%s): %s", d, _e)
     except Exception as e:  # noqa: BLE001
         log.debug("云端目录校验失败(%s): %s", d, e)
     finally:
         _CLOUD_VERIFY_INFLIGHT.pop(d, None)
+
+
+async def _refresh_cloud_thumbs_after_archive(d: str, delay: float = 8.0) -> None:
+    """归档成功后延迟刷一次该目录快照，让新文件的网盘缩略图尽快可用。
+
+    为什么要等几秒：刚上传完 OpenList 那边缩略图还没生成完，立刻刷新拿到的
+    列表里 thumb 是空的，反而会把已经有的索引覆盖成空。8 秒是实测能覆盖
+    OneDrive/OpenList 生成缩略图的窗口。
+    """
+    try:
+        await asyncio.sleep(delay)
+        d = str(d or "").strip()
+        if not d:
+            return
+        await _cloud_verify_remote_dir(d)
+        _CLOUD_VERIFY_INFLIGHT.pop(d, None)
+    except Exception as e:  # noqa: BLE001
+        log.debug("归档后刷新网盘缩略图快照失败(%s): %s", d, e)
+
+
+async def _prewarm_cloud_thumbs() -> None:
+    """启动后预热「云端目录快照」，让云端归档页第一次访问就用上**网盘原生缩略图**。
+
+    快照（_CLOUD_VERIFY_CACHE）是内存态，进程重启即清空。不预热的话，重启后
+    头几页卡片只能回落到 TG 的 /preview —— 那条路要 TDLib 本地缓存、要 bridge
+    会话绑定 telegram、还要吃当天缩略图配额，三个条件任一断了就是空白破图。
+
+    归档目录通常只有几个到几十个，串行 + 0.15s 间隔慢慢拉，不给 OpenList 一次
+    几十个并发。整个预热在后台跑，不阻塞启动，也不影响首屏。
+    """
+    try:
+        dirs = sorted({str(j.get("remote_dir") or "") for j in _ARCHIVE_JOBS.values()
+                       if str(j.get("state") or "") == "done" and j.get("remote_dir")})
+    except Exception as e:  # noqa: BLE001
+        log.debug("云端缩略图预热：收集目录失败: %s", e)
+        return
+    if not dirs:
+        return
+    # 等后端/OpenList 登录态就绪，避免启动瞬间那几个 401 白跑
+    await asyncio.sleep(5)
+    ok = 0
+    for d in dirs[:80]:
+        try:
+            await _cloud_verify_remote_dir(d)
+            ok += 1
+        except Exception as e:  # noqa: BLE001
+            log.debug("云端缩略图预热跳过(%s): %s", d, e)
+        await asyncio.sleep(0.15)
+    log.info("云端目录快照预热完成：%d/%d 个目录（网盘缩略图已就绪）", ok, len(dirs))
 
 
 def _cloud_verify_spawn(d: str) -> None:
@@ -350,16 +554,15 @@ def _cloud_verify_spawn(d: str) -> None:
     task = _CLOUD_VERIFY_INFLIGHT.get(d)
     if task is not None and not task.done():
         return
-    task = asyncio.create_task(_cloud_verify_remote_dir(d))
-
-    def _swallow(fut):
-        try:
-            fut.exception()
-        except Exception:  # noqa: BLE001
-            pass
-
-    task.add_done_callback(_swallow)
-    _CLOUD_VERIFY_INFLIGHT[d] = task
+    # 交给统一的任务登记表：single-flight + 异常内部消化 + 取消静默。
+    # 旧实现自己 create_task 再挂 _swallow 吞异常，是因为裸任务的 CancelledError
+    # 是 BaseException，except Exception 拦不住，asyncio 会打一整段 traceback。
+    from core.task_registry import registry
+    handle = registry.spawn("cloud-verify:" + str(d),
+                            lambda: _cloud_verify_remote_dir(d),
+                            label="云端目录快照")
+    if handle is not None:
+        _CLOUD_VERIFY_INFLIGHT[d] = handle.task
 
 
 # ---- 后端原始文件记录快照（缩略图联查用）----
@@ -395,16 +598,11 @@ def _raw_files_spawn() -> None:
     task = _RAW_FILES_INFLIGHT
     if task is not None and not task.done():
         return
-    task = asyncio.create_task(_raw_files_refresh())
-
-    def _swallow(fut):
-        try:
-            fut.exception()
-        except Exception:  # noqa: BLE001
-            pass
-
-    task.add_done_callback(_swallow)
-    _RAW_FILES_INFLIGHT = task
+    from core.task_registry import registry
+    handle = registry.spawn("raw-files:refresh", _raw_files_refresh,
+                            label="后端原始记录快照")
+    if handle is not None:
+        _RAW_FILES_INFLIGHT = handle.task
 
 
 async def _raw_files_map(sync: bool = False) -> Dict[str, Dict[str, Any]]:
@@ -628,6 +826,25 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
                 # 但不能判成 missing —— 那会把整页刷成红色「云端失效」。
                 pending_dirs.add(d)
 
+    # ---- 网盘原生缩略图索引 ----
+    # 云端归档的文件**已经在网盘里了**，缩略图就该问网盘要。走 TG 的 /preview
+    # 要同时满足三个条件：TDLib 本地有该文件的缓存、bridge 会话绑了 telegram、
+    # 当天缩略图配额还没用完。任一不满足就 404 空白，而这三个条件都在服务端，
+    # 用户只能看到「缩略图坏了」。
+    # OpenList 的目录列表本来就带 thumb（OneDrive/SharePoint 给的是公开的
+    # transform/thumbnail 链接），这份数据在 _cloud_verify_remote_dir 里已经
+    # 拉回来了，此前只用来判「文件还在不在」，thumb 被白丢掉。
+    # 先按目录+文件名建索引，循环内 O(1) 取。
+    _ol_thumb_index: Dict[str, Dict[str, str]] = {}
+    for _d, _fl in remote_files_by_dir.items():
+        _m: Dict[str, str] = {}
+        for _f in _fl or []:
+            _n = str(_f.get("name") or "")
+            _t = str(_f.get("thumb") or "")
+            if _n and _t:
+                _m[_n] = _normalize_thumb_url(_t)
+        _ol_thumb_index[_d] = _m
+
     out = []
     for j in rows:
         rp = str(j.get("remote_path") or "")
@@ -684,6 +901,13 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
             "deleteLocal": bool(j.get("delete_local")),
             "localDeleted": bool(j.get("local_deleted")),
             "localPath": j.get("local_path") or "",
+            # 网盘原生缩略图（首选）。取不到（文件被改名/移入子目录/网盘不给
+            # thumb）就留空，模板再退回 TG 的 /preview，最后落无图占位。
+            # 先按稳定 ID 查（改名/移入子目录都不影响），再退到「本目录快照按
+            # 文件名」。旧实现只有后半句：文件一旦被整理进子目录（线上真实发生：
+            # yello/悠悠/、yello/＞100/），父目录列表里根本没有它，卡片就整片空白。
+            "ol_thumb": ((_ol_thumb_index.get(rd) or {}).get(fn, "")
+                         or _ol_thumb_of_uid(str(j.get("unique_id") or ""))),
         })
 
     # ---------------- 云端重定位自愈（改名 / 被整理进子目录） ----------------
@@ -874,6 +1098,34 @@ def _is_retryable_archive_error(raw_err: str) -> bool:
     return code not in _PERMANENT_ARCHIVE_ERRORS
 
 
+def _dedup_allows_custom_name(d_res: Dict[str, Any], wanted_name: str) -> bool:
+    """查重命中，但用户给这条链接起了新名字 → 允许按新名字再存一份。
+
+    用户 m02318：收藏里写「https://t.me/... 恋痛猫-西施」，那「恋痛猫-西施」
+    就是他要的文件名；云端即使用原始名（如 Cos西施原皮.mp4）归档过同一指纹，
+    也不该拿「云端已归档」把他拦下 —— 那是改名重存，不是重复下载。
+
+    - 队列里（duplicateType=='task'）不��行：同一文件重复入队只会双份流量；
+    - 没有目标名 / 目标名与已存名相同：不放行（真重复，仍走拦截提示）。
+    """
+    if not isinstance(d_res, dict) or not d_res.get("duplicate"):
+        return True
+    if str(d_res.get("duplicateType") or "") == "task":
+        return False
+    wanted = str(wanted_name or "").strip().lower()
+    if not wanted:
+        return False
+    asset = d_res.get("asset") if isinstance(d_res.get("asset"), dict) else {}
+    existing = str(asset.get("filename") or "").strip().lower()
+    if not existing:
+        return True
+    if existing == wanted:
+        return False
+    if posixpath.splitext(existing)[0] == posixpath.splitext(wanted)[0]:
+        return False
+    return True
+
+
 async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes: Any = None, tasks_list: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """统一多维文件指纹检查函数：
     1. 优先查云端网盘已归档 (_ARCHIVE_JOBS, state=='done')
@@ -926,6 +1178,49 @@ async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes:
                 {"type": "force_download", "label": "强制重新下载", "action": "force"},
             ]
         }
+
+    # 1.5 已下载台账：归档删本地后后端会把记录重置成 idle + local_path=null，
+    # _ARCHIVE_JOBS 又只保留最近 5000 条 —— 两边都查不到时同一条链接能被无限
+    # 重复下载、白烧流量（用户 m02614）。台账是唯一持久的「这个指纹下过」记录。
+    if uid and uid not in _DELETED_LOCAL_UIDS:
+        hist = _downloaded_registry_get(uid)
+        if isinstance(hist, dict):
+            h_fn = str(hist.get("filename") or filename or "未知文件")
+            h_sz = hist.get("size") or sz
+            h_ts = hist.get("ts") or 0.0
+            h_date = _fmt_time(h_ts) if h_ts else "近期"
+            h_local = str(hist.get("local_path") or "")
+            h_local = _resolve_host_local_path(h_local) if h_local else ""
+            h_cloud = str(hist.get("cloud_path") or "")
+            h_acts = [{"type": "open_local", "label": "查看本地在存", "url": "/library/local"}]
+            if h_cloud:
+                h_acts.insert(0, {"type": "open_cloud", "label": "直达网盘查看",
+                                  "url": _openlist_direct_url(h_cloud)})
+            h_acts.append({"type": "force_download", "label": "强制重新下载", "action": "force"})
+            return {
+                "duplicate": True,
+                "duplicateType": "history",
+                "matchedBy": "unique_id",
+                "prompt": f"已于 {h_date} 下载过：{h_fn}",
+                "message": f"已下载过（{h_date} · {h_fn}）：无需重复下载；确需重下请点「强制重新下载」",
+                "asset": {
+                    "status": "downloaded",
+                    "uniqueId": uid,
+                    "filename": h_fn,
+                    "size": h_sz,
+                    "sizeHuman": _fmt_size(h_sz) if h_sz else "—",
+                    "cloudPath": h_cloud or None,
+                    "drive": (h_cloud.strip("/").split("/")[0] if h_cloud.strip("/") else None),
+                    "openlistUrl": _openlist_direct_url(h_cloud) if h_cloud else None,
+                    "archivedAt": h_ts or None,
+                    "archivedDate": h_date,
+                    "localPath": h_local or None,
+                    "localExists": bool(h_local and os.path.exists(h_local)),
+                    "taskId": None,
+                    "progress": 100,
+                },
+                "actions": h_acts,
+            }
 
     # 获取任务列表以比对本地在存与排队中任务
     if tasks_list is None:
@@ -1542,6 +1837,74 @@ def _local_file_size(lp: str) -> int:
     return int(getattr(st, "st_size", 0) or 0)
 
 
+_ACCOUNT_INDEX_CACHE: Dict[str, Any] = {"ts": 0.0, "by_name": {}, "by_size": {}}
+_ACCOUNT_INDEX_TTL = 10.0
+
+
+def _account_local_index() -> Dict[str, Any]:
+    """扫描 APP_ROOT_DIR/account/*/videos，建「文件名 → 路径」「大小 → 路径列表」索引。
+
+    为什么需要它（线上实测 2026-12-06）：归档任务里记的 local_path 是下载当时
+    的账号 UUID 目录（account/503bb50c-.../videos/...）。换账号/重新登录后后端
+    把新下载放到新的 account/<uuid>/videos，旧目录整棵都不在了；而对账只认任务
+    记录里的路径，文件不存在就 continue —— 于是「本地已删」的标记永远不会被
+    纠正，磁盘上那份 2GB 副本也永远不会被清理。
+    结果缓存 10 秒：对账每 30 秒跑一轮，页面渲染也会调用，重复 listdir 没必要。
+    """
+    cache = _ACCOUNT_INDEX_CACHE
+    now = time.time()
+    if cache["ts"] and now - cache["ts"] < _ACCOUNT_INDEX_TTL:
+        return cache
+    by_name: Dict[str, str] = {}
+    by_size: Dict[int, List[str]] = {}
+    root = os.path.join(APP_ROOT_DIR, "account")
+    try:
+        accounts = os.listdir(root)
+    except Exception:  # noqa: BLE001
+        accounts = []
+    for acc in accounts:
+        vdir = os.path.join(root, acc, "videos")
+        try:
+            names = os.listdir(vdir)
+        except Exception:  # noqa: BLE001
+            continue
+        for name in names:
+            fp = os.path.join(vdir, name)
+            try:
+                if not os.path.isfile(fp):
+                    continue
+                size = int(os.stat(fp).st_size)
+            except Exception:  # noqa: BLE001
+                continue
+            by_name.setdefault(name, fp)
+            by_size.setdefault(size, []).append(fp)
+    cache["ts"] = now
+    cache["by_name"] = by_name
+    cache["by_size"] = by_size
+    return cache
+
+
+def _archive_find_local_copy(job: Dict[str, Any]) -> str:
+    """任务记录的 local_path 已失效时，按文件名/大小在磁盘上找现存副本。
+
+    只做「同名同大小」或「大小全局唯一」两种匹配：宁可找不到留下残留，
+    也不能把同名同大小的另一个文件当成归档目标删掉。
+    """
+    raw = str(job.get("local_path") or "")
+    want = int(job.get("remote_size") or 0)
+    idx = _account_local_index()
+    if raw:
+        base = os.path.basename(raw)
+        cand = (idx["by_name"] or {}).get(base) if base else None
+        if cand and (want <= 0 or _local_file_size(cand) == want):
+            return cand
+    if want > 0:
+        hits = list((idx["by_size"] or {}).get(want) or [])
+        if len(hits) == 1:
+            return hits[0]
+    return ""
+
+
 def _archive_local_is_new_copy(job: Dict[str, Any], lp: str) -> bool:
     """磁盘上这份文件，是不是「归档完成之后又重新下载/写入的一份新副本」。
 
@@ -1597,7 +1960,16 @@ async def _archive_reconcile_local_cleanup() -> int:
             continue
         lp = _resolve_host_local_path(str(job.get("local_path") or ""))
         if not lp or not os.path.exists(lp):
-            continue
+            # 记录里的路径可能已经整棵消失（换账号后 UUID 变），但文件被重新
+            # 下载到了新目录、并由后端登记在 data.db 里。按内容找回来，把
+            # job.local_path 纠正成实际路径，否则这类副本永远逃过对账。
+            alt = _archive_find_local_copy(job)
+            if not alt:
+                continue
+            log.info("归档对账：任务记录的本地路径已失效，改按现存副本核对: %s", alt)
+            job["local_path"] = alt
+            _archive_save()
+            lp = alt
         local_size = _local_file_size(lp)
         remote_size = int(job.get("remote_size") or 0)
         if local_size <= 0:

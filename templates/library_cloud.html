@@ -587,6 +587,24 @@ window.cloudLibrary = function cloudLibrary() {
   </div>
 </div>
 
+{# 后端存活告警：本页缩略图全部经 /preview 从 Java 后端 :8123 取字节。
+   后端一挂，整页 <img> 全部 404 成空白破图 —— 从用户视角就是「缩略图坏了」，
+   和「图片本身有问题」完全无法区分。这里给出明确结论与自检命令，
+   免得人对着空白卡片猜。 #}
+{% if not backend_ok %}
+<div class="alert error" id="backendDownBanner" style="margin-bottom:var(--space-5);">
+  <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
+  <div>
+    <b>后端文件服务不可用，本页缩略图取不到</b>
+    <div style="margin-top:4px;font-size:12px;opacity:.85;line-height:1.7;">
+      {{ backend_msg or 'Java 后端 :8123 无响应' }}<br>
+      缩略图字节由后端经 <code>/preview</code> 代理转发，后端离线时卡片只能显示占位图（列表与文件信息不受影响）。<br>
+      自检：<code>docker ps | grep tg-files</code>、<code>systemctl status tg-bridge</code>；恢复后刷新本页即可。
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {# 失效文件告警条 / 隔离提示 #}
 {% set missing_count = (cloud_files | selectattr('status', 'equalto', 'missing') | list | length) if cloud_files else 0 %}
 <div class="quarantine-bar" id="missingBanner"

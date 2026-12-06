@@ -20,5 +20,18 @@ async def dashboard(request: Request):
 
 @router.get("/health")
 async def health():
-    return {"ok": True}
+    """存活探针。
+
+    ok 只代表 **bridge 自身**在跑。缩略图、文件列表、下载提交全部依赖 Java
+    后端 :8123；后端整挂时 bridge 依然回 200 —— 这正是本次「云端归档缩略图
+    全空白」排障里最误导人的一环：服务看着是健康的，只有图片默默 404。
+
+    这里把后端可达性一并带出来，但**不改 ok 的语义**（既有探活与监控依赖
+    它），另开 backend 字段。ping 自带 TTL 缓存，频繁探测不会打穿后端。
+    """
+    backend_ok, backend_msg = await BACKEND.ping()
+    return {
+        "ok": True,
+        "backend": {"ok": backend_ok, "message": backend_msg},
+    }
 

@@ -8,14 +8,15 @@ import os
 import re
 import time
 import asyncio
+import json
 import posixpath
 from datetime import datetime as _dt_cls
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 from typing import Any, Dict, List, Optional, Tuple
 import httpx
 import httpx as _httpx
 from fastapi.responses import JSONResponse
-from core.config import OPENLIST_URL, _archive_norm_dir, _fmt_size
+from core.config import OPENLIST_URL, APP_ROOT_DIR, _archive_norm_dir, _fmt_size
 from core.state import (
     _OPENLIST, _openlist_client, _openlist_upload_client, _openlist_save, _archive_save, _ARCHIVE_CONFIG
 )
@@ -88,32 +89,217 @@ async def _openlist_verify_token(token: str) -> bool:
         return False
 
 
-async def _openlist_status() -> Dict[str, Any]:
-    """当前 OpenList 登录态；token 失效且存有密码时静默重走 API 登录。"""
-    username = _OPENLIST.get("username", "")
-    base_url = _OPENLIST.get("baseUrl") or OPENLIST_URL
-    if not username:
-        return {"loggedIn": False, "username": "", "baseUrl": base_url,
-                "verified": False, "loggedAt": 0.0, "message": "尚未登录"}
-    verified = await _openlist_verify_token(_OPENLIST.get("token", ""))
-    if not verified and _OPENLIST.get("password"):
-        token, msg = await _openlist_api_login(username, _OPENLIST["password"])
+# ---------------------------------------------------------------------
+# 自动重登熔断（防止把 OpenList 登录接口打到限流 / 账号锁定）
+# ---------------------------------------------------------------------
+# 背景（线上真实事故）：_openlist_status() 被 _openlist_ready() / _openlist_token()
+# 反复调用，而它们又会被归档、浏览、目录列表、缩略图快照这些并发路径成批触发。
+# 密码一旦不对或 OpenList 自己把账号锁了，旧实现是**每次调用都打一次
+# /api/auth/login**，几秒内就能打十几发，OpenList 直接回
+#   Too many unsuccessful sign-in attempts have been made ...
+# 于是越重试越锁、锁了更登不上，永久死循环。
+#
+# 现在的规则：
+#   * 并发单飞：同一时刻只有一路真的在登录，其余等它的结果；
+#   * 连续失败 1 次 → 冷却 30s，2 次 → 冷却 120s；
+#   * 连续失败 3 次 → **停用自动重登**，只保留手动登录（落盘，重启也保持），
+#     等人在设置页把密码改对再手动登一次。
+_OPENLIST_RELOGIN_MAX_FAILS = 3
+_OPENLIST_RELOGIN_BACKOFF = (30.0, 120.0)
+_OPENLIST_RELOGIN_STATE_FILE = os.path.join(APP_ROOT_DIR, ".openlist_relogin_state.json")
+
+_OPENLIST_RELOGIN: Dict[str, Any] = {
+    "fails": 0,        # 连续失败次数（成功后清零）
+    "next_at": 0.0,    # monotonic 冷却截止；不落盘（跨进程无意义）
+    "stopped": False,  # 已达上限，停用自动重登
+    "last_msg": "",    # 最后一次失败原因
+}
+_OPENLIST_RELOGIN_LOCK = asyncio.Lock()
+_OPENLIST_RELOGIN_LOADED = False
+
+# 结构化冷却：按「哪个账号 + 因为什么 + 什么时候能恢复」记账，而不是一个笼统的
+# 「OpenList 坏了」。密码错了和配额用完的恢复动作完全不同 —— 前者要改密码，
+# 后者等重置。前端拿 retryAt 就能直接显示「还有 3 小时 12 分」。
+from core.cooldown import CooldownRegistry as _CooldownRegistry
+_OL_COOLDOWN = _CooldownRegistry(os.path.join(APP_ROOT_DIR, ".openlist_cooldown.json"))
+
+
+def _openlist_relogin_load_once() -> None:
+    """惰性读取熔断状态（模块导入期不碰磁盘，避免加载顺序问题）。"""
+    global _OPENLIST_RELOGIN_LOADED
+    if _OPENLIST_RELOGIN_LOADED:
+        return
+    _OPENLIST_RELOGIN_LOADED = True
+    try:
+        with open(_OPENLIST_RELOGIN_STATE_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f) or {}
+    except FileNotFoundError:
+        return
+    except Exception as e:  # noqa: BLE001
+        log.debug("读取 OpenList 自动重登状态失败: %s", e)
+        return
+    try:
+        _OPENLIST_RELOGIN["fails"] = max(0, int(d.get("fails") or 0))
+        _OPENLIST_RELOGIN["stopped"] = bool(d.get("stopped"))
+        _OPENLIST_RELOGIN["last_msg"] = str(d.get("last_msg") or "")
+    except (TypeError, ValueError):
+        pass
+    if _OPENLIST_RELOGIN["stopped"]:
+        log.warning(
+            "OpenList 自动登录仍处停用状态（此前连续失败 %d 次）。"
+            " 请到「设置 → OpenList 云端存储」手动登录后再恢复自动重登。",
+            _OPENLIST_RELOGIN["fails"])
+
+
+def _openlist_relogin_save() -> None:
+    try:
+        tmp = f"{_OPENLIST_RELOGIN_STATE_FILE}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({
+                "fails": int(_OPENLIST_RELOGIN.get("fails") or 0),
+                "stopped": bool(_OPENLIST_RELOGIN.get("stopped")),
+                "last_msg": str(_OPENLIST_RELOGIN.get("last_msg") or ""),
+                "updated": time.time(),
+            }, f, ensure_ascii=False)
+        os.replace(tmp, _OPENLIST_RELOGIN_STATE_FILE)
+    except Exception as e:  # noqa: BLE001
+        log.debug("保存 OpenList 自动重登状态失败: %s", e)
+
+
+def _openlist_relogin_reset(reason: str = "") -> None:
+    """清零熔断、恢复自动重登。手动登录成功或用户主动重置时调用。"""
+    prev = int(_OPENLIST_RELOGIN.get("fails") or 0)
+    was_stopped = bool(_OPENLIST_RELOGIN.get("stopped"))
+    _OPENLIST_RELOGIN.update({"fails": 0, "next_at": 0.0, "stopped": False, "last_msg": ""})
+    try:
+        _OL_COOLDOWN.record_success("openlist", str(_OPENLIST.get("username") or ""))
+    except Exception:  # noqa: BLE001
+        pass
+    _openlist_relogin_save()
+    if was_stopped or prev:
+        log.info("OpenList 自动重登已恢复（%s；此前连续失败 %d 次）",
+                 reason or "手动重置", prev)
+
+
+def _openlist_relogin_mark_fail(msg: str) -> None:
+    fails = int(_OPENLIST_RELOGIN.get("fails") or 0) + 1
+    _OPENLIST_RELOGIN["fails"] = fails
+    _OPENLIST_RELOGIN["last_msg"] = str(msg or "")[:200]
+    if fails >= _OPENLIST_RELOGIN_MAX_FAILS:
+        _OPENLIST_RELOGIN["stopped"] = True
+        _OPENLIST_RELOGIN["next_at"] = 0.0
+        log.error(
+            "OpenList 自动登录已连续失败 %d 次，已停止自动重试（避免触发 OpenList 登录限流 / 账号锁定）。"
+            " 请到「设置 → OpenList 云端存储」手动登录。最后一次错误：%s",
+            fails, msg)
+    else:
+        wait = _OPENLIST_RELOGIN_BACKOFF[min(fails - 1, len(_OPENLIST_RELOGIN_BACKOFF) - 1)]
+        _OPENLIST_RELOGIN["next_at"] = time.monotonic() + wait
+        log.warning("OpenList 自动登录失败（第 %d/%d 次），%d 秒内不再重试：%s",
+                    fails, _OPENLIST_RELOGIN_MAX_FAILS, int(wait), msg)
+    try:
+        _OL_COOLDOWN.record_failure(
+            "openlist", str(_OPENLIST.get("username") or ""),
+            message=msg, fails=fails)
+    except Exception as _ce:  # noqa: BLE001
+        log.debug("记录 OpenList 冷却失败: %s", _ce)
+    _openlist_relogin_save()
+
+
+def _openlist_relogin_mark_ok() -> None:
+    if int(_OPENLIST_RELOGIN.get("fails") or 0) or _OPENLIST_RELOGIN.get("stopped"):
+        _openlist_relogin_reset("自动重登成功")
+
+
+async def _openlist_auto_relogin(reason: str = "令牌失效") -> Tuple[bool, str]:
+    """受熔断保护的自动重登，返回 (是否成功, 说明)。"""
+    _openlist_relogin_load_once()
+
+    if _OPENLIST_RELOGIN.get("stopped"):
+        return False, (
+            "OpenList 自动登录已停用（连续 %d 次失败）。"
+            " 请到「设置 → OpenList 云端存储」手动登录后再试。"
+            % int(_OPENLIST_RELOGIN.get("fails") or 0))
+
+    if not _OPENLIST.get("password"):
+        return False, "OpenList 未保存密码，无法自动重登，请到设置页手动登录"
+
+    wait = float(_OPENLIST_RELOGIN.get("next_at") or 0.0) - time.monotonic()
+    if wait > 0:
+        return False, (
+            "OpenList 自动重登冷却中（%d 秒后可再试；连续失败 %d/%d 次）"
+            % (int(wait) + 1, int(_OPENLIST_RELOGIN.get("fails") or 0),
+               _OPENLIST_RELOGIN_MAX_FAILS))
+
+    async with _OPENLIST_RELOGIN_LOCK:
+        # 排队期间可能已被别的请求刷过 token：进锁后先复查。
+        # 不做这层的话，20 个并发请求会依次打 20 次登录，熔断形同虚设。
+        if await _openlist_verify_token(str(_OPENLIST.get("token") or "")):
+            _openlist_relogin_mark_ok()
+            return True, ""
+        if _OPENLIST_RELOGIN.get("stopped"):
+            return False, "OpenList 自动登录已停用，请到设置页手动登录"
+        token, msg = await _openlist_api_login(
+            str(_OPENLIST.get("username") or ""),
+            str(_OPENLIST.get("password") or ""))
         if token:
             _OPENLIST["token"] = token
             _OPENLIST["logged_at"] = time.time()
             _openlist_save()
-            verified = True
-            log.info("OpenList token 失效，已静默重登（用户: %s）", username)
-        else:
-            log.warning("OpenList token 失效且自动重登失败: %s", msg)
-    return {
-        "loggedIn": True,
-        "username": username,
-        "baseUrl": base_url,
-        "verified": verified,
-        "loggedAt": _OPENLIST.get("logged_at", 0.0),
-        "message": "" if verified else "令牌已失效且自动重登失败，请重新登录",
-    }
+            _openlist_relogin_mark_ok()
+            log.info("OpenList %s，已自动重登（用户: %s）",
+                     reason, _OPENLIST.get("username"))
+            return True, ""
+        _openlist_relogin_mark_fail(msg)
+        return False, msg
+
+
+async def _openlist_status() -> Dict[str, Any]:
+    """当前 OpenList 登录态；token 失效且存有密码时**受熔断保护地**静默重登。
+
+    返回值带熔断字段，供设置页给出「自动登录已停用，请手动登录」这类明确结论，
+    而不是让人对着一个 loggedIn=true / verified=false 的糊涂状态猜。
+    """
+    _openlist_relogin_load_once()
+    username = _OPENLIST.get("username", "")
+    base_url = _OPENLIST.get("baseUrl") or OPENLIST_URL
+
+    def _base(verified: bool, message: str, logged_in: bool = True) -> Dict[str, Any]:
+        cd = _OL_COOLDOWN.describe("openlist", str(username or ""))
+        return {
+            "loggedIn": logged_in,
+            "username": username,
+            "baseUrl": base_url,
+            "verified": verified,
+            "loggedAt": _OPENLIST.get("logged_at", 0.0),
+            "message": message,
+            "autoReloginStopped": bool(_OPENLIST_RELOGIN.get("stopped")),
+            "reloginFails": int(_OPENLIST_RELOGIN.get("fails") or 0),
+            "reloginMaxFails": _OPENLIST_RELOGIN_MAX_FAILS,
+            "reloginWait": max(0, int(float(_OPENLIST_RELOGIN.get("next_at") or 0.0) - time.monotonic())),
+            "reloginLastMsg": str(_OPENLIST_RELOGIN.get("last_msg") or ""),
+            # ---- 结构化冷却（第 4 项）----
+            "reason": cd.get("reason") or "",
+            "reasonText": cd.get("reasonText") or "",
+            "retryAt": cd.get("retryAt") or "",
+            "retryAtEpoch": cd.get("retryAtEpoch") or 0.0,
+            "retryAfter": cd.get("retryIn") or 0,
+            "writeBlocked": bool(cd.get("writeBlocked")),
+            # 读路径（浏览、列目录、取已有文件的缩略图）**不受冷却影响**：
+            # 登录失败只挡上传。整店关门是最常见的过度反应。
+            "readAllowed": True,
+        }
+
+    if not username:
+        return _base(False, "尚未登录", logged_in=False)
+
+    verified = await _openlist_verify_token(_OPENLIST.get("token", ""))
+    relogin_msg = ""
+    if not verified and _OPENLIST.get("password"):
+        verified, relogin_msg = await _openlist_auto_relogin("token 失效")
+    if verified:
+        return _base(True, "")
+    return _base(False, relogin_msg or "令牌已失效，请到设置页重新登录")
 
 
 async def _openlist_ready() -> bool:
@@ -134,19 +320,11 @@ async def _openlist_token() -> str:
 
 
 async def _openlist_relogin() -> str:
-    """上传中途令牌失效的兜底：用存量密码重登一次。"""
-    if not _OPENLIST.get("password"):
-        raise RuntimeError("OpenList 令牌已失效，请到设置页重新登录")
-    token, msg = await _openlist_api_login(
-        str(_OPENLIST.get("username") or ""), _OPENLIST["password"])
-    if not token:
-        raise RuntimeError("OpenList 令牌失效且自动重登失败：" + msg)
-    _OPENLIST["token"] = token
-    _OPENLIST["logged_at"] = time.time()
-    _openlist_save()
-    log.info("OpenList 令牌上传中途失效，已用存量密码重登（用户: %s）",
-             _OPENLIST.get("username"))
-    return token
+    """上传中途令牌失效的兜底：用存量密码重登一次（同样受熔断保护）。"""
+    ok, msg = await _openlist_auto_relogin("上传中途令牌失效")
+    if not ok:
+        raise RuntimeError("OpenList 令牌已失效且无法自动重登：" + (msg or "未知原因"))
+    return str(_OPENLIST.get("token") or "")
 
 
 def _openlist_env(resp: httpx.Response) -> Tuple[int, Dict[str, Any], str]:
@@ -620,28 +798,15 @@ def _openlist_tree_spawn(root: str, wanted: Optional[set] = None) -> None:
     task = _OPENLIST_TREE_INFLIGHT.get(root)
     if task is not None and not task.done():
         return
-    task = asyncio.create_task(_openlist_tree_refresh(root, wanted))
-
-    def _swallow(fut):
-        try:
-            fut.exception()
-        except Exception:  # noqa: BLE001
-            pass
-
-    task.add_done_callback(_swallow)
-    _OPENLIST_TREE_INFLIGHT[root] = task
-
-
-def _openlist_tree_get(root: str) -> Optional[Dict[str, Any]]:
-    """取缓存索引（不判新鲜度）。"""
-    return _OPENLIST_TREE.get(_tree_norm_root(root))
-
-
-def _openlist_tree_fresh(root: str) -> bool:
-    idx = _openlist_tree_get(root)
-    if not idx:
-        return False
-    return (time.monotonic() - float(idx.get("ts") or 0.0)) < _OPENLIST_TREE_TTL
+    # 第 3 处 _swallow：同样换成统一登记表（single-flight + 取消静默）。
+    # 旧写法里 except Exception 拦不住 CancelledError（BaseException 子类），
+    # 关闭/重启时 asyncio 会打一整段「Exception in callback _swallow」。
+    from core.task_registry import registry
+    handle = registry.spawn("openlist-tree:" + str(root),
+                            lambda: _openlist_tree_refresh(root, wanted),
+                            label="OpenList 递归索引")
+    if handle is not None:
+        _OPENLIST_TREE_INFLIGHT[root] = handle.task
 
 
 async def _openlist_tree_index(root: str, wanted: Optional[set] = None,
@@ -944,6 +1109,195 @@ def _upgrade_thumb_url(thumb: str) -> str:
     return _THUMB_SIZE_RE.sub(lambda m: m.group(1) + m.group(2) + "=800", t)
 
 
+def _openlist_thumb_base() -> str:
+    """缩略图 URL 的回退基址：优先用户配置的对外域名，其次真实 OpenList 地址。"""
+    return str(
+        _ARCHIVE_CONFIG.get("publicBaseUrl")
+        or _OPENLIST.get("baseUrl")
+        or OPENLIST_URL
+        or ""
+    ).strip().rstrip("/")
+
+
+def _join_thumb_base(base: str, path: str) -> str:
+    """把 OpenList 返回的相对缩略图路径拼到基址上，保留基址自带的子路径。"""
+    if not base:
+        return path
+    try:
+        bp = urlsplit(base)
+    except ValueError:
+        return path
+    prefix = (bp.path or "").rstrip("/")
+    rel = "/" + str(path or "").lstrip("/")
+    return urlunsplit((bp.scheme, bp.netloc, prefix + rel, "", ""))
+
+
+def _is_internal_thumb_host(host: str) -> bool:
+    """判断缩略图 URL 是否指向本机/内网地址；这类地址浏览器访问不到。"""
+    h = str(host or "").strip("[]").lower()
+    if not h:
+        return False
+    if h in ("localhost", "0.0.0.0", "::1"):
+        return True
+    if h.startswith("127.") or h.startswith("10.") or h.startswith("192.168."):
+        return True
+    if h.startswith("172."):
+        try:
+            second = int(h.split(".")[1])
+            if 16 <= second <= 31:
+                return True
+        except (IndexError, ValueError):
+            pass
+    return False
+
+
+def _openlist_thumb_allowed_hosts() -> set:
+    """同源缩略图代理只允许回源到 OpenList 自己，避免被当成任意 URL 代理。"""
+    hosts = set()
+    for base in (_OPENLIST.get("baseUrl"), OPENLIST_URL):
+        raw = str(base or "").strip()
+        if not raw:
+            continue
+        try:
+            host = (urlsplit(raw).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+def _thumb_proxy_url(target: str) -> str:
+    """把要由 bridge 中转的缩略图 URL 包成同源路径。"""
+    return "/openlist/thumb?u=" + quote(str(target or ""), safe="")
+
+
+def openlist_thumb_proxy_target(raw: str) -> str:
+    """校验并解析 /openlist/thumb 的 u 参数；只允许 OpenList 自身地址。"""
+    t = str(raw or "").strip()
+    if not t or len(t) > 4096:
+        return ""
+    if t.startswith("/"):
+        t = _join_thumb_base(_OPENLIST.get("baseUrl") or OPENLIST_URL, t)
+    try:
+        parts = urlsplit(t)
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https"):
+        return ""
+    host = (parts.hostname or "").lower()
+    if not host or host not in _openlist_thumb_allowed_hosts():
+        return ""
+    return t
+
+
+async def openlist_fetch_thumb(url: str, timeout: float = 15.0) -> Tuple[int, bytes, str]:
+    """经 bridge 从 OpenList 取缩略图字节；供 /openlist/thumb 同源代理使用。
+
+    - 带上 OpenList token，兼容需要登录才能访问 /d 的部署；
+    - 手动跟随重定向：OpenList 可能 302 到 OneDrive/Google 的签名地址，此时
+      不能把 OpenList token 一起发出去，只在同主机重定向时保留 Authorization；
+    - 部分 OpenList 版本本地存储缩略图 /d/ 返回 500、/sd/ 正常，失败时自动重试一次。
+    """
+    target = openlist_thumb_proxy_target(url)
+    if not target:
+        return 403, b"", ""
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout), follow_redirects=False, trust_env=False)
+    headers = {}
+    token = str(_OPENLIST.get("token") or "").strip()
+    if token:
+        headers["Authorization"] = token
+    try:
+        current = target
+        resp = await client.get(current, headers=headers)
+        for _ in range(3):
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                break
+            location = str(resp.headers.get("location") or "").strip()
+            if not location:
+                break
+            nxt = urljoin(current, location)
+            try:
+                nxt_parts = urlsplit(nxt)
+                target_parts = urlsplit(target)
+                if nxt_parts.scheme not in ("http", "https"):
+                    break
+                same_origin = ((nxt_parts.scheme, nxt_parts.hostname, nxt_parts.port)
+                               == (target_parts.scheme, target_parts.hostname, target_parts.port))
+            except ValueError:
+                break
+            current = nxt
+            resp = await client.get(current, headers=headers if same_origin else {})
+        if resp.status_code != 200:
+            alt = _thumb_sd_retry_url(target)
+            if alt:
+                resp = await client.get(alt, headers=headers)
+        if resp.status_code != 200:
+            return resp.status_code, b"", ""
+        return 200, resp.content, str(resp.headers.get("content-type") or "image/jpeg")
+    except Exception:
+        return 502, b"", ""
+    finally:
+        await client.aclose()
+
+
+def _thumb_sd_retry_url(target: str) -> str:
+    """OpenList 本地存储缩略图 /d/ 偶发 500，同路径 /sd/ 通常可用；仅替换路径段。"""
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        return ""
+    idx = parts.path.find("/d/")
+    if idx < 0:
+        return ""
+    alt_path = parts.path[:idx] + "/sd/" + parts.path[idx + 3:]
+    return urlunsplit((parts.scheme, parts.netloc, alt_path, parts.query, parts.fragment))
+
+
+def _normalize_thumb_url(thumb: str) -> str:
+    """把 OpenList 的 thumb 统一成浏览器能直接加载的 URL。
+
+    OpenList 的本地存储驱动在未配置 site_url 时会把缩略图拼成 /d/...，
+    浏览器会把它当作 bridge 自己的路径（404）；配置了 site_url 但用的是
+    127.0.0.1/内网地址时，远端用户同样打不开。这里统一按
+    _ARCHIVE_CONFIG.publicBaseUrl -> _OPENLIST.baseUrl -> OPENLIST_URL
+    的顺序补全；没有 publicBaseUrl 时走 bridge 的 /openlist/thumb 同源代理，
+    这样即使 OpenList 只监听 127.0.0.1，远端浏览器也能看到图。
+    外部 OneDrive/Google 等绝对 URL 原样保留。
+    """
+    t = _upgrade_thumb_url(str(thumb or "").strip())
+    if not t:
+        return ""
+    if t.startswith("//"):
+        t = "https:" + t
+    low = t.lower()
+    if low.startswith("data:image/") or low.startswith("blob:"):
+        return t
+    if t.startswith("/openlist/thumb?"):
+        return t
+    public = str(_ARCHIVE_CONFIG.get("publicBaseUrl") or "").strip().rstrip("/")
+    if t.startswith("/"):
+        full = _join_thumb_base(_openlist_thumb_base(), t)
+        return full if public else _thumb_proxy_url(full)
+    if not low.startswith(("http://", "https://")):
+        return ""
+    try:
+        parts = urlsplit(t)
+    except ValueError:
+        return t
+    host = (parts.hostname or "").lower()
+    if _is_internal_thumb_host(host) or host in _openlist_thumb_allowed_hosts():
+        if public:
+            base = urlsplit(public)
+            prefix = (base.path or "").rstrip("/")
+            return urlunsplit((base.scheme, base.netloc,
+                               prefix + "/" + parts.path.lstrip("/"),
+                               parts.query, parts.fragment))
+        return _thumb_proxy_url(t)
+    return t
+
+
 def get_driver_label(driver_or_name: str) -> str:
     if not driver_or_name:
         return ""
@@ -1139,7 +1493,7 @@ async def openlist_fs_list_all(path: str = "/", refresh: bool = False) -> Dict[s
             is_dir = bool(item.get("is_dir"))
             size = int(item.get("size") or 0)
             item_path = posixpath.join(norm_path, name)
-            item_thumb = _upgrade_thumb_url(str(item.get("thumb") or ""))
+            item_thumb = _normalize_thumb_url(str(item.get("thumb") or ""))
             item_type = int(item.get("type") or (1 if is_dir else 0))
             ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
             is_video = (item_type == 2) or (ext in VIDEO_EXTS)
@@ -1207,166 +1561,6 @@ async def openlist_fs_list_all(path: str = "/", refresh: bool = False) -> Dict[s
             "message": f"连接 OpenList 失败: {e}",
             "openlist_ready": False,
         }
-
-
-async def openlist_search_all(query: str, limit: int = 40) -> Dict[str, Any]:
-    """「在全部网盘查询」：跨网盘按文件名搜索。
-
-    优先走 OpenList 原生 POST /api/fs/search（{parent:'/'} 全库索引）；索引不可用
-    （search_index=none 时 OpenList 返回 code=404「search not available」，实测如此）
-    则降级为遍历各挂载网盘一级目录 openlist_fs_list_all 过滤文件名。
-    返回 results: [{name, path, is_dir, size_human, drive_label, modified}]。
-    """
-    q = str(query or "").strip().lstrip("/")
-    if not q:
-        return {"ok": True, "query": q, "results": [], "message": ""}
-
-    ql = q.lower()
-
-    def _drive_label(path: str) -> str:
-        top = path.strip("/").split("/")[0] if path.strip("/") else ""
-        return get_driver_label(top) or top
-
-    def _entry(e: Dict[str, Any]) -> Dict[str, Any]:
-        return {
-            "name": str(e.get("name") or ""),
-            "path": str(e.get("path") or ""),
-            "is_dir": bool(e.get("is_dir")),
-            "size_human": str(e.get("size_human") or "—"),
-            "drive_label": str(e.get("drive_label") or _drive_label(str(e.get("path") or ""))),
-            "modified": str(e.get("modified") or ""),
-        }
-
-    # ---- 路径 1：OpenList 原生全库搜索 ----
-    try:
-        token = await _openlist_token()
-
-        async def _search_call(tok: str):
-            return await _openlist_client.post(
-                "/api/fs/search",
-                json={"parent": "/", "keywords": q, "scope": 0, "page": 1, "per_page": max(limit, 1)},
-                headers={"Authorization": tok},
-            )
-
-        resp = await _search_call(token)
-        code, data, _msg = _openlist_env(resp)
-        if resp.status_code == 401 or code in (401, 403):
-            token = await _openlist_relogin()
-            resp = await _search_call(token)
-            code, data, _msg = _openlist_env(resp)
-        if code == 200 and isinstance(data, dict):
-            results = []
-            for c in (data.get("content") or [])[:limit]:
-                if not isinstance(c, dict):
-                    continue
-                p = str(c.get("parent") or "/")
-                n = str(c.get("name") or "")
-                if not n:
-                    continue
-                full = posixpath.join(p, n) if p else "/" + n
-                is_dir = bool(c.get("is_dir"))
-                size = int(c.get("size") or 0)
-                results.append({
-                    "name": n,
-                    "path": full,
-                    "is_dir": is_dir,
-                    "size_human": "—" if is_dir else _fmt_size(size),
-                    "drive_label": _drive_label(full),
-                    "modified": str(c.get("modified") or ""),
-                })
-            return {"ok": True, "query": q, "results": results, "message": ""}
-    except RuntimeError as e:
-        # 未登录/令牌失效 → 直接走降级遍历（每个目录列表也会各自失败并跳过）
-        log.debug("OpenList 搜索原生接口不可用，降级遍历: %s", e)
-    except Exception as e:  # noqa: BLE001
-        log.warning("OpenList 原生搜索失败，降级遍历: %s", e)
-
-    # ---- 路径 2：降级遍历各挂载一级目录过滤文件名 ----
-    results: List[Dict[str, Any]] = []
-    try:
-        storages = await openlist_storages()
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "query": q, "results": [], "message": f"读取挂载网盘失败: {e}"}
-    for s in storages:
-        mp = str(s.get("mount_path") or "")
-        if not mp:
-            continue
-        label = str(s.get("display_name") or _drive_label(mp))
-        try:
-            data = await openlist_fs_list_all(mp)
-        except Exception:  # noqa: BLE001
-            continue
-        if not data.get("ok"):
-            continue
-        for e in (data.get("entries") or []):
-            if ql in str(e.get("name") or "").lower():
-                hit = _entry(e)
-                hit["drive_label"] = label
-                results.append(hit)
-                if len(results) >= limit:
-                    break
-        if len(results) >= limit:
-            break
-    return {"ok": True, "query": q, "results": results, "message": ""}
-
-
-async def openlist_fs_rename_entry(path: str, new_name: str) -> Dict[str, Any]:
-    norm_path = posixpath.normpath("/" + str(path or "").strip().replace("\\", "/").lstrip("/"))
-    clean_new_name = str(new_name or "").strip()
-    if not norm_path or norm_path == "/":
-        return {"ok": False, "code": 400, "message": "无法重命名根目录"}
-    if not clean_new_name:
-        return {"ok": False, "code": 400, "message": "新名称不能为空"}
-    if "/" in clean_new_name or "\\" in clean_new_name:
-        return {"ok": False, "code": 400, "message": "名称中不得包含路径分隔符 / 或 \\"}
-
-    old_name = posixpath.basename(norm_path)
-    if old_name == clean_new_name:
-        return {"ok": True, "code": 200, "message": "名称未变化"}
-
-    try:
-        token = await _openlist_token()
-    except Exception as e:
-        return {"ok": False, "code": 502, "message": f"OpenList 未就绪: {e}"}
-
-    async def _rename_call(tok: str):
-        return await _openlist_client.post(
-            "/api/fs/rename",
-            json={"path": norm_path, "name": clean_new_name},
-            headers={"Authorization": tok}
-        )
-
-    try:
-        resp = await _rename_call(token)
-        code, data, msg = _openlist_env(resp)
-        if resp.status_code == 401 or code in (401, 403):
-            token = await _openlist_relogin()
-            resp = await _rename_call(token)
-            code, data, msg = _openlist_env(resp)
-        if resp.status_code != 200 or code != 200:
-            return {"ok": False, "code": code, "message": msg or f"重命名失败 (业务码 {code})"}
-
-        new_path = posixpath.join(posixpath.dirname(norm_path), clean_new_name)
-        try:
-            from core.state import _ARCHIVE_JOBS, _archive_save
-            updated = 0
-            for jid, j in list(_ARCHIVE_JOBS.items()):
-                if j.get("remote_path") == norm_path:
-                    j["remote_path"] = new_path
-                    j["filename"] = clean_new_name
-                    updated += 1
-            if updated:
-                _archive_save()
-        except Exception as e:
-            log.debug("回写归档记录失败: %s", e)
-
-        return {"ok": True, "code": 200, "message": f"已成功重命名为 {clean_new_name}", "new_path": new_path}
-    except Exception as e:
-        log.error("调用 OpenList fs/rename 异常: %s", e)
-        return {"ok": False, "code": 500, "message": f"重命名异常: {e}"}
-
-
-openlist_fs_rename = openlist_fs_rename_entry
 
 
 async def _openlist_tasks_undone(kind: str = "copy") -> List[Dict[str, Any]]:
@@ -1623,8 +1817,7 @@ async def _openlist_fs_move(src_dir: str, dst_dir: str, names: List[str]) -> Dic
         return {"ok": False, "code": 500, "message": f"移动失败: {e}"}
 
 
-openlist_fs_copy = _openlist_fs_copy
-openlist_fs_move = _openlist_fs_move
+
 
 
 async def _openlist_fs_remove(dir_path: str, names: List[str]) -> Dict[str, Any]:
@@ -1692,7 +1885,7 @@ async def _openlist_fs_remove(dir_path: str, names: List[str]) -> Dict[str, Any]
                 "deleted": [], "failed": list(clean_names)}
 
 
-openlist_fs_remove = _openlist_fs_remove
+
 
 
 async def openlist_download_to_file(remote_path: str, local_path: str, max_bytes: int = 0) -> Tuple[bool, str]:

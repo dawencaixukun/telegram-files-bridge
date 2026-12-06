@@ -106,8 +106,11 @@ _SECRET_FILE = os.path.join(APP_ROOT_DIR, ".bridge_secret")
 _INIT_FLAG_FILE = os.path.join(APP_ROOT_DIR, ".bridge_initialized")
 PORTAL_TTL = 7 * 24 * 3600  # 7 天
 
-PUBLIC_PREFIXES = ("/static/",)
-PUBLIC_PATHS = {"/login", "/init", "/health"}
+# /m/ 是「自带 HMAC 签名的媒体出口」（缩略图/预览/下载），URL 本身即授权，
+# 所以必须绕过 portal cookie 门禁 —— 否则发给别人、挂 CDN、给机器人用都会 401。
+# /mcp 同理：AI 客户端用独立的 X-MCP-Token 鉴权，不共享浏览器会话。
+PUBLIC_PREFIXES = ("/static/", "/m/")
+PUBLIC_PATHS = {"/login", "/init", "/health", "/mcp"}
 
 def _ws_url() -> str:
     base = TG_API_URL
@@ -185,23 +188,29 @@ _WAITING_DISK_FILE = os.path.join(APP_ROOT_DIR, ".waiting_disk.json")
 # 且默认值与真实值不一致，容易让运维误以为改这里能调水位 —— 已移除。
 
 _ARCHIVE_FILE = os.path.join(APP_ROOT_DIR, ".archive_jobs.json")
-_ARCHIVE_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".archive_config.json")
+# _ARCHIVE_CONFIG_FILE 的真实定义在 core/state.py —— 此处曾重复一份，从未被引用，已移除。
 # 归档任务上限与并发信号量的真实定义在 core/state.py（_ARCHIVE_MAX_JOBS=5000、
 # asyncio.Semaphore(2)），曾在此重复定义 _ARCHIVE_JOBS_MAX=1000 与
 # _ARCHIVE_SEMAPHORE_LIMIT=2，与实际生效值矛盾且从未被引用 —— 已移除。
 
-_RETRIEVE_FILE = os.path.join(APP_ROOT_DIR, ".retrieve_jobs.json")
-# _RETRIEVE_SEMAPHORE_LIMIT 的真实定义在 services/retrieve_service.py —— 已移除。
+# _RETRIEVE_FILE 与 _RETRIEVE_SEMAPHORE_LIMIT 的真实定义分别在 core/state.py 与
+# services/retrieve_service.py；此处曾各重复定义一份且从未被引用，已移除。
 
 _SUBS_FILE = os.path.join(APP_ROOT_DIR, ".subscriptions.json")
 _CUSTOM_NOTES_FILE = os.path.join(APP_ROOT_DIR, ".custom_file_notes.json")
 _CUSTOM_FILE_NOTES: Dict[str, str] = {}
 
-_NOTIFY_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".notify_config.json")
+# 已下载台账（uniqueId → 文件名/大小/本地路径/时间）。
+# 为什么需要它：查重原本只有两块事实来源 —— 本进程的 _ARCHIVE_JOBS（归档过才算）
+# 与 data.db 的 downloadStatus/localPath。归档删本地后后端会把记录重置成
+# idle + local_path=null，_ARCHIVE_JOBS 又只保留最近 5000 条，两边都查不到时
+# 同一条链接就能被无限重复下载（用户 m02614）。台账是第三块、也是唯一持久的来源。
+_DOWNLOADED_REGISTRY_FILE = os.path.join(APP_ROOT_DIR, ".downloaded_registry.json")
+
+# _NOTIFY_CONFIG_FILE 的真实定义在 core/state.py —— 已移除重复定义。
 _OPENLIST_FILE = os.path.join(APP_ROOT_DIR, ".openlist_auth")
 
 _SESSION_BACKUP_REMOTE_DIR = "/TG-Backups"
-_SESSION_BACKUP_SECRET_FILE = os.path.join(APP_ROOT_DIR, ".session_backup_key")
 _SESSION_BACKUP_MAX_KEEP = 7
 # 还原会话时必须先停掉写入 td.binlog/data.db 的后端容器（docker 容器名，可用环境变量覆盖）。
 # 不停容器直接覆盖会被运行中的 TDLib 进程立即回写，属于静默失败。

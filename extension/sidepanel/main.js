@@ -2177,6 +2177,9 @@ function renderVpsTasks() {
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
     const indeterminate = total <= 0;
     const st = t.state || '';
+    // phase 比 state 细一档：running 期间还要区分「下载中」与「合并中」
+    const ph = t.phase || st;
+    const merging = ph === 'merging';
     const canCancel = st === 'queued' || st === 'running';
     const canRetry = st === 'failed' || st === 'cancelled';
     const canDelete = st === 'done' || st === 'failed' || st === 'cancelled';
@@ -2184,7 +2187,8 @@ function renderVpsTasks() {
 
     const meta = [];
     meta.push(total > 0 ? `分片 ${done}/${total}` : '分片解析中');
-    if (st === 'running') meta.push(`速度 ${formatSpeed(t.speed_bps)}`);
+    if (merging) meta.push('正在拼接为 MP4');
+    else if (st === 'running') meta.push(`速度 ${formatSpeed(t.speed_bps)}`);
     if (t.downloaded_bytes) meta.push(`已下载 ${formatBytes(t.downloaded_bytes)}`);
     if (t.duration_secs) meta.push(`时长 ${formatDuration(t.duration_secs)}`);
     if (t.encrypted) meta.push('AES-128');
@@ -2194,11 +2198,11 @@ function renderVpsTasks() {
       <div class="vps-task-item" data-task-id="${escapeHtml(t.id || '')}">
         <div class="vps-task-top">
           <span class="vps-task-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
-          <span class="vps-state vps-state-${escapeHtml(st || 'queued')}">${escapeHtml(vpsStateLabel(st))}</span>
+          <span class="vps-state vps-state-${escapeHtml(merging ? 'running' : (st || 'queued'))}">${escapeHtml(merging ? '合并中' : vpsStateLabel(st))}</span>
         </div>
         <div class="vps-progress-bg">
-          <div class="vps-progress-fill${indeterminate ? ' indeterminate' : ''}"
-               style="width: ${indeterminate ? 40 : pct}%;"></div>
+          <div class="vps-progress-fill${(indeterminate || merging) ? ' indeterminate' : ''}"
+               style="width: ${merging ? 100 : (indeterminate ? 40 : pct)}%;"></div>
         </div>
         <div class="vps-task-meta">
           ${meta.map(m => `<span>${escapeHtml(m)}</span>`).join('')}

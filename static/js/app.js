@@ -51,25 +51,45 @@
      事件委托在捕获阶段监听 img error（error 不冒泡，必须用捕获），覆盖
      首渲染与 htmx swap 动态插入的所有卡片，无需每个模板单独写 onerror。 */
   function thumbFallback(img) {
+    /* 主缩略图（网盘原生 thumb）加载失败时，若模板给了 data-fb-src（TG /preview
+       备用源），先换备用源；备用源也失败才降级为扩展名占位。 */
+    var altSrc = img.getAttribute('data-fb-src');
+    if (altSrc && !img.getAttribute('data-fb-tried')) {
+      img.setAttribute('data-fb-tried', '1');
+      img.removeAttribute('data-fb');
+      img.src = altSrc;
+      return;
+    }
     if (img.getAttribute('data-fb')) return; // 已降级过，避免循环触发
     img.setAttribute('data-fb', '1');
+    img.style.display = 'none';
     var host = img.parentNode;
     if (!host) return;
+    /* t-bg 与 t-fg 是**同一个 URL** 的两层（模糊底 + 整帧前景）。后端离线时两张
+       一起 404，若各自降级就会在同一张卡片上叠出两份图标。t-bg 只是铺底，
+       隐藏即可，占位统一由前景层承担。 */
+    if (img.classList && img.classList.contains('t-bg')) return;
+    // 同一 .t-img 已经有占位了就不再追加（htmx swap 反复重建卡片时防重复）
+    if (host.querySelector('svg[data-fb-holder]')) return;
     var card = img.closest('.thumb');
-    var name = (card && (card.getAttribute('data-name') || card.getAttribute('data-filename'))) || '';
-    var ext = name && name.indexOf('.') > -1 ? name.split('.').pop().toUpperCase() : '文件';
+    /* 文件名来源依次退：卡片 data-name / data-filename → img 的 alt。
+       _local_files 的卡片不带 data-filename，但前景 img 的 alt 一定是文件名，
+       少了这层兜底就会把扩展名统一显示成「文件」。 */
+    var name = (card && (card.getAttribute('data-name') || card.getAttribute('data-filename')))
+      || img.getAttribute('alt') || '';
+    var ext = name && name.indexOf('.') > -1 ? name.split('.').pop().toUpperCase().slice(0, 6) : '文件';
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
     svg.setAttribute('stroke-width', '1.5');
+    svg.setAttribute('data-fb-holder', '1');
     var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     use.setAttribute('href', '#ic-file');
     svg.appendChild(use);
     var label = document.createElement('span');
     label.className = 't-ext';
     label.textContent = ext;
-    img.style.display = 'none';
     host.appendChild(svg);
     host.appendChild(label);
   }
@@ -77,6 +97,49 @@
     var t = e.target;
     if (t && t.tagName === 'IMG' && t.closest('.t-img')) thumbFallback(t);
   }, true);
+
+  /* ---------------- 缩略图懒加载兜底 ----------------
+     历史事故（线上可复现）：云端归档页 118 张缩略图 src 全部正确、直接请求 200，
+     却一个网络请求都不发出（服务端日志零 /preview 记录），用户看到满屏空占位。
+     根因是父级 content-visibility: auto 把卡片判定为 skipped subtree，其内的
+     <img loading="lazy"> 永远不会进入「接近视口」状态（CSS 侧已移除该属性）。
+     这里再加一层与样式无关的保底：页面稳定后把**已在视口附近却仍未开始加载**的
+     缩略图强制置为 eager 并重挂 src，展开分组（details toggle）与 htmx swap 后同样执行。
+     只处理 .thumb .t-img 内的图，不干扰其它图片的懒加载。 */
+  function __thumbForceLoad(root) {
+    try {
+      var scope = (root && root.querySelectorAll) ? root : document;
+      var imgs = scope.querySelectorAll('.thumb .t-img img[src]');
+      var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        if (img.complete && img.naturalWidth > 0) continue;
+        if (img.getAttribute('data-fb-tried') || img.getAttribute('data-fb')) continue;
+        var box = img.getBoundingClientRect();
+        // 没有尺寸 = 容器仍被隐藏/跳过，留给之后的 toggle 事件再试
+        if (!box.width || !box.height) continue;
+        if (box.bottom < -200 || box.top > vh + 900) continue;
+        var src = img.getAttribute('src');
+        if (!src) continue;
+        img.setAttribute('loading', 'eager');
+        img.removeAttribute('src');
+        img.setAttribute('src', src);
+      }
+    } catch (e) { /* 保底逻辑失败不影响页面其它功能 */ }
+  }
+  function __thumbForceLoadSoon() {
+    setTimeout(function () { __thumbForceLoad(document); }, 600);
+  }
+  window.__thumbForceLoad = __thumbForceLoad;
+  document.addEventListener('toggle', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'DETAILS' && t.open) __thumbForceLoad(t);
+  }, true);
+  document.addEventListener('htmx:afterSwap', function (e) {
+    __thumbForceLoad((e && e.detail && e.detail.target) || document);
+  });
+  if (document.readyState === 'complete') __thumbForceLoadSoon();
+  else window.addEventListener('load', __thumbForceLoadSoon);
 
   /* ---------------- CSRF (double-submit) ---------------- */
   function csrfToken() {
@@ -98,7 +161,40 @@
       body: JSON.stringify(body)
     });
   }
-  window.__csrfToken = csrfToken;
+  /**
+ * 带二次确认的 POST。
+ *
+ * 后端对批量破坏性操作（>=10 个目标）返回 428 + confirmToken：第一次只签发
+ * 令牌、不执行；确认后带 confirmToken 重发才真删。单个删除不会命中 428，
+ * 所以日常操作的手感不变。令牌绑定「勾选的这批 ID」的指纹 —— 确认之后
+ * 又改了勾选，服务端会判 mismatch 并拒掉。
+ */
+function postJSONConfirmed(url, body, label) {
+  return postJSON(url, body).then(function (resp) {
+    if (resp.status !== 428) return resp;
+    return resp.json().then(function (d) {
+      if (!d || !d.confirmToken) return resp;
+      var msg = (d.message || "破坏性操作需要二次确认") + "（" + (d.count || 0) + " 个对象）";
+      var ask = window.__uiConfirm
+        ? window.__uiConfirm({ title: label || "再次确认", danger: true, okText: "确认执行", warn: msg })
+        : Promise.resolve(window.confirm(msg + "\n\n确定继续吗？"));
+      return ask.then(function (ok) {
+        if (!ok) {
+          return { json: function () { return Promise.resolve({ ok: false, message: "已取消" }); } };
+        }
+        // ES5：手工拷贝字段，不引入 ES6 的对象合并写法（项目前端约定）
+        var next = {};
+        for (var k in body) {
+          if (Object.prototype.hasOwnProperty.call(body, k)) next[k] = body[k];
+        }
+        next.confirmToken = d.confirmToken;
+        return postJSON(url, next);
+      });
+    });
+  });
+}
+window.__postJSONConfirmed = postJSONConfirmed;
+window.__csrfToken = csrfToken;
 
   /* ---------------- Theme ---------------- */
   function currentTheme() {
@@ -320,7 +416,8 @@
         uniqueId: uid,
         filename: target.getAttribute('data-filename') || '',
         size: target.getAttribute('data-size') || '',
-        source: target.getAttribute('data-source') || ''
+        source: target.getAttribute('data-source') || '',
+        archDir: target.getAttribute('data-arch-dir') || ''
       };
       archItems = [archItem];
     } else if (target.uniqueId) {
@@ -377,8 +474,21 @@
       }
     }
 
-    var last = '';
-    try { last = localStorage.getItem(ARCH_DIR_KEY) || ''; } catch (e) {}
+    // 「重新归档」优先回到该文件上次的归档目录（来自后端 archive.remoteDir），
+    // 避免用户整理过云端目录后又被全局「上次选择」带偏；批量仅在全部同目录时采用。
+    var preferred = '';
+    if (archItems.length === 1) {
+      preferred = archItem.archDir || '';
+    } else {
+      var firstDir = (archItems[0] && archItems[0].archDir) || '';
+      if (firstDir && archItems.every(function (it) { return it && it.archDir === firstDir; })) {
+        preferred = firstDir;
+      }
+    }
+    var last = preferred;
+    if (!last) {
+      try { last = localStorage.getItem(ARCH_DIR_KEY) || ''; } catch (e) {}
+    }
     if (!last && window.__DEFAULT_ARCH_DIR) {
       last = window.__DEFAULT_ARCH_DIR;
     }
@@ -588,198 +698,6 @@
     window.__archDropdownClose();
   };
 
-  /* ====================================================================
-     explorer 工具条「全部网盘」迷你目录浏览器（形态对齐上面的归档选择器）。
-     数据源同为 GET /openlist/dirs?path=…；面板内逐级浏览不跳页，
-     底栏「打开当前目录」才导航 /explorer?path=当前路径。
-     挂载盘名/路径由 explorer.html 渲染进 window.__driveStorages。
-     ==================================================================== */
-  var driveBrowsePath = '/';                  // 面板当前所在路径
-  window.__driveBrowseLast = '';              // 收起再展开时回到的位置（会话内记忆）
-  // [{display_name, mount_path}] 由 explorer.html 内联 script 注入；此处只在未注入时兜底，
-  // 不能无条件覆盖（app.js 晚于内联 script 加载，覆盖会清空模板给的盘符列表）
-  if (!Array.isArray(window.__driveStorages)) window.__driveStorages = [];
-
-  var driveBrowseLoadSeq = 0;                 // 请求序号：只采纳最后一次的响应
-
-  window.__driveBrowseLoad = function (path) {
-    var list = document.getElementById('driveDirList');
-    var crumb = document.getElementById('driveCrumb');
-    if (!list || !crumb) return;
-    driveBrowsePath = path || '/';
-    window.__driveBrowseLast = driveBrowsePath;
-    var openBtn = document.getElementById('driveOpenBtn');
-    var rootHint = document.getElementById('driveRootHint');
-
-    // 面包屑：根目录（全部网盘） / onedrive / yello，各段可点回跳
-    while (crumb.firstChild) crumb.removeChild(crumb.firstChild);
-    (function buildCrumb() {
-      var segs = (driveBrowsePath || '/').split('/').filter(Boolean);
-      var acc = '';
-      function add(label, fullPath, isLast) {
-        var a = document.createElement('a');
-        a.className = isLast ? 'crumb-link cur' : 'crumb-link';
-        a.textContent = label;
-        if (!isLast) {
-          a.setAttribute('href', 'javascript:void(0)');
-          a.addEventListener('click', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            window.__driveBrowseLoad(fullPath);
-          });
-        }
-        crumb.appendChild(a);
-        if (!isLast) {
-          var sep = document.createElement('span');
-          sep.className = 'crumb-sep';
-          sep.textContent = '/';
-          crumb.appendChild(sep);
-        }
-      }
-      add('根目录（全部网盘）', '/', segs.length === 0);
-      for (var i = 0; i < segs.length; i++) {
-        acc += '/' + segs[i];
-        add(segs[i], acc, i === segs.length - 1);
-      }
-    })();
-
-    // 底栏按钮：根目录禁用并提示先进入某网盘
-    if (openBtn) {
-      var atRoot = !driveBrowsePath || driveBrowsePath === '/';
-      openBtn.disabled = atRoot;
-      openBtn.title = atRoot ? '请先点击进入某个网盘' : '打开 ' + driveBrowsePath;
-    }
-    if (rootHint) rootHint.style.display = atRoot ? '' : 'none';
-
-    function renderErr(msg) {
-      list.textContent = '';
-      var errRow = document.createElement('div');
-      errRow.style.padding = '10px';
-      errRow.style.color = 'var(--err)';
-      errRow.style.fontSize = '12px';
-      errRow.textContent = msg;
-      list.appendChild(errRow);
-    }
-
-    // 根层级：直接列出各挂载盘（display_name + mount_path 小字），不发请求
-    if (!driveBrowsePath || driveBrowsePath === '/') {
-      ++driveBrowseLoadSeq;  // 作废在途的目录请求，防止过期响应覆盖根列表
-      list.textContent = '';
-      var mounts = window.__driveStorages || [];
-      if (!mounts.length) {
-        renderErr('未发现已挂载的网盘');
-        return;
-      }
-      mounts.forEach(function (s) {
-        var row = document.createElement('div');
-        row.className = 'arch-dir-row';
-        row.title = (s.display_name || '') + '（' + (s.mount_path || '') + '）';
-        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
-        var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-        use.setAttribute('href', '#ic-cloud');
-        svg.appendChild(use);
-        var ico = document.createElement('span');
-        ico.className = 'arch-dir-ico';
-        ico.appendChild(svg);
-        row.appendChild(ico);
-        var name = document.createElement('span');
-        name.className = 'd-name';
-        name.textContent = s.display_name || s.mount_path;
-        row.appendChild(name);
-        var mount = document.createElement('span');
-        mount.className = 'dm-mount tnum';
-        mount.textContent = s.mount_path || '';
-        row.appendChild(mount);
-        row.addEventListener('click', function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          window.__driveBrowseLoad(s.mount_path || '/');
-        });
-        list.appendChild(row);
-      });
-      return;
-    }
-
-    // 非根层级：请求该目录的子目录列表，首行「⮬ 返回上一级」
-    list.innerHTML = '<div style="padding:10px 12px;color:var(--text-3);font-size:12px;">正在读取目录…</div>';
-    var loadSeq = ++driveBrowseLoadSeq;
-    fetch('/openlist/dirs?path=' + encodeURIComponent(driveBrowsePath))
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (loadSeq !== driveBrowseLoadSeq) return;
-        list.textContent = '';
-        if (!d || !d.ok) { renderErr((d && d.message) || '读取目录失败'); return; }
-        var pSegs = driveBrowsePath.split('/').filter(Boolean);
-        pSegs.pop();
-        var pPath = pSegs.length ? ('/' + pSegs.join('/')) : '/';
-        var upRow = document.createElement('div');
-        upRow.className = 'arch-dir-row arch-up-row';
-        var upSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        upSvg.setAttribute('viewBox', '0 0 24 24'); upSvg.setAttribute('fill', 'none');
-        upSvg.setAttribute('stroke', 'currentColor'); upSvg.setAttribute('stroke-width', '2');
-        var upUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-        upUse.setAttribute('href', '#ic-chevron');
-        upSvg.appendChild(upUse);
-        upSvg.style.transform = 'rotate(90deg)';
-        upSvg.setAttribute('class', 'arch-up-icon');  // SVG className 只读，必须用 setAttribute
-        upRow.appendChild(upSvg);
-        var upName = document.createElement('span');
-        upName.className = 'd-name';
-        upName.textContent = pPath === '/' ? '⮬ 返回根目录 (切换其他网盘)' : '⮬ 返回上一级';
-        upRow.appendChild(upName);
-        upRow.addEventListener('click', function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          window.__driveBrowseLoad(pPath);
-        });
-        list.appendChild(upRow);
-        var dirs = d.dirs || [];
-        if (!dirs.length) {
-          var empty = document.createElement('div');
-          empty.className = 'arch-dir-empty';
-          empty.textContent = '此目录下没有子目录';
-          list.appendChild(empty);
-          return;
-        }
-        dirs.forEach(function (dir) {
-          var row = document.createElement('div');
-          row.className = 'arch-dir-row';
-          var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
-          svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
-          var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-          use.setAttribute('href', '#ic-folder');
-          svg.appendChild(use);
-          var ico = document.createElement('span');
-          ico.className = 'arch-dir-ico';
-          ico.appendChild(svg);
-          row.appendChild(ico);
-          var name = document.createElement('span');
-          name.className = 'd-name';
-          name.textContent = dir.name;
-          row.appendChild(name);
-          row.addEventListener('click', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            window.__driveBrowseLoad(dir.path);
-          });
-          list.appendChild(row);
-        });
-      })
-      .catch(function () {
-        if (loadSeq === driveBrowseLoadSeq) renderErr('网络错误，读取目录失败');
-      });
-  };
-
-  // 底栏「打开当前目录」：页面导航到 /explorer?path=…（根目录按钮已禁用）
-  window.__driveBrowseOpen = function () {
-    var p = driveBrowsePath || '/';
-    if (!p || p === '/') return;
-    window.location.href = '/explorer?path=' + encodeURIComponent(p);
-  };
-
   window.__startArchive = function (evt) {
     evt.preventDefault();
     if (!archItems || !archItems.length) {
@@ -819,6 +737,19 @@
       var errs = (d && d.errors) || [];
       if (d && d.ok) {
         window.__closeArchive();
+        // 本次实际提交的目录写回按钮/复选框：同一会话里再点「重新归档」时，
+        // 旧的 data-arch-dir 不能把用户刚选的新目录顶掉。
+        try { localStorage.setItem(ARCH_DIR_KEY, dir); } catch (e) {}
+        var touched = {};
+        uids.forEach(function (uid) { touched[uid] = true; });
+        Array.prototype.forEach.call(
+          document.querySelectorAll('[data-arch-btn][data-unique-id], .local-check[data-unique-id]'),
+          function (el) {
+            if (touched[el.getAttribute('data-unique-id')]) {
+              el.setAttribute('data-arch-dir', dir);
+            }
+          }
+        );
         var started = (typeof d.started === 'number') ? d.started : (uids.length - errs.length);
         var label = uids.length === 1 ? (archItems[0].filename || '文件') : ('批量 ' + uids.length + ' 个文件');
         if (errs.length) {
@@ -862,6 +793,12 @@
         btn.textContent = '已归档 (本地已删)';
         btn.disabled = true;
         btn.title = '已归档到 ' + (j.remotePath || '') + '，本地原文件已释放';
+      } else if (j.localReappeared) {
+        // 云端已有归档，磁盘上又出现同内容副本（重新下载/换账号目录）：
+        // 只提示待自动清理，不给「重新归档」入口，避免把几个 GB 白传一遍。
+        btn.textContent = '已归档 · 本地有新副本';
+        btn.disabled = true;
+        btn.title = '已归档到 ' + (j.remotePath || '') + '，本地这份副本会在下次对账核验云端一致后自动删除';
       } else if (j.deleteLocal) {
         // 请求了删本地但任务记录里没有 local_deleted：删除失败或尚未执行，
         // 不能宣称「本地已删」，保留按钮让用户可重试。
@@ -1086,9 +1023,10 @@
       var fn = c.getAttribute('data-filename') || '';
       var sz = c.getAttribute('data-size') || '';
       var sc = c.getAttribute('data-source') || '';
+      var ad = c.getAttribute('data-arch-dir') || '';
       var archEnabled = c.getAttribute('data-arch-enabled') !== '0';
       if (!archEnabled) unarchivable++;
-      items.push({ uniqueId: uid, filename: fn, size: sz, source: sc, archEnabled: archEnabled });
+      items.push({ uniqueId: uid, filename: fn, size: sz, source: sc, archDir: ad, archEnabled: archEnabled });
     });
 
     if (!items.length) {
@@ -1177,7 +1115,7 @@
       if (!ok) return;
     var btn = document.getElementById('btnBatchDelete');
     if (btn) btn.disabled = true;
-    postJSON('/library/local/delete', { uniqueIds: uids })
+    postJSONConfirmed('/library/local/delete', { uniqueIds: uids }, '批量删除本地原文件')
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (btn) btn.disabled = false;
@@ -1229,9 +1167,23 @@
             var nn = d.newName || newName;
             var np = d.newPath || '';
             window.__toast('已改名', 'success', filename + ' → ' + nn);
-            // 就地更新卡片文本，免整页刷新
-            var card = btn.closest('.cloud-card, tr');
+            // 就地更新卡片文本，免整页刷新（浏览卡片同样适用：用户 m03284）
+            var card = btn.closest('.cloud-card, .browse-card, tr');
             if (card) {
+              // 卡片根节点自身的 dataset 不会被下面的 querySelectorAll 命中，
+              // 但浏览卡片的 __browseOpenOpenList / 资产抽屉都从 dataset 取名与路径，
+              // 不一起更新会出现「文字已改、点开还是旧路径」的错位。
+              if (card.classList && card.classList.contains('browse-card')) {
+                card.setAttribute('data-name', nn);
+                if (np) card.setAttribute('data-cloud-path', np);
+                var rootUrl = (window.__browseOpenListUrl && window.__browseOpenListUrl(np, '')) || '';
+                if (rootUrl) card.setAttribute('data-openlist-url', rootUrl);
+                var img = card.querySelector('.t-fg');
+                if (img) img.setAttribute('alt', nn);
+                // OpenList 胶囊的 title 里写着旧云端路径，改名后不改就是一句假提示
+                var olSeg = card.querySelector('.pill-group .seg');
+                if (olSeg && np) olSeg.setAttribute('title', '在 OpenList 中打开：' + np);
+              }
               var nameEl = card.querySelector('.t-name');
               if (nameEl) { nameEl.textContent = nn; nameEl.title = nn; }
               var pathEl = card.querySelector('.cloud-path');
@@ -1245,8 +1197,10 @@
               card.querySelectorAll('[data-filename]').forEach(function (el) {
                 el.setAttribute('data-filename', nn);
               });
-              var ol = card.querySelector('a[data-openlist-url]');
-              if (ol && np) {
+              // 浏览卡片里 OpenList 是 <button class="seg">，不是 <a>，所以这里
+              // 用属性选择器兜住两种标签，统一重拼直达地址。
+              card.querySelectorAll('a[data-openlist-url], button[data-openlist-url], .seg[data-openlist-url]').forEach(function (ol) {
+                if (!np) return;
                 ol.setAttribute('data-cloud-path', np);
                 // 重拼 OpenList 直达地址：有公网域名用域名拼，否则退回服务端 base
                 var newUrl = (window.__cloudOpenListUrl && window.__cloudOpenListUrl(np, '')) || '';
@@ -1254,7 +1208,7 @@
                   ol.setAttribute('href', newUrl);
                   ol.setAttribute('data-openlist-url', newUrl);
                 }
-              }
+              });
             }
           } else {
             window.__toast('改名失败', 'error', (d && d.message) || '后端返回错误');
@@ -1814,9 +1768,74 @@
   };
 
   /* ---------------- OpenList Card Component for Settings ---------------- */
-  window.openlistCard = function openlistCard() {
+  /* ---------------- AI 接入（MCP）：给 Claude/Codex 这类客户端用 ---------------- */
+window.mcpCard = function mcpCard() {
+  return {
+    loading: true,
+    busy: false,
+    token: "",
+    masked: "",
+    endpoint: "/mcp",
+    protocolVersion: "",
+    tools: [],
+    load: function () {
+      var self = this;
+      self.loading = true;
+      return fetch("/api/mcp/info?reveal=1", { credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !d.ok) return;
+          self.token = d.token || "";
+          self.masked = d.masked || "";
+          self.endpoint = d.endpoint || "/mcp";
+          self.protocolVersion = d.protocolVersion || "";
+          self.tools = d.tools || [];
+        })
+        .catch(function () {})
+        .then(function () { self.loading = false; });
+    },
+    resetToken: function () {
+      var self = this;
+      var ask = window.__uiConfirm
+        ? window.__uiConfirm({ title: "重置 MCP 令牌", danger: true, okText: "重置",
+            warn: "旧令牌立即失效，已配置的 AI 客户端需要重新填入新令牌" })
+        : Promise.resolve(window.confirm("重置后旧令牌立即失效，确定吗？"));
+      return Promise.resolve(ask).then(function (ok) {
+        if (!ok) return null;
+        self.busy = true;
+        return fetch("/api/mcp/token/reset", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "X-CSRF-Token": window.__csrfToken ? window.__csrfToken() : "" }
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          self.busy = false;
+          if (d && d.ok) {
+            self.token = d.token || "";
+            window.__toast("MCP 令牌已重置", "success");
+          } else {
+            window.__toast("重置失败", "error");
+          }
+        }).catch(function () { self.busy = false; window.__toast("重置失败", "error"); });
+      });
+    },
+    copy: function (text, label) {
+      try {
+        navigator.clipboard.writeText(String(text || ""));
+        window.__toast((label || "") + " 已复制", "success");
+      } catch (e) {
+        window.__toast("复制失败，请手动选中", "error");
+      }
+    },
+    get toolCount() { return this.tools.length; }
+  };
+};
+
+window.openlistCard = function openlistCard() {
     return {
-      st: { loading: true, loggedIn: false, username: '', baseUrl: 'http://127.0.0.1:5244', verified: false, loggedAt: 0, message: '' },
+      /* 自动重登熔断状态：服务端连续 3 次登不上就停手，避免把 OpenList
+         的登录接口打到限流、把账号锁死（线上真实事故）。停用后只能手动登录。 */
+      st: { loading: true, loggedIn: false, username: '', baseUrl: 'http://127.0.0.1:5244', verified: false, loggedAt: 0, message: '',
+            autoReloginStopped: false, reloginFails: 0, reloginMaxFails: 3, reloginWait: 0, reloginLastMsg: '' },
       form: { baseUrl: 'http://127.0.0.1:5244', username: '', password: '' },
       busy: false,
       /* 全局对外访问域名（服务端 _ARCHIVE_CONFIG.publicBaseUrl 为唯一真相）。
@@ -1884,6 +1903,11 @@
             self.st.verified = !!d.verified;
             self.st.loggedAt = d.loggedAt || 0;
             self.st.message = d.message || '';
+            self.st.autoReloginStopped = !!d.autoReloginStopped;
+            self.st.reloginFails = Number(d.reloginFails) || 0;
+            self.st.reloginMaxFails = Number(d.reloginMaxFails) || 3;
+            self.st.reloginWait = Number(d.reloginWait) || 0;
+            self.st.reloginLastMsg = d.reloginLastMsg || '';
             self.form.baseUrl = self.st.baseUrl;
             if (self.st.loggedIn) self.form.username = self.st.username;
             self.loadPublicBase();
@@ -1911,6 +1935,11 @@
             self.st.verified = true;
             self.st.loggedAt = Date.now() / 1000;
             self.st.message = '';
+            /* 手动登录成功 ⇒ 服务端已清零熔断，这里同步掉本地告警 */
+            self.st.autoReloginStopped = false;
+            self.st.reloginFails = 0;
+            self.st.reloginWait = 0;
+            self.st.reloginLastMsg = '';
             self.form.password = '';
           } else {
             window.__toast('OpenList 登录失败', 'error', (d && d.message) || '后端返回错误');
@@ -1919,6 +1948,25 @@
         }).catch(function () {
           self.busy = false;
           window.__toast('OpenList 登录失败', 'error', '网络错误');
+        });
+      },
+      resetAutoRelogin: function () {
+        if (this.busy) return;
+        var self = this;
+        this.busy = true;
+        fetch('/openlist/relogin-reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: '{}'
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          self.busy = false;
+          var ok = !!(d && d.verified);
+          window.__toast(ok ? '已恢复自动重登' : '已恢复，但登录仍失败', ok ? 'success' : 'error',
+                         (d && d.message) || '');
+          self.load();
+        }).catch(function () {
+          self.busy = false;
+          window.__toast('恢复失败', 'error', '网络错误');
         });
       },
       logout: function () {
@@ -2475,6 +2523,27 @@
       stateClass: function (s) {
         return ({ queued: 'queued', running: 'download', done: 'archived', failed: 'failed', cancelled: 'paused' })[s] || 'pending';
       },
+      /* phase 比 state 细一档：running 期间还要区分「下载中」和「合并中」。
+         旧任务没有 phase 字段，用 state 兜底。 */
+      phaseLabel: function (t) {
+        var ph = (t && (t.phase || t.state)) || 'queued';
+        return ({ queued: '排队', downloading: '下载中', merging: '合并中', done: '已完成', failed: '失败', cancelled: '已取消' })[ph] || ph;
+      },
+      phaseClass: function (t) {
+        var ph = (t && (t.phase || t.state)) || 'queued';
+        return ({ queued: 'queued', downloading: 'download', merging: 'verify', done: 'archived', failed: 'failed', cancelled: 'paused' })[ph] || 'pending';
+      },
+      isMerging: function (t) {
+        return !!t && t.phase === 'merging';
+      },
+      phaseHint: function (t) {
+        if (t && t.phase === 'merging') {
+          return '分片已全部下载，正在拼接为 MP4' + (t.downloaded_bytes ? '（原始 ' + this.fmtSize(t.downloaded_bytes) + '）' : '') + '…大文件需要几十秒到几分钟，请勿重启服务';
+        }
+        var base = t.total_segments ? (t.done_segments + '/' + t.total_segments + ' 片') : '探测中';
+        if (t.speed_bps) base += ' · ' + this.fmtSpeed(t.speed_bps);
+        return base;
+      },
       fmtSize: function (n) {
         n = Number(n) || 0;
         if (n <= 0) return '—';
@@ -2669,6 +2738,10 @@
       backupLocalOnly: (function () {
         try { return localStorage.getItem('backup_local_only') === '1'; } catch (e) { return false; }
       })(),
+      // 备份总开关：是否启用 Session 备份。服务端持久化（.archive_config.json），
+      // 与 localStorage 里的「仅本地」目标切换不是一回事。
+      backupEnabled: true,
+      savingEnabled: false,
       loading: true,
       // 当前「立即备份」的目标，供按钮文案与禁用判断使用
       backupTarget: function () {
@@ -2683,6 +2756,33 @@
           window.__toast(this.backupLocalOnly ? '已切换为仅本地备份' : '已切换为备份到云端', 'info',
             this.backupLocalOnly ? '快照只写入本地目录，不再上传' : '快照将上传到 OpenList 冷备目录');
         }
+      },
+      // 保存「是否启用备份」：关闭后不再生成任何快照（含还原前回滚快照）
+      saveEnabled: function () {
+        if (this.savingEnabled) return;
+        var self = this;
+        this.savingEnabled = true;
+        fetch('/api/session/backup/enabled', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
+          },
+          body: JSON.stringify({ enabled: !!self.backupEnabled })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          self.savingEnabled = false;
+          if (d && d.ok) {
+            window.__toast(self.backupEnabled ? 'Session 备份已启用' : 'Session 备份已关闭', 'success', d.message || '');
+          } else {
+            window.__toast('保存失败', 'error', (d && d.message) || '服务端异常');
+          }
+          // 失败时 load() 会用服务端真实值把开关翻回去，不留假状态
+          self.load();
+        }).catch(function () {
+          self.savingEnabled = false;
+          window.__toast('保存失败', 'error', '网络连接超时或异常');
+          self.load();
+        });
       },
       // 删除单份快照：仅删这一份，不做轮转
       del: function (it) {
@@ -2750,6 +2850,7 @@
             self.st.backupCount = d.backupCount || 0;
             self.st.uploadedToOpenList = !!d.uploadedToOpenList;
             self.st.message = d.message || '';
+            self.backupEnabled = d.enabled !== false;
           })
           .catch(function () {
             self.st.loading = false;
@@ -2841,6 +2942,10 @@
       },
       triggerBackup: function () {
         if (this.busy || this.restoring) return;
+        if (!this.backupEnabled) {
+          window.__toast('Session 备份已关闭', 'info', '请先打开卡片上方的「启用 Session 备份」再备份');
+          return;
+        }
         var self = this;
         this.busy = true;
         fetch('/api/session/backup', {
@@ -2869,24 +2974,26 @@
         var self = this;
         var where = it.origin === 'remote' ? 'OpenList 云端' : '本地';
         var kind = it.encrypted ? '（加密包）' : '（明文快照）';
+        // 备份总开关关闭时不再生成回滚快照，确认文案必须同步改口：
+        // 不能一边承诺「先留一份快照」一边跳过，那是在骗用户按下确认。
+        var preBody = this.backupEnabled
+          ? '还原过程将：\n1) 先自动生成一份「还原前快照」以便回滚；\n2) 短暂停止下载后端容器，把 td.binlog 与管理台凭据写回；\n3) 自动重新启动后端容器。'
+          : '还原过程将：\n1) 短暂停止下载后端容器，把 td.binlog 与管理台凭据写回；\n2) 自动重新启动后端容器。\n（Session 备份已关闭，本次不会预先生成「还原前快照」，出错无法回滚）';
         var confirmRestore = window.__uiConfirm
           ? window.__uiConfirm({
               title: '用这份快照还原 Session',
               danger: true,
               okText: '开始还原',
               meta: [['快照', it.name], ['位置', where + kind], ['时间', (it.mtimeStr || '—')], ['大小', (it.sizeStr || '—')]],
-              body: '还原过程将：\n1) 先自动生成一份「还原前快照」以便回滚；\n2) 短暂停止下载后端容器，把 td.binlog 与管理台凭据写回；\n3) 自动重新启动后端容器。',
-              warn: '期间下载会中断数十秒'
+              body: preBody,
+              warn: this.backupEnabled ? '期间下载会中断数十秒' : '期间下载会中断数十秒，且没有回滚快照'
             })
           : Promise.resolve(window.confirm(
           '确定要用这份快照还原 Session 吗？\n\n' +
           '快照: ' + it.name + '\n' +
           '位置: ' + where + kind + '\n' +
           '时间: ' + (it.mtimeStr || '—') + '   大小: ' + (it.sizeStr || '—') + '\n\n' +
-          '还原过程将：\n' +
-          '1) 先自动生成一份「还原前快照」以便回滚；\n' +
-          '2) 短暂停止下载后端容器，把 td.binlog 与管理台凭据写回；\n' +
-          '3) 自动重新启动后端容器。\n\n' +
+          preBody + '\n\n' +
           '期间下载会中断数十秒，确定继续？'
         ));
         confirmRestore.then(function (ok) {
@@ -3324,6 +3431,68 @@
             window.__browsePost(files, '已强制提交下载任务', true);
           }
         };
+      }
+    } else if (dupType === 'history') {
+      // 已下载台账命中：后端归档删本地后会把记录重置成 idle/null，服务端靠台账
+      // 才认得出「这个指纹下过」（用户 m02614）。
+      if (iconEl) iconEl.textContent = '🕘';
+      if (headEl) headEl.textContent = '下载查重拦截 · 已下载过';
+      if (promptEl) {
+        promptEl.className = 'quick-status-banner info';
+        promptEl.innerHTML = '🕘 <b>拦截原因：</b>' + ((dupData && dupData.message) || '该文件之前已经下载过，无需重复下载。');
+      }
+      if (detailsEl) {
+        detailsEl.innerHTML =
+          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
+          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">下载时间</span><span>' + (asset.archivedDate || '—') + '</span></div>' +
+          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件大小</span><span>' + (asset.sizeHuman || '—') + '</span></div>' +
+          (asset.cloudPath ? '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + asset.cloudPath + '</span></div>' : '');
+      }
+      if (btnPrimary) {
+        var histUrl = asset.openlistUrl || '';
+        btnPrimary.style.display = histUrl ? 'inline-flex' : 'none';
+        btnPrimary.className = 'btn';
+        btnPrimary.textContent = '🔗 直达网盘查看';
+        btnPrimary.onclick = function () {
+          if (histUrl) window.open(histUrl, '_blank');
+        };
+      }
+      if (btnSecondary) {
+        btnSecondary.style.display = 'inline-flex';
+        btnSecondary.className = 'btn primary';
+        btnSecondary.textContent = '⚡ 强制重新下载';
+        btnSecondary.onclick = function () {
+          window.__closeBrowseAssetDrawer();
+          if (window.__browsePost) {
+            window.__browsePost(files, '已强制提交下载任务', true);
+          }
+        };
+      }
+    } else if (dupType === 'task') {
+      // 已在下载队列：历史实现会顺着落到入队逻辑，连点两次就提交两遍。
+      if (iconEl) iconEl.textContent = '⏳';
+      if (headEl) headEl.textContent = '下载查重拦截 · 已在下载队列';
+      if (promptEl) {
+        promptEl.className = 'quick-status-banner warning';
+        promptEl.innerHTML = '⏳ <b>拦截原因：</b>' + ((dupData && dupData.message) || '该文件已经在下载队列里了，等它下完即可。');
+      }
+      if (detailsEl) {
+        detailsEl.innerHTML =
+          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
+          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">队列状态</span><span style="color:var(--warn);font-weight:600;">' + (asset.status || '下载中') + '</span></div>' +
+          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">进度</span><span>' + (asset.progress != null ? asset.progress + '%' : '—') + '</span></div>';
+      }
+      if (btnPrimary) {
+        btnPrimary.style.display = 'inline-flex';
+        btnPrimary.className = 'btn';
+        btnPrimary.textContent = '📋 查看任务队列';
+        btnPrimary.onclick = function () {
+          window.location.href = '/tasks';
+        };
+      }
+      if (btnSecondary) {
+        btnSecondary.style.display = 'none';
+        btnSecondary.onclick = null;
       }
     } else {
       if (iconEl) iconEl.textContent = '💾';

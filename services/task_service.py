@@ -27,7 +27,8 @@ from core.state import (
     _is_flood_wait_active, _get_flood_wait_status,
     _DELETED_LOCAL_UIDS, _alert_state, _ALERT_EVENT_LIMIT, _ALERTS_MAX,
     _archive_latest_raw_of, _ARCHIVE_JOBS, _archive_index_snapshot, _custom_notes_save,
-    _STREAM_STATS, _THROTTLE_QUEUE
+    _STREAM_STATS, _THROTTLE_QUEUE,
+    _downloaded_registry_put, _downloaded_registry_save,
 )
 from core.backend import BACKEND
 from services.browse_service import chat_sources
@@ -328,6 +329,23 @@ def _count_done_today(tasks: List[Dict[str, Any]]) -> int:
     return n
 
 
+def _ledger_note_completed(rec: Dict[str, Any]) -> bool:
+    """趁记录还带着 completed/localPath，把它记进「已下载台账」。
+
+    后端在归档删本地后会把 downloadStatus 重置成 idle 并把 localPath 清空，
+    那一刻之后归档表与 data.db 都证明不了「这个指纹下过」，同一链接就能被
+    无限重复下载（用户 m02614）。返回是否真的改动（供调用方合并落盘）。
+    """
+    if str(rec.get("downloadStatus") or "").strip().lower() != "completed":
+        return False
+    uid = str(_pick_id(rec) or "")
+    if not uid:
+        return False
+    return _downloaded_registry_put(uid, filename=_human_name(rec), size=rec.get("size"),
+                                    chat_id=rec.get("chatId"), msg_id=rec.get("messageId"),
+                                    local_path=str(rec.get("localPath") or ""), state="done")
+
+
 def _is_real_task(rec: Dict[str, Any], arch_index: Optional[Any] = None) -> bool:
     """这条后端记录是否该进任务队列。
 
@@ -383,15 +401,20 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
                 records.extend(page)
         titles = await _chat_title_map()
         arch_index = _archive_index_snapshot()
+        reg_dirty = False
         for i, rec in enumerate(records):
             try:
                 if rec.get("downloadStatus") not in _TASK_STATUSES:
                     continue
                 if not _is_real_task(rec, arch_index):
                     continue
+                if _ledger_note_completed(rec):
+                    reg_dirty = True
                 tasks.append(_to_task(rec, i + 1, titles, arch_index))
             except Exception as e:  # noqa: BLE001
                 log.warning("to_task 跳过期 record: %s", e)
+        if reg_dirty:
+            _downloaded_registry_save()
         return tasks
     except Exception as e:  # noqa: BLE001
         log.warning("list_all_files 失败，回退逐聊天: %s", e)
@@ -404,6 +427,7 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
         log.warning("chat_sources 失败: %s", e)
         return tasks
     idx = 0
+    reg_dirty = False
     titles = {s.get("chatId") and str(s["chatId"]): s["title"] for s in sources}
     # 一次性归档索引：本分支会在嵌套循环里逐文件调用 _to_task，逐个全表扫描归档表
     # 在归档量大时是主要开销
@@ -422,6 +446,8 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
                     continue
                 if not _is_real_task(rec, arch_index):
                     continue
+                if _ledger_note_completed(rec):
+                    reg_dirty = True
                 idx += 1
                 t = _to_task(rec, idx, titles, arch_index)
                 if t.get("_chat_id") is None:
@@ -431,6 +457,8 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
                 tasks.append(t)
             except Exception as e:  # noqa: BLE001
                 log.warning("to_task 跳过期 record: %s", e)
+    if reg_dirty:
+        _downloaded_registry_save()
     return tasks
 
 
@@ -594,15 +622,14 @@ def _spawn_tasks_refresh(force: bool) -> "asyncio.Task[List[Dict[str, Any]]]":
     """单飞回源：同一时刻只允许一个任务列表回源在飞。"""
     global _TASKS_INFLIGHT
 
-    def _swallow(fut):
-        # 后台刷新的异常必须就地吞掉，否则事件循环会打 "Task exception was never retrieved"
-        try:
-            fut.exception()
-        except Exception:  # noqa: BLE001
-            pass
-
-    task = asyncio.create_task(_compose_tasks(force))
-    task.add_done_callback(_swallow)
+    # 第 4 处 _swallow：并入统一登记表。异常在登记表内部记账（失败计数 + debug 日志），
+    # 取消静默 —— 旧写法里 except Exception 拦不住 CancelledError，重启/关闭时会打
+    # 一整段「Task exception was never retrieved」。single=False 是因为调用方已经
+    # 用 _tasks_refresh_running() 做过单飞判断，这里不该再隐式改变语义。
+    from core.task_registry import registry
+    handle = registry.spawn("tasks:refresh", lambda: _compose_tasks(force),
+                            single=False, label="任务列表回源")
+    task = handle.task if handle is not None else asyncio.create_task(_compose_tasks(force))
     _TASKS_INFLIGHT = task
     return task
 
@@ -1413,7 +1440,7 @@ async def _resolve_links_to_files(
     交给 /files/start-download-multiple。返回 (成功数, 失败原因)。
     若附带 notes_by_link，解析成功后自动将备注与视频 uid 绑定。
     """
-    from services.archive_service import _check_file_dedup
+    from services.archive_service import _check_file_dedup, _dedup_allows_custom_name
     from services.watch_service import _LINK_MSG_TO_UID
     parsed = [p for p in (_parse_link(l) for l in links) if p]
     if not parsed:
@@ -1434,11 +1461,22 @@ async def _resolve_links_to_files(
         if tg_id is None:
             continue
         got: List[Dict[str, Any]] = []
+        # 本次提交带了备注名的 uid：查重命中但名字不同 → 改名重存，不算重复
+        noted_uids: set = set()
         for link in parsed:
             try:
-                recs = await BACKEND.resolve_link(tg_id, link)
+                # 90 秒：GetMessageLinkInfo 首次解析公开频道要现取消息（实测
+                # 24.8 秒），客户端默认 10 秒必然 ReadTimeout。
+                recs = await BACKEND.resolve_link(tg_id, link, timeout=90.0)
             except Exception as e:  # noqa: BLE001
-                log.warning("resolve_link(%s) 失败: %s", link, e)
+                # 以前只记日志，errors 空着 → 用户永远看到「解析不到可下载
+                # 的文件」，完全不知道是超时还是链接坏了。
+                tn = type(e).__name__
+                if "Timeout" in tn:
+                    errors.append("解析超时：首次解析链接要现取频道消息（约 20~30 秒），请再点一次")
+                else:
+                    errors.append("链接解析失败：%s" % (str(e) or tn))
+                log.warning("resolve_link(%s) 失败: %s: %s", link, tn, e)
                 continue
             for rec in recs:
                 try:
@@ -1451,6 +1489,7 @@ async def _resolve_links_to_files(
                         if note:
                             if uid:
                                 _CUSTOM_FILE_NOTES[uid] = note
+                                noted_uids.add(uid)
                             if m_chat and m_mid:
                                 _CUSTOM_FILE_NOTES[f"msg:{m_chat}:{m_mid}"] = note
                         if link_to_msg and link in link_to_msg and uid:
@@ -1488,6 +1527,10 @@ async def _resolve_links_to_files(
                         fn = _human_name(rec_item) if rec_item else ""
                         sz = rec_item.get("size") if rec_item else None
                         d_res = await _check_file_dedup(uid, fn, sz, tasks_list=tasks_list)
+                        # 同指纹但本次带了备注名（用户 m02318）→ 按新名字重存
+                        if d_res.get("duplicate") and uid in noted_uids \
+                                and _dedup_allows_custom_name(d_res, fn):
+                            d_res = {"duplicate": False, "duplicateType": "none"}
                         if d_res.get("duplicate"):
                             last_dup = d_res
                         else:
@@ -1505,6 +1548,22 @@ async def _resolve_links_to_files(
                         if payload_files:
                             await BACKEND.start_download_multiple({"files": payload_files})
                             files.extend(payload_files)
+                            # 链接提交成功同样进已下载台账：后端重置记录后仍能查重
+                            reg_dirty2 = False
+                            for pf in payload_files:
+                                rec_item = next((r for r in got
+                                                 if (r.get("fileId") or r.get("id")) == pf["fileId"]), None)
+                                if not rec_item:
+                                    continue
+                                _uid = str(_pick_id(rec_item) or "")
+                                if _uid and _downloaded_registry_put(
+                                        _uid, filename=_human_name(rec_item), size=rec_item.get("size"),
+                                        chat_id=pf.get("chatId") or rec_item.get("chatId"),
+                                        msg_id=pf.get("messageId") or rec_item.get("messageId"),
+                                        state="queued"):
+                                    reg_dirty2 = True
+                            if reg_dirty2:
+                                _downloaded_registry_save()
                             # 清后端数据缓存，否则 /files 旧数据让新任务不可见（任务表+告警都不触发）
                             BACKEND._cache.clear()
                     except Exception as e:  # noqa: BLE001

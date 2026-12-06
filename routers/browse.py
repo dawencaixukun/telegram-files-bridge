@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 router = APIRouter()
 
 @router.get("/browse", response_class=HTMLResponse)
-async def browse_page(request: Request, tg: str = "", chat: str = "", type: str = "document", hide_archived: str = ""):
+async def browse_page(request: Request, tg: str = "", chat: str = "", type: str = "media", hide_archived: str = ""):
     """聊天浏览页：选聊天 → 浏览文件 → 勾选下载（收藏 Saved Messages 置顶）。"""
     tree = await _browse_tree()
     if (not tg or not chat) and tree:
@@ -23,8 +23,9 @@ async def browse_page(request: Request, tg: str = "", chat: str = "", type: str 
         chats0 = tree[0]["chats"]
         if chats0:
             chat = str(chats0[0]["chatId"])
+    # 只保留「媒体 / 链接」两个入口；老链接里的 type=document/video/audio 一律回落 media。
     if type not in {t for t, _ in _BROWSE_TYPES}:
-        type = "document"
+        type = "media"
     cur_title = "—"
     if tree and tg and chat:
         for acc in tree:
@@ -235,17 +236,20 @@ async def browse_watch_rules_set(request: Request):
 
 @router.get("/partials/browse-files", response_class=HTMLResponse)
 async def partial_browse_files(request: Request, tg: str = "", chat: str = "",
-                               type: str = "document", cursor: str = "0", hide_archived: str = ""):
+                               type: str = "media", cursor: str = "0", hide_archived: str = ""):
     """文件列表 htmx 片段（含"加载更多"游标行）。/partials/* 已由门禁返回 401 JSON。"""
     try:
         cur = int(cursor or 0)
     except ValueError:
         cur = 0
     if type not in {t for t, _ in _BROWSE_TYPES}:
-        type = "document"
+        type = "media"
     hide_arch = bool(hide_archived and hide_archived not in ("0", "false", "False"))
     rows, count, next_cursor, dedup = await _browse_files(tg, chat, type, cur, hide_archived=hide_arch)
-    return templates.TemplateResponse("partials/_browse_files.html", {
+    # 「链接」页的行结构与文件卡片完全不同（没有 fileId/缩略图 uid，只有
+    # 消息正文 + 链接），必须换片段渲染；调用方仍是同一个 htmx 链接与游标行。
+    tpl_name = "partials/_browse_links.html" if type == "link" else "partials/_browse_files.html"
+    return templates.TemplateResponse(tpl_name, {
         "request": request,
         "browse_rows": rows,
         "browse_count": count,
@@ -257,6 +261,174 @@ async def partial_browse_files(request: Request, tg: str = "", chat: str = "",
         "sel_type": type,
         "hide_archived": hide_arch,
     })
+
+
+@router.post("/browse/link-download")
+async def browse_link_download(request: Request):
+    """浏览页「链接」筛选的下载入口：{links:[t.me…]} → 两跳解析入队。
+
+    与 /browse/download 的区别：链接页手里只有消息里的链接文本，没有
+    FileRecord，必须先 GetMessageLinkInfo 解析出文件（同 /submit 的链路，
+    复用 _resolve_links_to_files 的查重与节流）。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    raw = body.get("links")
+    if isinstance(raw, str):
+        raw = [raw]
+    clean: List[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        u = str(item or "").strip()
+        if u and u not in clean:
+            clean.append(u)
+    if not clean:
+        return JSONResponse({"ok": False, "message": "没有选中可下载的链接"})
+    # 磁盘水位熔断：链接解析成文件后同样要落盘，保护水位必须提前拦
+    guard = await _disk_guard_or_enqueue_links(clean, "browse")
+    if guard is not None:
+        return JSONResponse(guard)
+    try:
+        ok_count, err = await _resolve_links_to_files(clean)
+    except Exception as e:  # noqa: BLE001
+        log.error("browse 链接下载失败: %s", e)
+        return JSONResponse({"ok": False, "message": _tg_err_public(e)})
+    if ok_count:
+        return JSONResponse({"ok": True, "count": ok_count,
+                             "message": "已提交 %d 条链接" % ok_count})
+    return JSONResponse({"ok": False, "message": err or "链接解析不到可下载的文件"})
+
+
+def _link_dup_of(row: Dict[str, Any]) -> str:
+    """候选文件是否「已下过 / 已归档」。只查内存里的两块同步索引，
+    解析阶段不打 tasks_all（6 条链接 × N 个候选，远程查询扛不住）。"""
+    uid = str(row.get("uniqueId") or "").strip()
+    if not uid or uid in _DELETED_LOCAL_UIDS:
+        return ""
+    try:
+        if _downloaded_registry_get(uid):
+            return "history"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if _archive_registry_lookup(uid, str(row.get("filename") or ""), row.get("size")):
+            return "cloud"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+@router.post("/browse/link-resolve")
+async def browse_link_resolve(request: Request):
+    """「链接」页解析入口：{links:[t.me…], tg?:账号} → 文件候选（带缩略图）。
+
+    相册/图集消息一条链接会解析出多条视频，前端据此「单条直下、多条弹窗选」。
+    解析首跳要现取频道消息（实测 24.8 秒），结果在服务层缓存 10 分钟，
+    卡片缩略图预取与弹窗下载复用同一份缓存，不重复打 TDLib。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    raw = body.get("links")
+    if isinstance(raw, str):
+        raw = [raw]
+    clean: List[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        u = str(item or "").strip()
+        if u and u not in clean:
+            clean.append(u)
+    if not clean:
+        return JSONResponse({"ok": False, "files": [], "message": "没有可解析的链接"})
+    clean = clean[:6]      # 单次上限：每条最长 90 秒，别把请求拖成几分钟
+    tg = body.get("tg") or None
+    # 链接后写的文字就是这个视频的名字（用户 m02318）：前端从卡片 data-note 传上来
+    raw_notes = body.get("notes")
+    notes: Dict[str, str] = {}
+    if isinstance(raw_notes, dict):
+        for k, v in raw_notes.items():
+            n = _sanitize_note_filename(str(v or ""))
+            if n:
+                notes[str(k)] = n
+    results: List[Dict[str, Any]] = []
+    files: List[Dict[str, Any]] = []
+    seen_key: set = set()
+    errors: List[str] = []
+    for u in clean:
+        try:
+            res = await _resolve_link_candidates(u, tg_id=tg)
+        except Exception as e:  # noqa: BLE001
+            log.error("browse 链接解析失败(%s): %s", u, e)
+            res = {"ok": False, "link": u, "files": [], "message": _tg_err_public(e)}
+        note = notes.get(u, "")
+        res = dict(res)            # 解析结果来自服务层缓存，改字段必须先 copy
+        if note:
+            res["note"] = note
+        results.append(res)
+        for f in res.get("files") or []:
+            k = (f.get("chatId"), f.get("messageId"))
+            if k in seen_key:
+                continue
+            seen_key.add(k)
+            row = dict(f)
+            if note:
+                # 弹窗与前端都用这个显示名：备注名 + 真实扩展名
+                row["note"] = note
+                row["displayName"] = _note_filename(note, row)
+            # 已下过/已归档的候选先在弹窗里标出来，避免用户以为没下过又点一遍；
+            # 带备注名时仍会在提交阶段按「改名重存」放行（用户 m02318）。
+            _dt = _link_dup_of(row)
+            if _dt:
+                row["dupType"] = _dt
+                row["dupLabel"] = "已下载" if _dt == "history" else "已归档"
+            files.append(row)
+        if not res.get("ok") and res.get("message"):
+            errors.append(str(res["message"]))
+    return JSONResponse({
+        "ok": bool(files),
+        "count": len(files),
+        "links": results,
+        "files": files,
+        "message": "" if files else (errors[0] if errors else "链接解析不到可下载的文件"),
+    })
+
+
+@router.post("/browse/link-thumbs")
+async def browse_link_thumbs(request: Request):
+    """「链接」页缩略图预取：{links:[…], tg?} → {thumbs:{link:{src, fb}}}。
+
+    前端一次请求拿整页的缩略图映射（一张「精灵表」），卡片不必先解析就能显示
+    画面。服务端并发 4 解析、10 分钟缓存，重复渲染不再回 TDLib。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    raw = body.get("links")
+    if isinstance(raw, str):
+        raw = [raw]
+    clean: List[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        u = str(item or "").strip()
+        if u and u not in clean:
+            clean.append(u)
+    if not clean:
+        return JSONResponse({"ok": False, "thumbs": {}, "count": 0,
+                             "message": "没有可解析的链接"})
+    try:
+        res = await _resolve_link_thumbs(clean, tg_id=body.get("tg") or None)
+    except Exception as e:  # noqa: BLE001
+        log.error("browse 批量取缩略图失败: %s", e)
+        return JSONResponse({"ok": False, "thumbs": {}, "count": 0,
+                             "message": _tg_err_public(e)})
+    return JSONResponse(res)
 
 
 @router.post("/browse/download")
@@ -280,6 +452,11 @@ async def browse_download(request: Request):
     skipped_local = 0
     last_cloud_res = None
     last_local_res = None
+    last_task_res = None
+    skipped_task = 0
+    notes_dirty = False
+    # 提交成功后要写入已下载台账的元信息（uid/文件名/大小/来源消息）
+    submit_meta: List[Dict[str, Any]] = []
     force = bool(body.get("force"))
 
     tasks_list = None
@@ -305,15 +482,42 @@ async def browse_download(request: Request):
         fn = str(f.get("filename") or f.get("name") or "")
         sz = f.get("size")
 
+        # 链接后写的文字 = 用户指定的文件名（用户 m02318）：写进 _CUSTOM_FILE_NOTES
+        # 后，下载、归档、列表展示都会用这个名字，而不是 Telegram 原始文件名。
+        note = _sanitize_note_filename(str(f.get("note") or ""))
+        want_name = ""
+        if note:
+            if uid:
+                _CUSTOM_FILE_NOTES[uid] = note
+            if item["chatId"] and item["messageId"]:
+                _CUSTOM_FILE_NOTES["msg:%s:%s" % (item["chatId"], item["messageId"])] = note
+            want_name = _note_filename(note, {
+                "uniqueId": uid, "fileName": fn,
+                "mimeType": f.get("mimeType"), "type": f.get("type"),
+            })
+            notes_dirty = True
+
         # 查重指纹与智能关联（非 force 时）：已在云端网盘或本地在存均进行智能拦截与提示
         if not force:
             d_res = await _check_file_dedup(uid, fn, sz, tasks_list=tasks_list)
+            # 同一个指纹但用户起了新名字 → 改名重存，不算重复（否则用户点了解析
+            # 就只能拿到「云端已归档」的拦截提示，永远下不到自己命名的副本）
+            if d_res.get("duplicate") and note and _dedup_allows_custom_name(d_res, want_name):
+                d_res = {"duplicate": False, "duplicateType": "none"}
             if d_res.get("duplicate"):
-                if d_res.get("duplicateType") == "cloud":
+                # 四种重复都必须拦下：云端已归档 / 本地在存 / 已下载过（台账）/
+                # 已在下载队列。历史实现只拦 cloud 与 local，'task' 会顺着落到
+                # 入队逻辑里 —— 连续点两次解析就会把同一文件提交两遍。
+                dt = str(d_res.get("duplicateType") or "")
+                if dt == "cloud":
                     skipped_dup += 1
                     last_cloud_res = d_res
                     continue
-                elif d_res.get("duplicateType") == "local":
+                elif dt == "task":
+                    skipped_task += 1
+                    last_task_res = d_res
+                    continue
+                else:
                     skipped_local += 1
                     last_local_res = d_res
                     continue
@@ -325,6 +529,22 @@ async def browse_download(request: Request):
             continue
         seen.add(key)
         payload_files.append(item)
+        submit_meta.append({
+            "uid": uid,
+            # 台账里存「最终会落成的名字」：带备注时就是备注名，查重时才比得准
+            "filename": want_name or fn,
+            "size": sz,
+            "chat_id": item["chatId"],
+            "msg_id": item["messageId"],
+            # 节流可能只放行一部分，靠这个三元组把没提交的剔出台账
+            "key": (item["telegramId"], item["chatId"], item["messageId"]),
+        })
+
+    if notes_dirty:
+        try:
+            _custom_notes_save()     # 备注名持久化：重启后归档命名仍然生效
+        except Exception as e:  # noqa: BLE001
+            log.warning("保存自定义文件名失败: %s", e)
 
     if not payload_files:
         if last_cloud_res:
@@ -342,18 +562,38 @@ async def browse_download(request: Request):
                 "actions": last_cloud_res["actions"]
             })
         elif last_local_res:
-            msg = "本地在存：该文件已在本地中转区存在，无需重复下载"
+            # local（本地在存）与 history（台账已下载过）共用这条分支，
+            # 消息文案直接用查重结果里的，避免把「已下载过」说成「本地在存」。
+            msg = last_local_res.get("message") or "本地在存：该文件已在本地中转区存在，无需重复下载"
             return JSONResponse({
                 "ok": False,
                 "code": "DUPLICATE_ASSET",
-                "duplicateType": "local",
+                "duplicateType": last_local_res.get("duplicateType") or "local",
                 "message": msg,
                 "skippedDup": skipped_local,
-                "asset": last_local_res["asset"],
-                "actions": last_local_res["actions"]
+                "asset": last_local_res.get("asset"),
+                "actions": last_local_res.get("actions") or []
             })
-        msg = f"选中的 {skipped_dup} 个文件均已在网盘归档中，已自动跳过重复下载" if skipped_dup else "没有选中可下载的文件"
-        return JSONResponse({"ok": False, "message": msg, "skippedDup": skipped_dup})
+        elif last_task_res:
+            msg = last_task_res.get("message") or "该文件已在下载队列中，无需重复提交"
+            return JSONResponse({
+                "ok": False,
+                "code": "DUPLICATE_ASSET",
+                "duplicateType": "task",
+                "message": msg,
+                "skippedDup": skipped_task,
+                "asset": last_task_res.get("asset"),
+                "actions": last_task_res.get("actions") or []
+            })
+        if skipped_dup:
+            msg = f"选中的 {skipped_dup} 个文件均已在网盘归档中，已自动跳过重复下载"
+        elif skipped_local:
+            msg = f"选中的 {skipped_local} 个文件均已下载过，已自动跳过重复下载"
+        elif skipped_task:
+            msg = f"选中的 {skipped_task} 个文件已在下载队列中，已自动跳过重复提交"
+        else:
+            msg = "没有选中可下载的文件"
+        return JSONResponse({"ok": False, "message": msg, "skippedDup": skipped_dup + skipped_local + skipped_task})
 
     # 磁盘高低水位熔断保护：85% 熔断挂起 / 75% 唤醒
     guard = await _disk_guard_or_enqueue(raw, payload_files, "/browse/download")
@@ -380,8 +620,25 @@ async def browse_download(request: Request):
                 "skippedDuplicates": skipped_dup,
             })
 
+    # 节流分批：台账只记真正下发出去的那些，否则排队中的文件会被误标成已下载
+    _live_keys = {(x.get("telegramId"), x.get("chatId"), x.get("messageId")) for x in payload_files}
+    submit_meta = [m for m in submit_meta if m.get("key") in _live_keys]
+
     try:
         await BACKEND.start_download_multiple({"files": payload_files})
+        # 记进已下载台账：后端归档删本地后会把它自己的记录重置成 idle/null，
+        # 那时再解析同一链接就完全查不到痕迹了（用户 m02614 的重复下载）。
+        reg_dirty = False
+        for m in submit_meta:
+            if _downloaded_registry_put(m["uid"], filename=m["filename"], size=m["size"],
+                                        chat_id=m["chat_id"], msg_id=m["msg_id"],
+                                        state="queued"):
+                reg_dirty = True
+        if reg_dirty:
+            try:
+                _downloaded_registry_save()
+            except Exception as e:  # noqa: BLE001
+                log.warning("保存已下载台账失败: %s", e)
         _tasks_cache_invalidate()  # 任务页/角标立即可见新任务
         # 关键：/files 在 BackendClient._cached 还有独立 TTL 缓存，不清的话
         # 任务重建拿到的是提交前的旧数据 —— 新任务既进不了任务列表，也触发不了告警
@@ -391,7 +648,8 @@ async def browse_download(request: Request):
             # 分批下发：告知用户总量与排队数（前端 toast 用 message）
             extra = {"message": plan.get("message"), "queuedCount": plan.get("queued", 0)}
         return JSONResponse({"ok": True, "count": len(payload_files),
-                             "skippedDuplicates": skipped_dup, **extra})
+                             "skippedDuplicates": skipped_dup + skipped_local + skipped_task,
+                             **extra})
     except Exception as e:  # noqa: BLE001
         log.error("browse 批量下载失败: %s", e)
         return JSONResponse({"ok": False, "message": _tg_err_public(e)})

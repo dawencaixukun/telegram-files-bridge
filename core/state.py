@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 from core.config import (
-    APP_ROOT_DIR, OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _mask_token, _same_file_name
+    APP_ROOT_DIR, OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _DOWNLOADED_REGISTRY_FILE, _mask_token, _same_file_name
 )
 from core.logging import log
 
@@ -63,6 +63,12 @@ _ARCHIVE_MAX_JOBS = 5000
 _DELETED_LOCAL_UIDS: Set[str] = set()
 _QUICK_ARCHIVE_REGISTRY: Dict[str, Dict[str, Any]] = {}
 
+# 已下载台账：uid → {filename, size, chat_id, msg_id, local_path, cloud_path, state, ts}
+# 见 core/config.py 的 _DOWNLOADED_REGISTRY_FILE 注释 —— 查重的第三块事实来源，
+# 专门兜住「后端把 completed 重置成 idle + local_path=null 之后两边都查不到」的空洞。
+_DOWNLOADED_REGISTRY: Dict[str, Dict[str, Any]] = {}
+_DOWNLOADED_REGISTRY_MAX = 20000
+
 _ARCHIVE_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".archive_config.json")
 _ARCHIVE_CONFIG: Dict[str, Any] = {
     "autoArchive": True,
@@ -72,6 +78,9 @@ _ARCHIVE_CONFIG: Dict[str, Any] = {
     # 本地会话冷备目录（空 = 自动推导：与 app 平级的 session-backups，回退到数据目录内）。
     # 用户可指定任意绝对路径，把本地快照落到独立磁盘/挂载卷上。
     "localBackupDir": "",
+    # Session 备份总开关：关闭后不再生成任何快照（手动备份与还原前回滚快照都跳过）。
+    # 默认开启，与历史行为一致；设置页「启用 Session 备份」可切。
+    "sessionBackupEnabled": True,
     "publicBaseUrl": "",
     "policy": "overwrite",
     "deleteLocal": False,
@@ -115,7 +124,6 @@ _NOTIFY_CONFIG: Dict[str, Any] = {
         "diskWatermarkAlert": True,
     }
 }
-_NOTIFY_LAST_DISK_ALERT = 0.0
 
 # ---------------------------------------------------------------------
 # 6. OpenList 状态与客户端
@@ -338,69 +346,6 @@ def _stream_stats_load() -> None:
                 _STREAM_STATS.update(d)
     except Exception as e:  # noqa: BLE001
         log.warning("恢复在线播放流量统计失败: %s", e)
-
-
-# ---------------------------------------------------------------------
-# 8c. 网盘浏览位置记忆（上次浏览的目录 + 常去网盘排行）
-# ---------------------------------------------------------------------
-# 用户诉求：刷新/重新进入「浏览」标签后，还要能回到上次点击的那个文件夹。
-# 为什么存服务端而不是 localStorage：侧栏「浏览」链接要能**服务端重定向**到
-# 上次的目录 —— 只有 bridge 知道这个位置，localStorage 做不到（首屏就会
-# 先渲染根页再跳，且中键/新标签页/换浏览器全部失效）。
-# recent 是访问计数排行（用于根页「常去网盘」chips 排序），上限 12 条防膨胀。
-_BROWSE_MEMORY_FILE = os.path.join(APP_ROOT_DIR, ".browse_memory.json")
-_BROWSE_MEMORY: Dict[str, Any] = {"last_path": "", "updated_at": 0.0, "recent": {}}
-_BROWSE_MEMORY_MAX_RECENT = 12
-
-
-def _browse_memory_remember(path: str) -> None:
-    """记录一次网盘目录访问：更新 last_path 并累加该路径所属网盘的访问计数。"""
-    try:
-        norm = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
-        if norm in ("", ".", "/"):
-            return
-        _BROWSE_MEMORY["last_path"] = norm
-        _BROWSE_MEMORY["updated_at"] = time.time()
-        drive = "/" + norm.strip("/").split("/")[0]
-        recent = _BROWSE_MEMORY.setdefault("recent", {})
-        if not isinstance(recent, dict):
-            recent = {}
-            _BROWSE_MEMORY["recent"] = recent
-        recent[drive] = int(recent.get(drive) or 0) + 1
-        # 排行上限：按访问次数保留前 N，避免网盘增删后残留无限增长
-        if len(recent) > _BROWSE_MEMORY_MAX_RECENT:
-            keep = sorted(recent.items(), key=lambda kv: -int(kv[1]))[:_BROWSE_MEMORY_MAX_RECENT]
-            _BROWSE_MEMORY["recent"] = dict(keep)
-        _browse_memory_save()
-    except Exception as e:  # noqa: BLE001
-        log.debug("记录网盘浏览位置失败: %s", e)
-
-
-def _browse_memory_save() -> None:
-    try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_BROWSE_MEMORY, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_BROWSE_MEMORY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-    except Exception as e:  # noqa: BLE001
-        log.warning("保存网盘浏览记忆失败: %s", e)
-
-
-def _browse_memory_load() -> None:
-    try:
-        if os.path.exists(_BROWSE_MEMORY_FILE):
-            with open(_BROWSE_MEMORY_FILE, "r", encoding="utf-8") as f:
-                d = json.loads(f.read())
-            if isinstance(d, dict):
-                _BROWSE_MEMORY.clear()
-                _BROWSE_MEMORY.update({
-                    "last_path": str(d.get("last_path") or ""),
-                    "updated_at": float(d.get("updated_at") or 0.0),
-                    "recent": d.get("recent") if isinstance(d.get("recent"), dict) else {},
-                })
-    except Exception as e:  # noqa: BLE001
-        log.warning("恢复网盘浏览记忆失败: %s", e)
 
 
 # ---------------------------------------------------------------------
@@ -865,6 +810,9 @@ def _archive_config_load() -> None:
                 _ARCHIVE_CONFIG["sessionBackupDir"] = str(d["sessionBackupDir"] or "").strip()
             if "localBackupDir" in d:
                 _ARCHIVE_CONFIG["localBackupDir"] = str(d["localBackupDir"] or "").strip()
+            if "sessionBackupEnabled" in d:
+                # 缺省视为开启：老配置文件里没有该键，不能被读成「已关闭」
+                _ARCHIVE_CONFIG["sessionBackupEnabled"] = bool(d["sessionBackupEnabled"])
             if "publicBaseUrl" in d or "public_base_url" in d:
                 _ARCHIVE_CONFIG["publicBaseUrl"] = str(d.get("publicBaseUrl") or d.get("public_base_url") or "").strip().rstrip("/")
             if "policy" in d:
@@ -916,6 +864,7 @@ def _archive_config_public() -> Dict[str, Any]:
         "defaultDir": str(_ARCHIVE_CONFIG.get("defaultDir") or ""),
         "sessionBackupDir": str(_ARCHIVE_CONFIG.get("sessionBackupDir") or ""),
         "localBackupDir": str(_ARCHIVE_CONFIG.get("localBackupDir") or ""),
+        "sessionBackupEnabled": bool(_ARCHIVE_CONFIG.get("sessionBackupEnabled", True)),
         "publicBaseUrl": str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
         "policy": str(_ARCHIVE_CONFIG.get("policy") or "overwrite"),
         "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal")),
@@ -1409,6 +1358,79 @@ def _custom_notes_save() -> None:
         log.warning("保存视频自定义备注失败: %s", e)
 
 
+def _downloaded_registry_load() -> None:
+    try:
+        with open(_DOWNLOADED_REGISTRY_FILE, "rb") as f:
+            d = json.loads(f.read().decode("utf-8"))
+        items = d.get("items") if isinstance(d, dict) else None
+        if isinstance(items, dict):
+            _DOWNLOADED_REGISTRY.clear()
+            for k, v in items.items():
+                if k and isinstance(v, dict):
+                    _DOWNLOADED_REGISTRY[str(k)] = v
+        if _DOWNLOADED_REGISTRY:
+            log.info("已恢复已下载台账（%d 条）", len(_DOWNLOADED_REGISTRY))
+    except FileNotFoundError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("恢复已下载台账失败: %s", e)
+
+
+def _downloaded_registry_save() -> None:
+    try:
+        if len(_DOWNLOADED_REGISTRY) > _DOWNLOADED_REGISTRY_MAX:
+            drop = len(_DOWNLOADED_REGISTRY) - _DOWNLOADED_REGISTRY_MAX
+            for k in list(_DOWNLOADED_REGISTRY.keys())[:drop]:
+                _DOWNLOADED_REGISTRY.pop(k, None)
+        os.makedirs(APP_ROOT_DIR, exist_ok=True)
+        payload = json.dumps({"items": _DOWNLOADED_REGISTRY}, ensure_ascii=False).encode("utf-8")
+        fd = os.open(_DOWNLOADED_REGISTRY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+    except Exception as e:  # noqa: BLE001
+        log.warning("保存已下载台账失败: %s", e)
+
+
+def _downloaded_registry_get(unique_id: Any) -> Optional[Dict[str, Any]]:
+    uid = str(unique_id or "").strip()
+    return _DOWNLOADED_REGISTRY.get(uid) if uid else None
+
+
+def _downloaded_registry_forget(unique_id: Any) -> bool:
+    """用户删掉本地文件后把台账条目摘掉，否则该指纹永远被「已下载」拦住。"""
+    uid = str(unique_id or "").strip()
+    if uid and _DOWNLOADED_REGISTRY.pop(uid, None) is not None:
+        return True
+    return False
+
+
+def _downloaded_registry_put(unique_id: Any, filename: str = "", size: Any = None,
+                             chat_id: Any = None, msg_id: Any = None,
+                             local_path: str = "", cloud_path: str = "",
+                             state: str = "done") -> bool:
+    """记一条「这个文件已经下过」；返回是否真的改动（调用方据此决定要不要落盘）。"""
+    uid = str(unique_id or "").strip()
+    if not uid:
+        return False
+    cur = _DOWNLOADED_REGISTRY.get(uid) or {}
+    sz = int(size) if isinstance(size, (int, float)) and size > 0 else cur.get("size")
+    want = {
+        "filename": str(filename or cur.get("filename") or "").strip(),
+        "size": sz,
+        "chat_id": chat_id if chat_id is not None else cur.get("chat_id"),
+        "msg_id": msg_id if msg_id is not None else cur.get("msg_id"),
+        "local_path": str(local_path or cur.get("local_path") or ""),
+        "cloud_path": str(cloud_path or cur.get("cloud_path") or ""),
+        # done 只进不退：先 queued 后被 completed 覆盖，不会被后续 queued 打回去
+        "state": "done" if (state == "done" or cur.get("state") == "done") else "queued",
+        "ts": float(cur.get("ts") or 0.0) or time.time(),
+    }
+    if want == cur:
+        return False
+    _DOWNLOADED_REGISTRY[uid] = want
+    return True
+
+
 # 模块装载时从磁盘加载已有状态
 _flood_wait_load()
 _waiting_disk_load()
@@ -1419,8 +1441,8 @@ _watch_seen_load()
 _notify_config_load()
 _openlist_load()
 _custom_notes_load()
+_downloaded_registry_load()
 _stream_stats_load()
-_browse_memory_load()
 _throttle_config_load()
 _throttle_state_load()
 _throttle_queue_load()

@@ -6,25 +6,26 @@ services/browse_service.py — 聊天资源浏览与流式分页去重服务
 """
 import json
 import os
+import posixpath
+import re
 import time
 import asyncio
 from typing import Any, Dict, List, Tuple
-from core.config import _pick, _fmt_size, _fmt_time, _human_name
+from core.config import _pick, _pick_id, _fmt_size, _fmt_time, _human_name, _sanitize_note_filename, _infer_rec_ext
 from core import config as _config
 from core.state import _archive_index_snapshot
 from core.backend import BACKEND
 from core.logging import log
 from services.openlist_service import _openlist_direct_url
 
+# 用户 m02966：「浏览下载」只留「媒体」与「链接」两个入口，
+# 「全部(document)」「视频(video)」「音频(audio)」标签及其功能整体删除。
+# 「图片」更早已经移除；photo 保留在 _BROWSE_TYPE_LABELS 仅作类型标注兜底。
+# 白名单外的 type（含老书签 type=document/video/audio/photo）统一回落 media。
 _BROWSE_TYPES = (
-    ("document", "全部"),
     ("media", "媒体"),
-    ("video", "视频"),
-    ("audio", "音频"),
+    ("link", "链接"),
 )
-# 历史变更：「图片」分类按用户要求整体移除（浏览栏不再提供图片入口）。
-# photo 保留在 _BROWSE_TYPE_LABELS 仅为历史数据/类型标注兜底；
-# 直接访问 type=photo 由各调用点回落 document（_BROWSE_TYPES 白名单校验）。
 _BROWSE_TYPE_LABELS = {
     "video": "视频", "photo": "图片", "audio": "音频", "document": "文档",
     "file": "文件", "animation": "动图", "url": "链接", "media": "媒体",
@@ -213,6 +214,459 @@ def _browse_dedup_page(state: Dict[str, Any], files: List[Dict[str, Any]], curso
     return kept
 
 
+# ---------------------------------------------------------------------------
+# 「链接」类型：收藏里以**链接消息**（纯文本）保存的视频
+#
+# 为什么不能复用文件索引：Java 后端只索引媒体（file_record.type 只有
+# video/photo/file），纯文本链接消息永远不进库 —— 浏览页因此看不到它们。
+# 这里直接走 TDLib GetChatHistory 拉历史、正则抽链接，下载时才交给
+# services.task_service._resolve_links_to_files 两跳解析（第一跳
+# GetMessageLinkInfo），与 /submit 粘贴链接是同一条链路。
+# ---------------------------------------------------------------------------
+
+# t.me 消息链接（公开频道 /t.me/name/123、私密频道 /t.me/c/123/456、话题 123/456）
+_LINK_IN_TEXT = re.compile(
+    r"https?://t(?:elegram)?\.(?:me|dog)/[A-Za-z0-9_/+.-]+",
+    re.IGNORECASE)
+# 任意 http(s) 链接：非 t.me 的只做展示（没有解析器，点了也下不了）
+_URL_IN_TEXT = re.compile(r"https?://[^\s<>()\[\]{}，。；、）】]+", re.IGNORECASE)
+# 纯文本里没带协议头的裸链接（用户复制时常常省略 https://）
+_TME_BARE_IN_TEXT = re.compile(r"(?<![\w/])(?:t\.me|telegram\.me|telegram\.dog)/[A-Za-z0-9_/+.-]+",
+                               re.IGNORECASE)
+
+
+def _extract_links(text: str) -> List[str]:
+    out: List[str] = []
+    for m in _LINK_IN_TEXT.finditer(text or ""):
+        u = m.group(0).rstrip("/_")
+        if u not in out:
+            out.append(u)
+    return out
+
+
+def _extract_urls(text: str) -> List[str]:
+    out: List[str] = []
+    for m in _URL_IN_TEXT.finditer(text or ""):
+        u = m.group(0).rstrip("/_,.")
+        if u not in out:
+            out.append(u)
+    return out
+
+
+def _first_line(text: str, limit: int = 90) -> str:
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s:
+            return s[:limit]
+    return ""
+
+
+def _msg_text_of(rec: Dict[str, Any]) -> str:
+    """取 TDLib 消息正文：messageText.text，媒体消息则取 caption.text。
+
+    转发消息由 TDLib 展开，content 已是真实内容，无需再追 forwardedFrom。
+    """
+    content = rec.get("content") if isinstance(rec.get("content"), dict) else {}
+    for key in ("text", "caption"):
+        node = content.get(key)
+        if isinstance(node, dict) and isinstance(node.get("text"), str):
+            return node["text"]
+    # 兜底：后端若把正文摊平到 message 顶层
+    for key in ("text", "caption"):
+        if isinstance(rec.get(key), str):
+            return str(rec[key])
+    return ""
+
+
+def _link_note_of(text: str, links: List[str] | None = None) -> str:
+    """链接消息里「链接后面写的文字」= 用户给这条视频起的名字。
+
+    收藏里常见写法「https://t.me/weme_LMZ/49508?single 恋痛猫-西施」，链接后的
+    「恋痛猫-西施」应当直接成为下载/归档后的文件名（用户 m02318）。剥掉所有
+    链接（带协议头的、裸 t.me 的、以及传进来的 t.me 链接）后，取首个非空行。
+    """
+    body = str(text or "")
+    if not body.strip():
+        return ""
+    # 顺序要紧：先按整条 URL 剥（能把 https://t.me/x/1?single 的查询串一起吃掉），
+    # 再剥裸域名写法。反过来做会先在 "?single" 处截断，留下 "single" 残字，
+    # 备注名变成「single 恋痛猫-西施」（线上实测踩坑）。
+    body = _URL_IN_TEXT.sub(" ", body)
+    body = _TME_BARE_IN_TEXT.sub(" ", body)
+    for u in (links or []):
+        if u:
+            body = body.replace(u, " ")
+    first = ""
+    for line in body.splitlines():
+        s = re.sub(r"\s+", " ", line).strip(" \t·•-—:：,，?？#")
+        if s:
+            first = s
+            break
+    if not first:
+        return ""
+    return _sanitize_note_filename(first)
+
+
+def _note_filename(note: str, rec: Dict[str, Any] | None = None) -> str:
+    """备注名 + 该记录推断出的扩展名；没有备注返回空串。
+
+    「恋痛猫-西施」+ video/mp4 → 「恋痛猫-西施.mp4」（用户 m02318）。
+    """
+    name = _sanitize_note_filename(note)
+    if not name:
+        return ""
+    rec = rec if isinstance(rec, dict) else {}
+    raw = str(_pick(rec, "fileName", "filename", "name", default="") or "")
+    ext = _infer_rec_ext(rec, raw)
+    if ext and not name.lower().endswith(ext.lower()):
+        return "%s%s" % (name, ext)
+    return name
+
+
+def _link_row_of(rec: Dict[str, Any], tg_id: Any, chat_id: Any) -> Dict[str, Any] | None:
+    """把一条含链接的 TDLib 消息渲染成链接卡片行；无链接返回 None。"""
+    text = _msg_text_of(rec)
+    links = _extract_links(text)
+    urls = _extract_urls(text)
+    if not links and not urls:
+        return None
+    content = rec.get("content") if isinstance(rec.get("content"), dict) else {}
+    wp = content.get("webPage") if isinstance(content.get("webPage"), dict) else {}
+    # 链接预览缩略图：TDLib 的 minithumbnail.data 是 40px 级 base64。
+    # 有它就先把卡片铺上「画面」，比纯图标可辨识得多（不需要 /preview 回源）。
+    thumb = ""
+    for node in (wp.get("photo"), wp.get("thumbnail")):
+        if not isinstance(node, dict):
+            continue
+        mini = node.get("minithumbnail")
+        if isinstance(mini, dict) and isinstance(mini.get("data"), str) and mini["data"]:
+            thumb = mini["data"]
+            break
+    primary = links[0] if links else urls[0]
+    host = re.sub(r"^https?://", "", primary).split("/")[0].split(":")[0].lower()
+    try:
+        date_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(rec.get("date") or 0)))
+    except (TypeError, ValueError, OSError):
+        date_str = ""
+    title = str(wp.get("title") or "").strip() or _first_line(text) or primary
+    note = _link_note_of(text, links)
+    return {
+        "telegramId": tg_id,
+        "chatId": chat_id,
+        "messageId": rec.get("id"),
+        "links": links,
+        "urls": urls,
+        "primary": primary,
+        "host": host,
+        "title": title[:120],
+        "note": note,
+        "desc": str(wp.get("description") or "").strip()[:200],
+        "site": str(wp.get("siteName") or "").strip(),
+        "text": text.strip()[:400],
+        "date_str": date_str,
+        "thumb": thumb,
+        "count": len(links) or len(urls),
+        "downloadable": bool(links),
+    }
+
+
+async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 30) -> tuple:
+    """「链接」页数据源：TDLib 历史扫描 → 抽链接 → 卡片行。
+
+    与文件页的差别：链接消息不在 Java 后端文件索引里，也没有 count 端点，
+    所以「共 N 条」只能是本页实际列出的条数（模板已按"已列 N"展示）。
+    翻页游标 = 本页最后一条消息 id；分页边界那条会被重复取到，用
+    mid >= cursor 直接跳过，保证不重不漏。
+    """
+    if not tg_id or not chat_id:
+        return [], 0, 0, {"collapsed": 0, "loaded": 0}
+    from core.backend import telegram_api_call
+    try:
+        ch = int(chat_id)
+    except (TypeError, ValueError):
+        return [], 0, 0, {"collapsed": 0, "loaded": 0}
+    page_size = max(1, int(limit or 30))
+    # 一条链接消息往往夹在一堆普通消息之间：一次多拉几倍原文，少跑几个来回
+    raw_limit = max(page_size * 4, 100)
+    rows: List[Dict[str, Any]] = []
+    seen_mids: set = set()
+    cur = int(cursor or 0)
+    next_cursor = 0
+    for _round in range(4):
+        try:
+            res = await telegram_api_call("GetChatHistory", {
+                "chatId": ch,
+                "fromMessageId": cur,
+                "offset": 0,
+                "limit": raw_limit,
+                "onlyLocal": False,
+            }, timeout=25.0)
+        except Exception as e:  # noqa: BLE001
+            log.warning("browse links(%s,%s) 拉取历史失败: %s", tg_id, chat_id, e)
+            break
+        msgs = res.get("messages") if isinstance(res, dict) else None
+        if not isinstance(msgs, list) or not msgs:
+            break
+        oldest = 0
+        fresh = 0
+        for rec in msgs:
+            if not isinstance(rec, dict):
+                continue
+            try:
+                mid = int(rec.get("id") or 0)
+            except (TypeError, ValueError):
+                mid = 0
+            if mid:
+                if mid in seen_mids:
+                    continue
+                seen_mids.add(mid)
+                fresh += 1
+                if not oldest or mid < oldest:
+                    oldest = mid
+                if cur and mid >= cur:
+                    # 分页边界消息：上一页已经处理过
+                    continue
+            row = _link_row_of(rec, tg_id, chat_id)
+            if row is not None:
+                rows.append(row)
+        if not fresh:
+            break
+        next_cursor = oldest
+        if len(rows) >= page_size:
+            break
+        if len(msgs) < raw_limit:
+            next_cursor = 0          # 历史到底，没有更多了
+            break
+        cur = oldest
+    if len(rows) > page_size:
+        rows = rows[:page_size]
+        # 游标收缩到最后一条真正展示的消息，被截掉的那些下一页继续列
+        try:
+            next_cursor = int(rows[-1].get("messageId") or 0)
+        except (TypeError, ValueError):
+            next_cursor = 0
+    loaded = len(rows)
+    return rows, loaded, next_cursor, {"collapsed": 0, "loaded": loaded}
+
+
+# ---------------------------------------------------------------------------
+# 链接解析：把 t.me 链接变成「文件候选」（前端选片下载的来源）
+#
+# 一条链接可能解析出多条视频 —— 目标消息是相册/图集（media group）时，
+# GetMessageLinkInfo 会带回整组文件。所以这里返回列表而不是单条：
+# 前端据此「只有 1 条就直接下、多条弹窗让用户挑」（用户 m01971 的问题 1）。
+# 每条候选带上后端返回的 minithumbnail base64（问题 2：链接也要有缩略图）。
+# 首次解析要现取频道消息（实测 24.8 秒，第二次 0.5 秒），因此加 10 分钟
+# 进程内缓存：卡片预取缩略图与弹窗下载复用同一份结果，不重复打 TDLib。
+# ---------------------------------------------------------------------------
+_LINK_RESOLVE_TTL = 600.0
+_LINK_RESOLVE_CACHE_MAX = 200
+_LINK_RESOLVE_CACHE: Dict[str, tuple] = {}
+
+
+def _link_resolve_get(key: str):
+    item = _LINK_RESOLVE_CACHE.get(key)
+    if not item:
+        return None
+    if item[0] <= time.monotonic():
+        _LINK_RESOLVE_CACHE.pop(key, None)
+        return None
+    return item[1]
+
+
+def _link_resolve_put(key: str, value: Dict[str, Any]) -> None:
+    if len(_LINK_RESOLVE_CACHE) >= _LINK_RESOLVE_CACHE_MAX:
+        now = time.monotonic()
+        for k in [k for k, v in _LINK_RESOLVE_CACHE.items() if v[0] <= now]:
+            _LINK_RESOLVE_CACHE.pop(k, None)
+        while len(_LINK_RESOLVE_CACHE) >= _LINK_RESOLVE_CACHE_MAX:
+            _LINK_RESOLVE_CACHE.pop(next(iter(_LINK_RESOLVE_CACHE)), None)
+    _LINK_RESOLVE_CACHE[key] = (time.monotonic() + _LINK_RESOLVE_TTL, value)
+
+
+def _link_rec_candidate(rec: Dict[str, Any], tg_id: Any, link: str) -> Dict[str, Any] | None:
+    """后端 resolve_link 的一条文件记录 → 前端候选（字段对齐 /browse/download）。"""
+    if not isinstance(rec, dict):
+        return None
+    try:
+        chat_id = int(rec.get("chatId"))
+        mid = int(rec.get("messageId"))
+    except (TypeError, ValueError):
+        return None
+    fid = rec.get("fileId") or rec.get("id")
+    try:
+        fid = int(fid)
+    except (TypeError, ValueError):
+        fid = 0
+    if not fid and not mid:
+        return None
+    name = str(_human_name(rec) or rec.get("fileName") or "").strip()
+    size = rec.get("size") if isinstance(rec.get("size"), (int, float)) else 0
+    # 缩略图两条路：
+    #   thumbUrl —— 记录里带 thumbnailUniqueId 时走同源 /preview，实测 14KB/320px 真图；
+    #   thumb    —— thumbnail 字段是裸 base64（minithumbnail 级，约 40px，放大很糊），
+    #               只作 /preview 失败时的兜底（前端 onerror 切换）。
+    thumb = ""
+    raw_thumb = rec.get("thumbnail")
+    if isinstance(raw_thumb, str) and raw_thumb and len(raw_thumb) <= 60000:
+        thumb = raw_thumb if raw_thumb.startswith("data:") else "data:image/jpeg;base64," + raw_thumb
+    tg = int(rec.get("telegramId") or tg_id or 0)
+    tuid = str(rec.get("thumbnailUniqueId") or "").strip()
+    thumb_url = ("/preview/%s/%s?chat=%s&msg=%s" % (tg, tuid, chat_id, mid)) if (tuid and tg) else ""
+    mime = str(rec.get("mimeType") or "")
+    rtype = str(rec.get("type") or "")
+    return {
+        "telegramId": tg,
+        "chatId": chat_id,
+        "messageId": mid,
+        "fileId": fid,
+        "uniqueId": str(_pick_id(rec) or rec.get("uniqueId") or ""),
+        "filename": name,
+        "size": int(size),
+        "sizeText": _fmt_size(size) if size else "",
+        "mimeType": mime,
+        "type": rtype,
+        "isVideo": bool(rtype == "video" or mime.lower().startswith("video/")),
+        "thumb": thumb,
+        "thumbUrl": thumb_url,
+        "link": link,
+    }
+
+
+async def _resolve_link_candidates(link: str, tg_id: Any = None,
+                                   timeout: float = 90.0) -> Dict[str, Any]:
+    """解析单个 t.me 链接 → {ok, link, files:[候选…], message}。"""
+    link = str(link or "").strip()
+    if not link:
+        return {"ok": False, "link": link, "files": [], "message": "空链接"}
+    key = "%s|%s" % (tg_id or "", link)
+    hit = _link_resolve_get(key)
+    if hit is not None:
+        return hit
+    try:
+        sources = await chat_sources()
+    except Exception as e:  # noqa: BLE001
+        log.warning("link resolve: chat_sources 失败: %s", e)
+        return {"ok": False, "link": link, "files": [], "message": "后端不可达，请稍后再试"}
+    if not sources:
+        return {"ok": False, "link": link, "files": [], "message": "尚未绑定 Telegram 账号，请先完成 TG 登录"}
+    # 优先当前浏览账号，失败再换其它账号（链接归属哪个账号未知）
+    ordered = [s for s in sources if str(s.get("telegramId")) == str(tg_id)]
+    ordered += [s for s in sources if str(s.get("telegramId")) != str(tg_id)]
+    message = ""
+    tried: set = set()
+    for s in ordered:
+        tid = s.get("telegramId")
+        if tid is None or str(tid) in tried:
+            continue
+        tried.add(str(tid))
+        try:
+            recs = await BACKEND.resolve_link(tid, link, timeout=timeout)
+        except Exception as e:  # noqa: BLE001
+            tn = type(e).__name__
+            message = ("解析超时：首次解析要现取频道消息（约 20~30 秒），请再点一次"
+                       if "Timeout" in tn else "解析失败：%s" % (str(e) or tn))
+            log.warning("link resolve(%s) 账号 %s 失败: %s: %s", link, tid, tn, e)
+            continue
+        files: List[Dict[str, Any]] = []
+        seen_mid: set = set()
+        for rec in recs or []:
+            cand = _link_rec_candidate(rec, tid, link)
+            if not cand or cand["messageId"] in seen_mid:
+                continue
+            seen_mid.add(cand["messageId"])
+            files.append(cand)
+        if files:
+            out = {"ok": True, "link": link, "files": files, "message": ""}
+            _link_resolve_put(key, out)
+            return out
+        message = "这条链接里没有可下载的文件"
+    return {"ok": False, "link": link, "files": [], "message": message or "链接解析不到可下载的文件"}
+
+
+_LINK_THUMB_BATCH_MAX = 24
+# 一条链接最多回几张图：卡片缩略图区是 16:10，2x2 已经是可读上限，
+# 更多的视频只在「解析」弹窗里列（用户 m02245）。
+_LINK_THUMB_ITEMS_MAX = 4
+
+
+def _link_thumb_item(cand: Dict[str, Any]) -> Dict[str, Any]:
+    """候选文件 → 卡片九宫格里的一格（优先同源 /preview 真图，base64 兜底）。"""
+    src = cand.get("thumbUrl") or cand.get("thumb") or ""
+    return {
+        "src": src,
+        "fb": cand.get("thumb") or "",
+        "filename": cand.get("filename") or "",
+        "sizeText": cand.get("sizeText") or "",
+    }
+
+
+async def _resolve_link_thumbs(links, tg_id: Any = None,
+                               limit: int = _LINK_THUMB_BATCH_MAX,
+                               concurrency: int = 4,
+                               timeout: float = 25.0) -> Dict[str, Any]:
+    """一屏链接卡片的缩略图打包（前端一次请求拿整页画面）。
+
+    链接消息本身没有视频帧：t.me 链接的 webPage 预览要么缺失、要么只有 40px
+    minithumbnail，真图必须解析目标消息才有 thumbnailUniqueId。所以这里把整页
+    链接一次性提交解析：并发 4、复用 _resolve_link_candidates 的 10 分钟缓存，
+    返回 {link: {src, fb, items[], count, …}} —— 前端拿到后立刻铺到所有卡片，
+    不必先点「解析」（用户 m02140）；items 是这条链接里的每个视频各一张，
+    相册链接就在卡片里铺成九宫格（用户 m02245）。
+    单条超时/失败只影响自己那条，不阻断整批；超时压到 25 秒，避免预取请求挂住。
+    """
+    clean: List[str] = []
+    for item in links if isinstance(links, (list, tuple)) else []:
+        u = str(item or "").strip()
+        if u and u not in clean:
+            clean.append(u)
+    try:
+        cap = max(1, int(limit))
+    except (TypeError, ValueError):
+        cap = _LINK_THUMB_BATCH_MAX
+    clean = clean[:cap]
+    if not clean:
+        return {"ok": False, "thumbs": {}, "count": 0,
+                "message": "没有可解析的链接"}
+
+    sem = asyncio.Semaphore(max(1, int(concurrency or 1)))
+
+    async def _one(u: str):
+        async with sem:
+            try:
+                return await _resolve_link_candidates(u, tg_id=tg_id, timeout=timeout)
+            except Exception as e:  # noqa: BLE001
+                log.warning("link thumbs(%s) 失败: %s: %s", u, type(e).__name__, e)
+                return {"ok": False, "link": u, "files": [], "message": ""}
+
+    results = await asyncio.gather(*[_one(u) for u in clean])
+    thumbs: Dict[str, Any] = {}
+    hits = 0
+    for link, res in zip(clean, results):
+        files = (res or {}).get("files") or []
+        if not files:
+            continue
+        items = [_link_thumb_item(f) for f in files[:_LINK_THUMB_ITEMS_MAX]]
+        items = [it for it in items if it["src"]]
+        if not items:
+            continue
+        hits += 1
+        first = files[0]
+        thumbs[link] = {
+            # src/fb 保留单图口径（老前端/老缓存直接可用）；
+            # items 是整组画面：一条链接含 2 条视频就回 2 张（用户 m02245）。
+            "src": items[0]["src"],
+            "fb": items[0]["fb"],
+            "items": items,
+            "count": len(files),
+            "filename": first.get("filename") or "",
+            "sizeText": first.get("sizeText") or "",
+            "isVideo": bool(first.get("isVideo")),
+        }
+    return {"ok": bool(thumbs), "thumbs": thumbs, "count": hits, "total": len(clean),
+            "message": "" if thumbs else "这几个链接暂时解析不到画面"}
+
+
 async def _chat_sources(force: bool = False) -> List[Dict[str, Any]]:
     sources: List[Dict[str, Any]] = []
     try:
@@ -340,6 +794,18 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         is_archiving = bool(arch_job and arch_job.get("state") in ("queued", "uploading"))
         cloud_path = str(arch_job.get("remote_path") or "") if arch_job else ""
         cloud_drive = (cloud_path.strip("/").split("/")[0] if "/" in cloud_path.strip("/") else "默认网盘") if cloud_path else ""
+        # 用户 m03284：云端改名后浏览卡片的名字要跟着走。
+        # _human_name 只看 Telegram 侧（备注 / 原始文件名 / caption），拿不到云端新名；
+        # 归档记录的 filename 由 POST /library/cloud/rename 回写，所以已归档行以它为准。
+        # 云端路径末段才是"云端现在叫什么"的唯一权威事实：改名接口即便因为
+        # 归档记录 filename 与云端 basename 不一致而不回写 filename，这里也不会
+        # 显示旧名（用户 m03284 要的就是"改名后浏览下载同步到 openlist"）。
+        cloud_name = posixpath.basename(cloud_path) if cloud_path else ""
+        if is_archived:
+            _cloud_shown = cloud_name or str(arch_job.get("filename") or "").strip()
+            if _cloud_shown:
+                name = _cloud_shown
+                ext = _cloud_shown.rsplit(".", 1)[-1][:4] if "." in _cloud_shown else ext
         openlist_url = _openlist_direct_url(cloud_path) if cloud_path else ""
         arch_ts = (arch_job.get("archived_at") or arch_job.get("created_at") or 0.0) if arch_job else 0.0
         archived_date = _fmt_time(arch_ts) if arch_ts else ""
@@ -367,6 +833,7 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "is_archiving": is_archiving,
             "cloud_path": cloud_path,
             "cloud_drive": cloud_drive,
+            "cloud_name": cloud_name,
             "openlist_url": openlist_url,
             "archived_date": archived_date,
             "is_downloaded": is_downloaded,
@@ -375,14 +842,18 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return rows
 
 
-async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "document",
+async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
                         cursor: int = 0, limit: int = 30, hide_archived: bool = False) -> tuple:
     if not tg_id or not chat_id:
         return [], 0, 0, {"collapsed": 0, "loaded": 0}
+    if type_ not in {t for t, _ in _BROWSE_TYPES}:
+        type_ = "media"
+    # 「链接」不是文件类型：产品端没有对应记录，必须改走 TDLib 消息历史。
+    # 提前分派还能省掉下面的归档索引快照（链接页不需要归档状态）。
+    if type_ == "link":
+        return await _browse_links(tg_id, chat_id, cursor, limit)
     # 一次性归档索引：补页循环里逐文件查归档表（hide_archived 时）
     _ai = _archive_index_snapshot()
-    if type_ not in {t for t, _ in _BROWSE_TYPES}:
-        type_ = "document"
     params: Dict[str, Any] = {"type": type_, "limit": limit}
     if cursor:
         params["fromMessageId"] = cursor
@@ -458,7 +929,7 @@ async def prewarm_browse_cache() -> None:
             if tree and tree[0].get("chats"):
                 tg = str(tree[0]["telegramId"])
                 ch = str(tree[0]["chats"][0]["chatId"])
-                for t in ("document", "video"):
+                for t in ("media", "link"):
                     await _browse_files(tg, ch, t, 0, hide_archived=False)
         except asyncio.CancelledError:
             break

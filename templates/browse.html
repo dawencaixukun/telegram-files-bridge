@@ -90,7 +90,13 @@
         </div>
       </div>
       <div class="thumb-grid" id="browse-rows">
-        {% include "partials/_browse_files.html" %}
+        {# 「链接」不是文件：数据来自 TDLib 消息历史，行结构与文件卡片不同，
+           用独立片段渲染（同一 /partials/browse-files 端点内按 type 分派）。 #}
+        {% if sel_type == 'link' %}
+          {% include "partials/_browse_links.html" %}
+        {% else %}
+          {% include "partials/_browse_files.html" %}
+        {% endif %}
       </div>
     </div>
   </section>
@@ -192,7 +198,7 @@
     var s = window.__BROWSE_STATE || {};
     var url = '/partials/browse-files?tg=' + encodeURIComponent(s.tg || '')
             + '&chat=' + encodeURIComponent(s.chat || '')
-            + '&type=' + encodeURIComponent(s.type || 'document')
+            + '&type=' + encodeURIComponent(s.type || 'media')
             + '&cursor=0'
             + '&hide_archived=' + (s.hideArchived ? '1' : '0');
     if (window.htmx) htmx.ajax('GET', url, { target: '#browse-rows', swap: 'innerHTML' });
@@ -864,6 +870,12 @@
     });
   };
   window.__browseDownloadSelected = function () {
+    /* 「链接」页的卡片没有 fileId：不能走 /browse/download，
+       改走 /browse/link-download（服务端 GetMessageLinkInfo 两跳解析）。 */
+    if (window.__BROWSE_STATE && window.__BROWSE_STATE.type === 'link') {
+      window.__browseLinkDownloadSelected();
+      return;
+    }
     var checked = document.querySelectorAll('.browse-check:checked').length;
     var files = window.__browseChecked();
     if (!files.length) { window.__toast('请先勾选文件', 'error'); return; }
@@ -887,6 +899,344 @@
       messageId: card.dataset.msg, fileId: card.dataset.file,
       uniqueId: card.dataset.uid || ''
     }], '已强制提交 1 个下载任务', true);
+  };
+
+  /* ---- 链接页（type=link）----
+     链接卡片来自 TDLib 消息历史，只有链接文本没有 fileId，因此不能复用
+     /browse/download；改走 /browse/link-download，由服务端解析成文件记录后
+     再入队（查重与节流都在服务端，前端不做判断）。 */
+  window.__browseLinkParse = function (card) {
+    if (!card) return [];
+    try {
+      var arr = JSON.parse(card.dataset.links || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  };
+  window.__browseLinkMark = function (cards) {
+    (cards || []).forEach(function (card) {
+      if (!card) return;
+      card.classList.add('done', 'is-downloaded');
+      var badge = card.querySelector('.t-badge');
+      if (badge) badge.innerHTML = '<span class="badge accent">下载中</span>';
+      var foot = card.querySelector('.t-foot');
+      if (foot) {
+        foot.innerHTML = '<button type="button" class="cap-btn" disabled title="已加入下载队列，进度见任务队列页">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
+          '<use href="#ic-check"/></svg><span>已提交</span></button>';
+      }
+    });
+  };
+  /* 缩略图回填 —— 一条链接里有几个视频就铺几张（用户 m02245）。
+     t.me 相册/图集的候选里每个视频都带 thumbnailUniqueId，后端 /browse/link-thumbs
+     按链接回整组 items：2 个并排、3 个并排、4 个铺 2x2，超过 4 个只铺前 4 格并标 +N
+     （其余在「解析」弹窗里挑）。单条视频仍是原来那张整帧图。 */
+  window.__browseLinkThumbItems = function (files, cap) {
+    files = files || [];
+    cap = cap || 4;
+    var out = [], seen = {};
+    for (var i = 0; i < files.length && out.length < cap; i++) {
+      var f = files[i];
+      if (!f) continue;
+      var src = f.thumbUrl || f.thumb || '';
+      if (!src || seen[src]) continue;
+      seen[src] = 1;
+      out.push({ src: src, fb: f.thumb || '' });
+    }
+    return out;
+  };
+  window.__browseLinkCacheItems = function (entry) {
+    if (!entry) return [];
+    if (entry.items && entry.items.length) return entry.items;
+    return entry.src ? [{ src: entry.src, fb: entry.fb || '' }] : [];
+  };
+  window.__browseLinkFillThumbs = function (card, items, total) {
+    if (!card || !items || !items.length) return false;
+    var box = card.querySelector('.t-img');
+    if (!box) return false;
+    var n = items.length;
+    var cur = box.querySelector('.lk-mosaic');
+    var curN = cur ? (parseInt(cur.getAttribute('data-n'), 10) || 0)
+                   : (box.querySelector('img.t-bg.lk-thumb') ? 1 : 0);
+    if (curN === n) { card.classList.add('lk-has-thumb'); return false; }
+    if (cur) cur.remove();
+    var old = box.querySelector('img.t-bg.lk-thumb');
+    if (old) old.remove();
+    var host;
+    if (n === 1) {
+      var one = items[0];
+      host = document.createElement('img');
+      host.className = 't-bg lk-thumb';
+      host.alt = '';
+      host.decoding = 'async';
+      host.onerror = function () {
+        if (one.fb && host.src !== one.fb) { host.onerror = null; host.src = one.fb; }
+      };
+      host.src = one.src || one.fb;
+    } else {
+      host = document.createElement('div');
+      host.className = 'lk-mosaic lk-n' + Math.min(n, 4);
+      host.setAttribute('data-n', String(n));
+      items.forEach(function (it) {
+        var cell = document.createElement('img');
+        cell.className = 'lk-cell';
+        cell.alt = '';
+        cell.decoding = 'async';
+        cell.onerror = function () {
+          if (it.fb && cell.src !== it.fb) { cell.onerror = null; cell.src = it.fb; }
+        };
+        cell.src = it.src || it.fb;
+        host.appendChild(cell);
+      });
+      if (total && total > n) {
+        var more = document.createElement('span');
+        more.className = 'lk-more';
+        more.textContent = '+' + (total - n);
+        host.appendChild(more);
+      }
+    }
+    box.insertBefore(host, box.firstChild);
+    card.classList.add('lk-has-thumb');
+    return true;
+  };
+  /* 单图兼容入口：老调用点/预览页只给一张 src。 */
+  window.__browseLinkFillThumb = function (card, thumb, fallback) {
+    var src = thumb || fallback || '';
+    if (!card || !src) return false;
+    return window.__browseLinkFillThumbs(card, [{ src: src, fb: fallback || '' }], 0);
+  };
+  /* 从解析结果的候选里挑「主图 + 兜底图」（保留旧接口）。 */
+  window.__browseLinkThumbOf = function (files) {
+    var items = window.__browseLinkThumbItems(files, 1);
+    return items.length ? items[0] : null;
+  };
+  window.__browseLinkResolve = function (btn) {
+    var card = btn && btn.closest ? btn.closest('.browse-link-card') : null;
+    if (!card) return;
+    var links = window.__browseLinkParse(card);
+    if (!links.length) {
+      window.__toast('这条消息里没有可解析的链接', 'error', '只有 t.me 链接能直接解析下载，其它站点请点「打开」');
+      return;
+    }
+    window.__browseLinkResolveLinks(links, [card], btn);
+  };
+  /* 解析 + 分流：
+     - 0 个文件：报错（服务端已把超时/解析失败翻成中文）；
+     - 1 个文件：直接入队（用户要求「单条默认解析就下载」）；
+     - 多个文件：弹选择器（相册/图集一条链接含多条视频）。 */
+  window.__browseLinkResolveLinks = function (links, cards, btn) {
+    var oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner" style="margin-right:6px;"></span><span>解析中…</span>';
+    }
+    function restore() { if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; } }
+    window.__toast('正在解析链接', 'info', '首次解析要现取频道消息，最长约 30 秒，请稍候');
+    var tg = (window.__BROWSE_STATE && window.__BROWSE_STATE.tg) || '';
+    /* 链接后写的文字 = 想要的文件名（用户 m02318）：从卡片 data-note 带上去 */
+    var notes = {};
+    (cards || []).forEach(function (c) {
+      if (!c) return;
+      var n = c.dataset.note || '';
+      if (!n) return;
+      window.__browseLinkParse(c).forEach(function (u) { if (!notes[u]) notes[u] = n; });
+    });
+    fetch('/browse/link-resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+      body: JSON.stringify({ links: links, tg: tg, notes: notes })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      restore();
+      var files = (d && d.files) || [];
+      if (!d || !d.ok || !files.length) {
+        window.__toast('解析失败', 'error', (d && d.message) || '这条链接里没有可下载的文件');
+        return;
+      }
+      // 缩略图按 link 归属回填到对应卡片
+      (d.links || []).forEach(function (res) {
+        var items = window.__browseLinkThumbItems(res.files);
+        if (!items.length) return;
+        (cards || []).forEach(function (c) {
+          if (!c) return;
+          if (window.__browseLinkParse(c).indexOf(res.link) !== -1) {
+            window.__browseLinkFillThumbs(c, items, (res.files || []).length);
+          }
+        });
+      });
+      if (files.length === 1) {
+        window.__browsePost(files, '已提交 1 个下载任务');
+        window.__browseLinkMark(cards || []);
+        return;
+      }
+      window.__browseLinkPicker(files, cards || []);
+    }).catch(function (e) {
+      restore();
+      window.__toast('解析失败', 'error', '网络错误：' + e);
+    });
+  };
+  /* 多文件选择器：勾选要下载的条目（默认全选），确认后走 /browse/download。 */
+  window.__browseLinkPicker = function (files, cards) {
+    var prev = document.getElementById('lkPicker');
+    if (prev) prev.remove();
+    var rows = files.map(function (f, i) {
+      var tSrc = f.thumbUrl || f.thumb || '';
+      var thumb = tSrc
+        ? '<img class="lk-thumb" src="' + tSrc + '" alt=""' +
+          (f.thumb && f.thumb !== tSrc ? ' onerror="this.onerror=null;this.src=\'' + f.thumb + '\'"' : '') + '>'
+        : '<span class="lk-thumb lk-thumb-empty">' + (f.isVideo ? '视频' : '文件') + '</span>';
+      var meta = (f.sizeText || '—') + (f.isVideo ? ' · 视频' : '');
+      // 已下过/已归档的条目先标出来，别让用户以为漏下了又点一遍
+      var dupTag = f.dupType
+        ? '<span class="lk-dup ' + (f.dupType === 'history' ? 'hist' : (f.dupType === 'task' ? 'task' : 'cloud')) +
+          '">' + (f.dupLabel || '已下载') + '</span>'
+        : '';
+      return '<label class="lk-row">' +
+        '<input type="checkbox" class="check lk-pick" value="' + i + '" checked>' +
+        thumb +
+        '<span class="lk-info">' +
+          '<span class="lk-name">' + (f.displayName || f.filename || ('消息 ' + f.messageId)) + dupTag + '</span>' +
+          '<span class="lk-meta">' + meta + '</span>' +
+        '</span>' +
+      '</label>';
+    }).join('');
+    var mask = document.createElement('div');
+    mask.id = 'lkPicker';
+    mask.className = 'lk-mask';
+    mask.innerHTML =
+      '<div class="lk-dialog" role="dialog" aria-label="选择要下载的视频">' +
+        '<div class="lk-head"><strong>这条链接里有 ' + files.length + ' 个文件</strong>' +
+          '<button type="button" class="lk-x" aria-label="关闭">×</button></div>' +
+        '<div class="lk-sub">勾选要下载的条目（可全选），确认后加入下载队列</div>' +
+        '<div class="lk-list">' + rows + '</div>' +
+        '<div class="lk-foot">' +
+          '<button type="button" class="btn sm ghost lk-all">全选 / 反选</button>' +
+          '<span style="flex:1"></span>' +
+          '<button type="button" class="btn sm ghost lk-cancel">取消</button>' +
+          '<button type="button" class="btn sm primary lk-ok">下载所选</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(mask);
+    function close() { mask.remove(); }
+    mask.addEventListener('click', function (e) { if (e.target === mask) close(); });
+    mask.querySelector('.lk-x').addEventListener('click', close);
+    mask.querySelector('.lk-cancel').addEventListener('click', close);
+    mask.querySelector('.lk-all').addEventListener('click', function () {
+      var boxes = mask.querySelectorAll('.lk-pick');
+      var allOn = Array.prototype.every.call(boxes, function (b) { return b.checked; });
+      Array.prototype.forEach.call(boxes, function (b) { b.checked = !allOn; });
+    });
+    mask.querySelector('.lk-ok').addEventListener('click', function () {
+      var picked = [];
+      mask.querySelectorAll('.lk-pick:checked').forEach(function (b) {
+        var f = files[parseInt(b.value, 10)];
+        if (f) picked.push(f);
+      });
+      if (!picked.length) { window.__toast('请先勾选要下载的条目', 'error'); return; }
+      close();
+      window.__browsePost(picked, '已提交 ' + picked.length + ' 个下载任务');
+      window.__browseLinkMark(cards || []);
+    });
+  };
+  /* 兼容旧按钮名（模板/预览页可能还叫 __browseLinkDownload）。 */
+  window.__browseLinkDownload = window.__browseLinkResolve;
+  window.__browseLinkDownloadSelected = function () {
+    var links = [], cards = [];
+    document.querySelectorAll('.browse-link-card').forEach(function (card) {
+      var c = card.querySelector('.browse-check');
+      if (!c || !c.checked) return;
+      window.__browseLinkParse(card).forEach(function (u) {
+        if (links.indexOf(u) === -1) links.push(u);
+      });
+      cards.push(card);
+    });
+    if (!cards.length) { window.__toast('请先勾选链接消息', 'error'); return; }
+    if (!links.length) {
+      window.__toast('选中的消息没有可解析的链接', 'error', '只有 t.me 链接能直接解析下载，其它站点请点「打开」');
+      return;
+    }
+    window.__browseLinkResolveLinks(links.slice(0, 6), cards, null);
+  };
+  /* 缩略图预取：不点「解析」也要有画面。
+     整页链接卡片一次打包请求 —— /browse/link-thumbs 回一张
+     {link: {src, fb}} 的映射（相当于一张「精灵表」），前端据此把所有卡片
+     一次性铺满；服务端并发解析、结果缓存 10 分钟，翻页/重渲染不再回 TDLib。
+     解析不出来的保留占位，隔 5 秒再试一轮，最多两轮，避免反复打后端。 */
+  (function () {
+    var cache = window.__browseLinkThumbs = window.__browseLinkThumbs || {};
+    var tries = {}, inflight = {}, timer = null;
+
+    function allCards() {
+      return [].slice.call(document.querySelectorAll('.browse-link-card'));
+    }
+    function linkOf(card) {
+      var ls = window.__browseLinkParse(card);
+      return ls.length ? ls[0] : '';
+    }
+    function schedule(ms) {
+      if (timer) return;
+      timer = setTimeout(scan, ms == null ? 400 : ms);
+    }
+    function paint() {
+      allCards().forEach(function (card) {
+        if (card.classList.contains('lk-has-thumb')) return;
+        var link = linkOf(card);
+        if (link && cache[link]) window.__browseLinkFillThumbs(card, window.__browseLinkCacheItems(cache[link]), cache[link].count);
+      });
+    }
+    function scan() {
+      timer = null;
+      if (!window.__BROWSE_STATE || window.__BROWSE_STATE.type !== 'link') return;
+      paint();
+      var want = [], seen = {};
+      allCards().forEach(function (card) {
+        if (card.classList.contains('lk-has-thumb')) return;
+        var link = linkOf(card);
+        if (!link) return;
+        if (cache[link]) return;
+        if (inflight[link] || seen[link] || (tries[link] || 0) >= 2) return;
+        seen[link] = 1;
+        want.push(link);
+      });
+      if (!want.length) return;
+      want = want.slice(0, 24);
+      want.forEach(function (l) { inflight[l] = 1; tries[l] = (tries[l] || 0) + 1; });
+      var tg = (window.__BROWSE_STATE && window.__BROWSE_STATE.tg) || '';
+      fetch('/browse/link-thumbs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+        body: JSON.stringify({ links: want, tg: tg })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        var got = (d && d.thumbs) || {};
+        Object.keys(got).forEach(function (l) { cache[l] = got[l]; });
+        want.forEach(function (l) { delete inflight[l]; });
+        paint();
+        var left = allCards().some(function (c) {
+          if (c.classList.contains('lk-has-thumb')) return false;
+          var l = linkOf(c);
+          return !!l && !cache[l] && (tries[l] || 0) < 2;
+        });
+        if (left) schedule(5000);
+      }).catch(function () {
+        want.forEach(function (l) { delete inflight[l]; });
+        schedule(6000);
+      });
+    }
+    window.__browseLinkPrefetchThumbs = scan;
+    window.__browseLinkThumbSchedule = schedule;
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () { schedule(300); });
+    } else {
+      schedule(300);
+    }
+    document.addEventListener('htmx:afterSwap', function () { schedule(500); });
+    window.addEventListener('browse-count', function () { schedule(600); });
+  })();
+  window.__browseLinkOpen = function (btn) {
+    var card = btn && btn.closest ? btn.closest('.browse-link-card') : null;
+    if (!card) return;
+    var links = window.__browseLinkParse(card);
+    var url = links[0] || card.dataset.primary || '';
+    if (!url) { window.__toast('这条消息没有可用链接', 'error'); return; }
+    window.open(url, '_blank', 'noopener');
   };
 
   /* ---- 滚动到底部自动加载下一页 ----

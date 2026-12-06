@@ -1,0 +1,78 @@
+{# _browse_links.html — /browse「链接」筛选的卡片片段（链接消息，不是文件记录）。
+   数据来自 services/browse_service.py _browse_links：TDLib GetChatHistory
+   → 正则抽链接 → 一行一条消息。用法与 _browse_files.html 完全一致：
+   首屏 include、「加载更多」outerHTML 换游标块、切聊天/类型整格重铺。 #}
+{% for l in browse_rows %}
+<div class="thumb browse-card browse-link-card"
+     data-tg="{{ l.telegramId }}" data-chat="{{ l.chatId }}" data-msg="{{ l.messageId }}"
+     data-links='{{ l.links | tojson }}'
+     data-primary="{{ l.primary }}"
+     data-note="{{ l.note }}"
+     data-downloadable="{{ '1' if l.downloadable else '0' }}"
+     onclick="window.__browseCardClick(event, this)">
+  <div class="t-img">
+    {% if l.thumb %}
+    {# 链接预览缩略图（TDLib webPage.minithumbnail，40px 级 base64）：有就先铺画面 #}
+    <img class="t-bg" src="data:image/jpeg;base64,{{ l.thumb }}" alt="" aria-hidden="true" decoding="async">
+    <img class="t-fg" src="data:image/jpeg;base64,{{ l.thumb }}" alt="{{ l.title }}" decoding="async">
+    {% else %}
+    {# 没有预览图：用站点域名当「画面」，比一个纯图标可辨识 #}
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><use href="#ic-globe"/></svg>
+    <span class="t-ext">{{ l.site or l.host }}</span>
+    {% endif %}
+    <label class="card-check" title="选择" onclick="event.stopPropagation()">
+      <input type="checkbox" class="check browse-check" aria-label="选择链接消息 {{ l.messageId }}">
+    </label>
+    <span class="t-badge">
+      {% if l.note %}<span class="badge ok" title="下载后就用这个名字">备注命名</span>{% endif %}
+      {% if l.downloadable %}<span class="badge accent">{{ l.count }} 条链接</span>
+      {% else %}<span class="badge">仅展示</span>{% endif %}
+    </span>
+  </div>
+  <div class="t-body">
+    {# 链接后的文字就是用户起的名字，卡片名优先显示它，链接本身退到 tooltip #}
+    <div class="t-name" title="{{ l.text or l.title }}">{{ l.note or l.title }}</div>
+    {% if l.desc %}<div class="lk-desc">{{ l.desc }}</div>{% endif %}
+    <div class="t-meta">
+      <span class="badge">{{ l.site or l.host }}</span>
+      <span class="tnum">{{ l.date_str }}</span>
+    </div>
+    <div class="t-foot">
+      {% if l.downloadable %}
+      {# 「解析」先问后端要候选：单条直接下，多条弹窗让用户挑（相册/图集） #}
+      <button type="button" class="cap-btn cap-dl" title="解析链接里的视频（多于一个会弹窗让你挑）"
+              onclick="event.stopPropagation(); window.__browseLinkResolve(this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-download"/></svg><span>解析</span>
+      </button>
+      {% endif %}
+      <button type="button" class="cap-btn" title="在浏览器打开原链接"
+              onclick="event.stopPropagation(); window.__browseLinkOpen(this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-external"/></svg><span>打开</span>
+      </button>
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% if browse_cursor %}
+{# 滚动到底部自动加载下一页（IntersectionObserver 见 browse.html）。 #}
+<div class="browse-more" id="browse-more-row" data-cursor="{{ browse_cursor }}">
+  <button type="button" class="btn sm ghost" id="browseMoreBtn"
+          hx-get="/partials/browse-files?tg={{ sel_tg }}&amp;chat={{ sel_chat }}&amp;type=link&amp;cursor={{ browse_cursor }}&amp;hide_archived=0"
+          hx-target="#browse-more-row" hx-swap="outerHTML">
+    <span class="spinner" id="browseMoreSpin" style="display:none;margin-right:6px;"></span>
+    加载更多（已列 <span class="tnum">{{ browse_loaded | default(browse_rows | length) }}</span> 条链接消息）
+  </button>
+</div>
+{% endif %}
+{% if not browse_rows and not browse_cursor %}
+<div class="browse-more">
+  <div class="empty" style="padding:var(--space-8) var(--space-5);">
+    <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-globe"/></svg></div>
+    <h3>没有带链接的消息</h3>
+    <p>这个会话里没有含链接的文本消息。链接消息不进文件索引，所以要发在这个会话里才会出现在这里。</p>
+  </div>
+</div>
+{% endif %}
+<script>
+  window.dispatchEvent(new CustomEvent('browse-count', { detail: {{ browse_count | tojson }} }));
+</script>
