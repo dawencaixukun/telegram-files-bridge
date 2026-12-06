@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="readme-assets/logo.png" width="120" height="120" alt="TG 归档台">
+</p>
+
+<p align="center">
   <strong style="font-size:28px">TG 归档台 · telegram-files-bridge</strong><br>
   把 Telegram 的频道媒体，变成你自己的私人在线影院
 </p>

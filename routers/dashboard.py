@@ -5,8 +5,9 @@ routers/dashboard.py — 表现层路由模块：仪表盘主页与健康探针
 """
 from core import *
 from services import *
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+import os
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse
 
 
 
@@ -16,6 +17,21 @@ router = APIRouter()
 async def dashboard(request: Request):
     ctx = await _ctx(request, "dashboard", "dashboard")
     return templates.TemplateResponse("dashboard.html", ctx)
+
+
+@router.get("/favicon.ico")
+async def favicon():
+    """根路径图标。
+
+    head 里引用的是 /static/favicon.ico（带内容哈希版本戳），但浏览器与部分
+    抓取器仍会直接探根路径。这条路由与 PUBLIC_PATHS 里的 "/favicon.ico" 配套，
+    否则未登录状态下会被门禁 302 到 /login，图标退化成默认地球。
+    """
+    path = os.path.join(STATIC_DIR, "favicon.ico")
+    if not os.path.isfile(path):
+        return Response(status_code=404)
+    return FileResponse(path, media_type="image/x-icon",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/health")

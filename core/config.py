@@ -110,7 +110,9 @@ PORTAL_TTL = 7 * 24 * 3600  # 7 天
 # 所以必须绕过 portal cookie 门禁 —— 否则发给别人、挂 CDN、给机器人用都会 401。
 # /mcp 同理：AI 客户端用独立的 X-MCP-Token 鉴权，不共享浏览器会话。
 PUBLIC_PREFIXES = ("/static/", "/m/")
-PUBLIC_PATHS = {"/login", "/init", "/health", "/mcp"}
+# /favicon.ico 必须公开：浏览器（含 RSS 阅读器、链接预览抓取）会不问页面
+# 直接探根路径，命中登录门禁就成了 302 → 标签页显示成默认地球图标。
+PUBLIC_PATHS = {"/login", "/init", "/health", "/mcp", "/favicon.ico"}
 
 def _ws_url() -> str:
     base = TG_API_URL

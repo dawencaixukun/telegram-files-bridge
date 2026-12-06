@@ -28,6 +28,10 @@
      绝不要改回手写固定字符串：改了 CSS/JS 但忘了改版本号，浏览器会一直用
      max-age=86400 的旧缓存，用户刷新也看不到改动（历史缺陷）。 #}
   {% set _v = asset_v() %}
+  {# 站点图标：与 README 顶部 logo 同源（3D 纸飞机图标）。
+     ico 是给标签页/书签的多尺寸位图，png 给 iOS 主屏与 PWA。 #}
+  <link rel="icon" href="/static/favicon.ico?v={{ _v.favicon_ico }}" sizes="16x16 32x32 48x48 64x64 128x128">
+  <link rel="apple-touch-icon" href="/static/favicon.png?v={{ _v.favicon_png }}">
   <link rel="stylesheet" href="/static/css/tokens.css?v={{ _v.tokens_css }}">
   <link rel="stylesheet" href="/static/css/main.css?v={{ _v.main_css }}">
   {# skin.css 是「暗房」皮肤层：加载在 main.css 之后，只做覆盖，不改布局逻辑 #}

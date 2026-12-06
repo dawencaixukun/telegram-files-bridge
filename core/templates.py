@@ -69,6 +69,9 @@ def _asset_versions() -> Dict[str, str]:
         "skin_css": _asset_version("css/skin.css"),
         "app_js": _asset_version("js/app.js"),
         "ui_confirm_js": _asset_version("js/ui_confirm.js"),
+        # 图标同样带内容哈希：换了 favicon.ico 不换文件名也不会被浏览器旧图钉住
+        "favicon_ico": _asset_version("favicon.ico"),
+        "favicon_png": _asset_version("favicon.png"),
     }
 
 
