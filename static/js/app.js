@@ -1093,6 +1093,55 @@ window.__csrfToken = csrfToken;
     });
   };
 
+  /* ---- 本地落地文件改名：downloads/ 里的插件推送 / m3u8 成品 ---- */
+  /* TG 下载的任务文件不走这里：后端 FileRecord 里存着 file_name，单方面改
+     磁盘会让台账与后端错位，所以服务端也只认 local: 前缀的 uid。 */
+  window.__renameLocalFile = function (btn) {
+    var uid = btn.getAttribute('data-unique-id');
+    var filename = btn.getAttribute('data-filename') || '';
+    if (!uid) {
+      window.__toast('缺少文件 ID，无法改名', 'error');
+      return;
+    }
+    var ask = window.__uiPrompt
+      ? window.__uiPrompt({
+          title: '重命名本地文件',
+          label: '新文件名',
+          value: filename,
+          okText: '改名',
+          meta: [['当前文件', filename]],
+          hint: '只改下载目录里的文件名；不带后缀时自动保留原后缀。'
+        })
+      : Promise.resolve(window.prompt('新文件名', filename));
+    ask.then(function (newName) {
+      if (newName == null) return;                 // 取消
+      newName = String(newName || '').trim();
+      if (!newName || newName === filename) return;
+      btn.disabled = true;
+      postJSON('/library/local/rename', { uniqueId: uid, newName: newName })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          btn.disabled = false;
+          if (d && d.ok) {
+            if (d.changed === false) {
+              window.__toast('名字未变化', 'success', d.newName || newName);
+              return null;
+            }
+            window.__toast('已改名', 'success', filename + ' → ' + (d.newName || newName));
+            // uid 是「文件名哈希」，改名后旧 uid 立刻失效 —— 整段重拉最稳。
+            reloadLocalFiles();
+          } else {
+            window.__toast('改名失败', 'error', (d && d.message) || '后端返回错误');
+          }
+          return null;
+        })
+        .catch(function () {
+          btn.disabled = false;
+          window.__toast('改名失败', 'error', '网络错误');
+        });
+    });
+  };
+
   window.__bulkDeleteLocal = function () {
     var uids = getCheckedUniqueIds();
     if (!uids.length) {

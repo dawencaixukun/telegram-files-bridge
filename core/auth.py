@@ -282,7 +282,9 @@ async def portal_auth_gate(request: Request, call_next):
             or path.startswith("/alerts/") or path.startswith("/preview/")
             or path.startswith("/openlist/") or path.startswith("/archive/")
             or path.startswith("/api/")
-            or path.startswith("/library/local/delete") or path.startswith("/library/cloud/")
+            or path.startswith("/library/local/delete")
+            or path.startswith("/library/local/rename")
+            or path.startswith("/library/cloud/")
             or path in ("/tasks", "/auth/password", "/submit",
                         # 浏览页的 JSON 接口：客户端用 fetch().json() 消费，401 JSON 才是
                         # 可解析的契约；给 302 会返回登录页 HTML，调用方解析失败只能报
