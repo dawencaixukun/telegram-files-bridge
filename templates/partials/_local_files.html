@@ -86,6 +86,15 @@
                 data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
                 data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                 onclick="event.stopPropagation(); window.__openArchive(this)">{{ ab.label }}</button>
+        {% if f._orphan %}
+        <button type="button" class="btn sm" style="padding:6px 10px;"
+                title="重命名下载目录里的文件（插件推送 / m3u8 落地）"
+                aria-label="重命名 {{ f.filename }}"
+                data-local-rename-btn data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
+                onclick="event.stopPropagation(); window.__renameLocalFile(this)">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin:0;"><use href="#ic-edit"/></svg>
+        </button>
+        {% endif %}
         <button type="button" class="btn sm danger" style="padding:6px 10px;"
                 title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"
                 data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
@@ -146,6 +155,13 @@
                         data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
                         data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                         onclick="event.stopPropagation(); window.__openArchive(this)">{{ ab.label }}</button>
+                {% if f._orphan %}
+                <button type="button" class="btn sm"
+                        title="重命名下载目录里的文件（插件推送 / m3u8 落地）"
+                        aria-label="重命名 {{ f.filename }}"
+                        data-local-rename-btn data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
+                        onclick="event.stopPropagation(); window.__renameLocalFile(this)">改名</button>
+                {% endif %}
                 <button type="button" class="btn sm danger"
                         title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"
                         data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"

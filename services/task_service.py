@@ -243,6 +243,45 @@ def _downloads_orphan_path(uid: str) -> str:
     return ""
 
 
+def _downloads_after_rename(old_path: str, new_path: str, new_name: str) -> None:
+    """落地文件改名后同步台账：归档 job 的 local_path、m3u8 任务的 output_path。
+
+    云端那一份不在这一步改名（那是「云端归档」页的改名路由），所以
+    remote_path / raw_filename 保持原样 —— 只有本地这份的路径变了。
+    不同步的话，归档对账会按旧路径找本地副本，判定成「本地已删除」。
+    """
+    old_abs = os.path.abspath(str(old_path or ""))
+    new_abs = os.path.abspath(str(new_path or ""))
+    if not old_abs or not new_abs:
+        return
+    touched = 0
+    for j in list(_ARCHIVE_JOBS.values()):
+        lp = str(j.get("local_path") or "")
+        if lp and os.path.abspath(lp) == old_abs:
+            j["local_path"] = new_abs
+            touched += 1
+    if touched:
+        try:
+            from services.archive_service import _archive_save
+            _archive_save()
+        except Exception as e:  # noqa: BLE001
+            log.warning("改名后回写归档台账失败: %s", e)
+    try:
+        from services import m3u8_service as _m3u8
+        save = getattr(_m3u8, "_m3u8_tasks_save", None)
+        dirty = False
+        for t in (getattr(_m3u8, "_M3U8_TASKS", {}) or {}).values():
+            op = str(t.get("output_path") or "")
+            if op and os.path.abspath(op) == old_abs:
+                t["output_path"] = new_abs
+                t["filename"] = new_name
+                dirty = True
+        if dirty and save:
+            save()
+    except Exception as e:  # noqa: BLE001
+        log.warning("改名后回写 m3u8 任务失败: %s", e)
+
+
 def _stable_task_id(unique_id: Any, index: int) -> int:
     if unique_id:
         h = hashlib.sha1(str(unique_id).encode()).hexdigest()[:12]

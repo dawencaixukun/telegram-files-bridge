@@ -371,6 +371,74 @@ async def library_local_delete(request: Request):
     }
 
 
+@router.post("/library/local/rename")
+@router.post("/api/local/rename")
+async def library_local_rename(request: Request):
+    """重命名本地落地文件（downloads/ 里的插件推送 / m3u8 成品）。
+
+    这些文件不在 Java 后端的 FileRecord 里，改名字没有第二条路：后端不认、
+    插件也不会回写，只能由这里直接改磁盘。约束与云端改名一致：只改最后
+    一段、禁路径分隔符与控制字符、不带后缀时沿用原后缀。
+
+    TG 下载的任务文件不在此列 —— 它们的路径由后端 FileRecord 推导，单方面
+    改磁盘会让后端与台账错位（表现为「提示本地已删除但磁盘还在」）。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "请求体不是合法 JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求体格式错误"}, status_code=400)
+
+    uid = str(body.get("uniqueId") or body.get("uid") or "").strip()
+    new_name = str(body.get("newName") or "").strip()
+    if not uid:
+        return JSONResponse({"ok": False, "message": "缺少文件 ID"}, status_code=400)
+    if not new_name:
+        return JSONResponse({"ok": False, "message": "请输入新文件名"}, status_code=400)
+    if "/" in new_name or "\\" in new_name or any(ord(ch) < 32 for ch in new_name):
+        return JSONResponse({"ok": False, "message": "新文件名不能包含路径分隔符或控制字符"}, status_code=400)
+    if new_name in (".", "..") or new_name.startswith("."):
+        return JSONResponse({"ok": False, "message": "新文件名不合法"}, status_code=400)
+
+    src = _downloads_orphan_path(uid)
+    if not src or not os.path.isfile(src):
+        return JSONResponse({"ok": False, "message": "只能重命名下载目录里的落地文件"}, status_code=404)
+
+    parent = os.path.dirname(src)
+    old_name = os.path.basename(src)
+    if new_name == old_name:
+        return {"ok": True, "changed": False, "newName": old_name, "message": "名字未变化"}
+    if not os.path.splitext(new_name)[1] and os.path.splitext(old_name)[1]:
+        new_name += os.path.splitext(old_name)[1]
+    if new_name == old_name:
+        return {"ok": True, "changed": False, "newName": old_name, "message": "名字未变化"}
+
+    dst = os.path.join(parent, new_name)
+    if os.path.exists(dst):
+        return JSONResponse(
+            {"ok": False, "message": f"下载目录已存在同名文件「{new_name}」，请换一个名字"},
+            status_code=409,
+        )
+    try:
+        os.rename(src, dst)
+    except OSError as e:  # noqa: BLE001
+        log.error("本地落地文件改名失败 (%s -> %s): %s", src, new_name, e)
+        return JSONResponse({"ok": False, "message": f"改名失败: {e}"}, status_code=500)
+
+    _downloads_scan_invalidate()
+    _downloads_after_rename(src, dst, new_name)
+    log.info("本地落地文件改名: %s -> %s", old_name, new_name)
+    return {
+        "ok": True,
+        "changed": True,
+        "newName": new_name,
+        "newPath": dst,
+        "message": f"已改名「{old_name}」→「{new_name}」",
+    }
+
+
+
 @router.post("/library/cloud/delete")
 @router.post("/archive/cloud/delete")
 async def library_cloud_delete(request: Request):
