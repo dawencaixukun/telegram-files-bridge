@@ -223,6 +223,8 @@ def _downloads_orphan_rows(known_paths: Optional[Any] = None) -> List[Dict[str, 
             "_mimeType": mime,
             "_size_bytes": it["size_bytes"],
             "_orphan": True,
+            # 能不能出缩略图：图片直出、视频抽帧（抽不出来前端降级成扩展名占位）
+            "_local_thumb": ftype in ("video", "photo"),
         })
     return out
 

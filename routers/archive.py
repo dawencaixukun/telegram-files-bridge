@@ -67,8 +67,16 @@ async def archive_start(request: Request):
     # 同批新任务进来时把 uid 直接塞进去 —— 因为下面唯一化只看「别的 uid」，
     # 若不带 uid 会导致同一批里第一个任务自己就与刚写入的占用冲突。
     path_owners: Dict[str, set] = _archive_path_owners()
+    # 下载目录（downloads/）里的落地文件没有后端 FileRecord，合成 uid 形如
+    # local:<sha1>。它们同样是「已下载完成的本地文件」，凭磁盘扫描结果就能归档，
+    # 后面的状态/路径/命名/唯一化流程与任务行完全共用一套。
+    orphan_by_uid: Dict[str, Dict[str, Any]] = {}
+    if any(u not in by_uid for u in uids):
+        for row in _downloads_orphan_rows():
+            orphan_by_uid[str(row.get("_unique_id") or "")] = row
+
     for uid in uids:
-        t = by_uid.get(uid)
+        t = by_uid.get(uid) or orphan_by_uid.get(uid)
         if t is None:
             errors.append({"uniqueId": uid, "message": "找不到该文件的本地记录"})
             continue

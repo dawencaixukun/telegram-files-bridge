@@ -7,11 +7,12 @@ from core import *
 from services import *
 import os
 import time
+import mimetypes
 import asyncio
 import posixpath
 from typing import Any, Dict, List
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 import services.openlist_service as _openlist_mod
 import services.archive_service as _archive_mod
 
@@ -64,24 +65,45 @@ def _cloud_groups_for_page(groups, page_size: int = CLOUD_PAGE_SIZE):
         })
     return out
 
+def _attach_local_thumb(row: Dict[str, Any]) -> None:
+    """给「没有任何远端缩略图来源」的本地行挂上本地取图地址。
+
+    TG /preview 与网盘原生 thumb 都不需要它；downloads/ 落地文件两个来源都没有，
+    页面只剩一个文件图标（用户 m03829 报的「本地文件缩略图」）。这里只标 uid，
+    真正取图在 /library/local/thumb 里按磁盘现状校验 —— 模板拿到坏地址也只会
+    触发前端 thumbFallback，降级成扩展名占位，不会出现破图图标。
+    """
+    if row.get("ol_thumb"):
+        return
+    if row.get("_telegram_id") and (row.get("_thumb_uid")
+                                    or (row.get("_chat_id") and row.get("_msg_id"))):
+        return
+    lp = _resolve_host_local_path(row.get("local_path"))
+    if not lp or not _local_thumb_kind(lp):
+        return
+    uid = str(row.get("unique_id") or "")
+    if uid:
+        row["_local_thumb_uid"] = uid
+
+
 def _local_rows(tasks_list: List[Dict[str, Any]], openlist_ready: bool) -> List[Dict[str, Any]]:
     """本地在存的行 = 后端任务记录 + downloads/ 落地文件。
 
     downloads/ 里是 m3u8 / 扩展下载的产物，从不写进 Java 后端的 FileRecord，
     只按任务聚合就永远读不到它们：页面里看不到、下不了、删不了，只能占盘
-    （用户 m03675 报的就是这个）。合成 uid 前缀 local:，删除时路径只从扫描
-    结果还原，不信任请求体。
+    （用户 m03675 报的就是这个）。合成 uid 前缀 local:，删除/归档时路径只从
+    扫描结果还原，不信任请求体。
     """
     _ai = _archive_index_snapshot()
     rows = [_enrich_archive(f, openlist_ready, _ai)
             for f in _dedup_files([_to_local_file_from_task(t) for t in tasks_list])]
     known = [_resolve_host_local_path(str(t.get("local_path") or "")) for t in tasks_list]
+    # 合成行不再强制禁用归档：/archive/start 已支持 local: uid，走同一套
+    # 上传/查重/删除本地逻辑，保留 _enrich_archive 算出来的按钮状态即可。
     for f in _downloads_orphan_rows(known):
-        row = _enrich_archive(f, openlist_ready, _ai)
-        # 合成条目没有后端 uid，归档调用会打空：按钮禁用并说明来源。
-        row["arch_btn"] = {"enabled": False, "label": "仅本地",
-                           "title": "来自下载目录（m3u8 / 扩展下载），没有 TG 记录，只能下载或删除"}
-        rows.append(row)
+        rows.append(_enrich_archive(f, openlist_ready, _ai))
+    for row in rows:
+        _attach_local_thumb(row)
     return rows
 
 
@@ -220,6 +242,31 @@ async def partial_local_files(request: Request, source: str = "", type: str = ""
         "filtered": bool(source or type or size or category),
         "selected_category": category,
     })
+
+
+@router.get("/library/local/thumb")
+async def library_local_thumb(uid: str = ""):
+    """本地落地文件缩略图：图片直出原文件，视频用 ffmpeg 抽帧并缓存。
+
+    uid 只接受两条可信来源（下载目录扫描结果、后端任务记录的 local_path），
+    请求体/查询串里塞任意路径都还原不到文件，避免变成任意文件读取接口。
+    """
+    want = str(uid or "").strip()
+    src = _downloads_orphan_path(want)
+    if not src and want:
+        for t in await tasks_all():
+            if str(t.get("_unique_id") or "") == want:
+                lp = _resolve_host_local_path(str(t.get("local_path") or ""))
+                src = lp if lp and os.path.isfile(lp) else ""
+                break
+    if not src:
+        return JSONResponse({"ok": False, "message": "找不到该文件的本地副本"}, status_code=404)
+    served = await _local_thumb_file(src)
+    if not served or not os.path.isfile(served):
+        return JSONResponse({"ok": False, "message": "该文件暂无可用缩略图"}, status_code=404)
+    media_type = mimetypes.guess_type(served)[0] or "image/jpeg"
+    return FileResponse(served, media_type=media_type,
+                        headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/library/local/delete")
