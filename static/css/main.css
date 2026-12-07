@@ -2242,6 +2242,10 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   overflow: hidden;
 }
 .browse-link-card .t-foot { justify-content: flex-start; }
+/* 链接里的视频已归档：整卡降一档存在感，但内容仍可读（用户 m04699） */
+.browse-link-card.is-archived { opacity: .78; }
+.browse-link-card.is-archived .t-name { color: var(--text-2); }
+.lk-row.lk-row-dup { opacity: .62; }
 /* 解析后拿到视频缩略图：铺满卡片，隐藏「地球图标 + 域名」占位。
    img 用绝对定位铺底（复用 .t-img img 的 contain 规则），占位元素直接隐藏。 */
 .browse-link-card.lk-has-thumb .t-img > svg,
