@@ -18,7 +18,7 @@ from core.config import (
     APP_ROOT_DIR, BASE_DIR, CACHE_TTL, TG_READY, _pick, _pick_id,
     _fmt_size, _fmt_time, _match_size_bucket, _classify_file_type,
     ALLOWED_TG_DOMAINS, RE_TG_PRIVATE, RE_TG_PUBLIC, _LINK_PATTERNS, _tg_err_public,
-    _resolve_host_local_path, _chat_title, _human_name, _CUSTOM_FILE_NOTES
+    _resolve_host_local_path, _chat_title, _human_name, _CUSTOM_FILE_NOTES, _is_video_rec
 )
 from core.templates import _stages, _spark_points, _speed_chart_points
 from core.state import (
@@ -1674,6 +1674,10 @@ async def _resolve_links_to_files(
                 log.warning("resolve_link(%s) 失败: %s: %s", link, tn, e)
                 continue
             for rec in recs:
+                # 用户 m06450：一条链接里常混着图片，只下载视频 —— 图片不进候选、
+                # 不进查重、更不进下载队列。
+                if not _is_video_rec(rec):
+                    continue
                 try:
                     if rec.get("fileId") or rec.get("id") or rec.get("messageId"):
                         got.append(rec)
@@ -1779,5 +1783,5 @@ async def _resolve_links_to_files(
         # 节流队列已受理（预算耗尽时可能 0 个立即下发）：按"已受理"返回条数，
         # 调用方提示「已提交 N 条链接」，任务页能看到 waiting_throttle 行。
         return len(files) + queued_accepted, ""
-    return 0, (errors[0] if errors else "链接解析不到可下载的文件")
+    return 0, (errors[0] if errors else "链接里没有可下载的视频（图片和文件不解析）")
 
