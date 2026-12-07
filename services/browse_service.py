@@ -859,7 +859,41 @@ async def _resolve_link_thumbs(links, tg_id: Any = None,
             "sizeText": first.get("sizeText") or "",
             "isVideo": bool(first.get("isVideo")),
         }
+    # 解析完顺手把「归档了没有」一起带回去（用户 m04879）：列表页首屏渲染时
+    # 台账里可能还没有这条链接（从没在本应用里解析过），卡片只能先当普通链接；
+    # 这一轮解析刚把文件指纹写进 _LINK_INDEX，据此标出「已归档」，前端不用等
+    # 用户再点一次「解析」才看到终态。
+    archive: Dict[str, Any] = {}
+    try:
+        aidx = _archive_index_snapshot()
+    except Exception:  # noqa: BLE001
+        aidx = None
+    for link in clean:
+        try:
+            st = _link_archive_state([link], aidx)
+        except Exception as e:  # noqa: BLE001
+            log.warning("link archive state(%s) 失败: %s", link, e)
+            continue
+        known = int(st.get("known") or 0)
+        state = str(st.get("state") or "")
+        if not known or state not in ("archived", "partial", "downloaded"):
+            continue
+        if state == "archived":
+            label = ("%d 个已归档" % known) if known > 1 else "已归档"
+        elif state == "partial":
+            label = "部分已归档"
+        else:
+            label = "已下载"
+        archive[link] = {
+            "archived": state in ("archived", "downloaded"),
+            "state": state,
+            "known": known,
+            "label": label,
+            "filename": st.get("filename") or "",
+            "remotePath": st.get("remotePath") or "",
+        }
     return {"ok": bool(thumbs), "thumbs": thumbs, "count": hits, "total": len(clean),
+            "archive": archive,
             "message": "" if thumbs else "这几个链接暂时解析不到画面"}
 
 

@@ -1031,19 +1031,36 @@
     return items.length ? items[0] : null;
   };
   /* 链接里的视频已归档（用户 m04699）：卡片落到「已归档」终态 ——
-     徽标换掉、解析入口置灰，点也点不出下载。 */
-  window.__browseLinkMarkArchived = function (cards) {
+     徽标标出来、解析入口置灰，点也点不出下载。
+     st 是服务端顺带回来的归档状态（用户 m04879：切到别的会话后预取解析完
+     就自动标，不必先点一次「解析」）。只插入/更新自己那枚徽标，不清掉
+     「备注命名」「N 条链接」；也不再整卡降透明度（那样字太灰看不清）。 */
+  window.__browseLinkMarkArchived = function (cards, st) {
+    st = st || {};
+    var label = st.label || '已归档';
+    var what = st.state === 'downloaded' ? '已下载过' : '已归档';
+    var detail = st.remotePath || st.filename || '';
     (cards || []).forEach(function (card) {
       if (!card) return;
       card.dataset.archived = '1';
+      if (st.state) card.dataset.archiveState = st.state;
       card.classList.add('is-archived');
       var badge = card.querySelector('.t-badge');
-      if (badge) badge.innerHTML = '<span class="badge ok" title="链接里的视频已归档，已自动屏蔽">已归档</span>';
+      if (badge) {
+        var ab = badge.querySelector('.lk-arch-badge');
+        if (!ab) {
+          ab = document.createElement('span');
+          ab.className = 'badge ok lk-arch-badge';
+          badge.insertBefore(ab, badge.firstChild);
+        }
+        ab.textContent = label;
+        ab.title = '链接里的视频' + what + (detail ? '：' + detail : '') + '，已自动屏蔽';
+      }
       var dl = card.querySelector('.cap-dl');
       if (dl) {
-        dl.outerHTML = '<button type="button" class="cap-btn" disabled title="链接里的视频已归档，已自动屏蔽，不会重复下载">' +
+        dl.outerHTML = '<button type="button" class="cap-btn" disabled title="链接里的视频已自动屏蔽，不会重复下载">' +
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
-          '<use href="#ic-check"/></svg><span>已归档</span></button>';
+          '<use href="#ic-check"/></svg><span>' + label + '</span></button>';
       }
     });
   };
@@ -1267,6 +1284,19 @@
         Object.keys(got).forEach(function (l) { cache[l] = got[l]; });
         want.forEach(function (l) { delete inflight[l]; });
         paint();
+        /* 预取解析时服务端顺手带回归档状态（用户 m04879）：切到别的会话后
+           卡片自己变成「已归档」终态，不必先点一次「解析」。 */
+        var arch = (d && d.archive) || {};
+        if (Object.keys(arch).length) {
+          allCards().forEach(function (card) {
+            if (card.dataset.archived === '1') return;
+            var ls = window.__browseLinkParse(card);
+            for (var ai2 = 0; ai2 < ls.length; ai2++) {
+              var st = arch[ls[ai2]];
+              if (st && st.archived) { window.__browseLinkMarkArchived([card], st); return; }
+            }
+          });
+        }
         var left = allCards().some(function (c) {
           if (c.classList.contains('lk-has-thumb')) return false;
           var l = linkOf(c);
