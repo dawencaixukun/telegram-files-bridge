@@ -67,7 +67,7 @@
 - **建议**：① 让 caddy 反代 `http://127.0.0.1:8000` 并启用 HTTPS，bridge 改回只监听 127.0.0.1；② systemd 设置 `BRIDGE_SECURE_COOKIE=1`；③ 收紧 VPS 防火墙（iptables INPUT 当前 policy ACCEPT，未做入站限制）。
 
 #### F7. Telegram API 凭据明文进 docker 环境变量
-- **位置**：VPS `start-backend.sh`（`docker run … -e TELEGRAM_API_ID=… -e TELEGRAM_API_HASH=…`）；`docker inspect tg-files-api` 确认 env 明文含 `TELEGRAM_API_ID=REDACTED`、`TELEGRAM_API_HASH=REDACTED…`
+- **位置**：VPS `start-backend.sh`（`docker run … -e TELEGRAM_API_ID=… -e TELEGRAM_API_HASH=…`）；`docker inspect tg-files-api` 确认 env 明文含真实 `TELEGRAM_API_ID` 与 `TELEGRAM_API_HASH`（此处已脱敏，勿把真实值写回仓库）
 - **问题**：TG API 密钥以明文环境变量注入，且 `start-backend.sh` 通过命令行参数传递（`/proc/<pid>/cmdline`/bash history 可见）。
 - **风险**：拿到 VPS 文件系统/进程列表者即获 TG 应用密钥。
 - **建议**：改用 `docker run --env-file`（权限 600）+ 不落 bash history；密钥存本机 secrets 管理。
