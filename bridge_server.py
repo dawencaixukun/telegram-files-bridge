@@ -171,6 +171,13 @@ async def _startup():
     # 若进程在"预算耗尽挂起"状态下重启，必须在这里补启动，否则队列永不续跑。
     throttle_startup()
 
+    # m3u8 分片暂存目录清扫：合并成功的目录由 worker 自己 rmtree，这里兜住
+    # 「进程被 kill / 崩溃」和旧版本遗留的 .m3u8_tmp_*，避免重启后一直占着盘。
+    try:
+        sweep_m3u8_tmp_dirs()
+    except Exception as _swe:  # noqa: BLE001
+        log.debug("m3u8 分片目录清扫失败: %s", _swe)
+
     # 归档续跑：重启时仍在排队的任务原样保留（不再一律判失败），
     # 拿到事件循环后在这里重新入队；「待核验」的任务同样在这一步重新核验。
     # 与 throttle_startup 同理 —— 模块导入期没有事件循环，create_task 会失败。
