@@ -3,12 +3,14 @@
    → 正则抽链接 → 一行一条消息。用法与 _browse_files.html 完全一致：
    首屏 include、「加载更多」outerHTML 换游标块、切聊天/类型整格重铺。 #}
 {% for l in browse_rows %}
-<div class="thumb browse-card browse-link-card"
+<div class="thumb browse-card browse-link-card{% if l.archived %} is-archived{% endif %}"
      data-tg="{{ l.telegramId }}" data-chat="{{ l.chatId }}" data-msg="{{ l.messageId }}"
      data-links='{{ l.links | tojson }}'
      data-primary="{{ l.primary }}"
      data-note="{{ l.note }}"
      data-downloadable="{{ '1' if l.downloadable else '0' }}"
+     data-archived="{{ '1' if l.archived else '0' }}"
+     data-archive-state="{{ l.archive.state if l.archive else '' }}"
      onclick="window.__browseCardClick(event, this)">
   <div class="t-img">
     {% if l.thumb %}
@@ -24,6 +26,14 @@
       <input type="checkbox" class="check browse-check" aria-label="选择链接消息 {{ l.messageId }}">
     </label>
     <span class="t-badge">
+      {# 链接里的视频已归档：卡片直接标出来，并在「隐藏已归档」时整条消失（用户 m04699） #}
+      {% if l.archive and l.archive.state == 'archived' %}
+      <span class="badge ok" title="链接里的视频已归档：{{ l.archive.remotePath or l.archive.filename }}">{% if l.archive.known > 1 %}{{ l.archive.known }} 个已归档{% else %}已归档{% endif %}</span>
+      {% elif l.archive and l.archive.state == 'downloaded' %}
+      <span class="badge" title="链接里的视频已下载过，不会重复下载">已下载</span>
+      {% elif l.archive and l.archive.state == 'partial' %}
+      <span class="badge" title="链接里 {{ l.archive.archived }}/{{ l.archive.known }} 个视频已归档">部分已归档</span>
+      {% endif %}
       {% if l.note %}<span class="badge ok" title="下载后就用这个名字">备注命名</span>{% endif %}
       {% if l.downloadable %}<span class="badge accent">{{ l.count }} 条链接</span>
       {% else %}<span class="badge">仅展示</span>{% endif %}
@@ -39,11 +49,18 @@
     </div>
     <div class="t-foot">
       {% if l.downloadable %}
+      {% if l.archived %}
+      {# 已归档 = 终态：解析入口直接置灰，杜绝「再解析一次又下一遍」（用户 m04699） #}
+      <button type="button" class="cap-btn" disabled title="链接里的视频已归档（{{ l.archive.filename or l.archive.remotePath }}），已自动屏蔽，不会重复下载">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-check"/></svg><span>已归档</span>
+      </button>
+      {% else %}
       {# 「解析」先问后端要候选：单条直接下，多条弹窗让用户挑（相册/图集） #}
       <button type="button" class="cap-btn cap-dl" title="解析链接里的视频（多于一个会弹窗让你挑）"
               onclick="event.stopPropagation(); window.__browseLinkResolve(this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-download"/></svg><span>解析</span>
       </button>
+      {% endif %}
       {% endif %}
       <button type="button" class="cap-btn" title="在浏览器打开原链接"
               onclick="event.stopPropagation(); window.__browseLinkOpen(this)">

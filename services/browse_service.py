@@ -13,7 +13,7 @@ import asyncio
 from typing import Any, Dict, List, Tuple
 from core.config import _pick, _pick_id, _fmt_size, _fmt_time, _human_name, _sanitize_note_filename, _infer_rec_ext
 from core import config as _config
-from core.state import _archive_index_snapshot
+from core.state import _archive_index_snapshot, _archive_registry_lookup, _downloaded_registry_get
 from core.backend import BACKEND
 from core.logging import log
 from services.openlist_service import _openlist_direct_url
@@ -370,7 +370,8 @@ def _link_row_of(rec: Dict[str, Any], tg_id: Any, chat_id: Any) -> Dict[str, Any
     }
 
 
-async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 30) -> tuple:
+async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 30,
+                        hide_archived: bool = False) -> tuple:
     """「链接」页数据源：TDLib 历史扫描 → 抽链接 → 卡片行。
 
     与文件页的差别：链接消息不在 Java 后端文件索引里，也没有 count 端点，
@@ -386,6 +387,8 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
     except (TypeError, ValueError):
         return [], 0, 0, {"collapsed": 0, "loaded": 0}
     page_size = max(1, int(limit or 30))
+    # 一次性归档索引：整页逐行查归档台账（hide_archived 或标「已归档」时）
+    _ai = _archive_index_snapshot()
     # 一条链接消息往往夹在一堆普通消息之间：一次多拉几倍原文，少跑几个来回
     raw_limit = max(page_size * 4, 100)
     rows: List[Dict[str, Any]] = []
@@ -428,6 +431,15 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
                     continue
             row = _link_row_of(rec, tg_id, chat_id)
             if row is not None:
+                # 已解析过的链接直接对归档台账：链接卡没有 uniqueId，
+                # 只能靠 .link_files.json 这张映射把「链接」翻成「文件指纹」。
+                st = _link_archive_state(row.get("links"), _ai)
+                if st["known"]:
+                    row["archive"] = st
+                    row["archived"] = st["state"] in ("archived", "downloaded")
+                if hide_archived and row.get("archived"):
+                    # 「隐藏已归档」对链接页同样生效（用户 m04699）：整条链接不再列出
+                    continue
                 rows.append(row)
         if not fresh:
             break
@@ -482,6 +494,187 @@ def _link_resolve_put(key: str, value: Dict[str, Any]) -> None:
         while len(_LINK_RESOLVE_CACHE) >= _LINK_RESOLVE_CACHE_MAX:
             _LINK_RESOLVE_CACHE.pop(next(iter(_LINK_RESOLVE_CACHE)), None)
     _LINK_RESOLVE_CACHE[key] = (time.monotonic() + _LINK_RESOLVE_TTL, value)
+
+
+# ---------------------------------------------------------------------------
+# 链接 → 文件指纹台账（用户 m04699）
+#
+# 链接卡片本身没有 uniqueId：要点了「解析」（或缩略图预取）才知道这条链接里
+# 是哪几个文件，而解析结果只缓存 10 分钟。于是每次翻页/刷新都重新「探查」一遍，
+# 已经归档过的视频照样能被解析出来、再点一次下载。归档台账只记 unique_id，
+# 认不出「它属于哪条链接」，所以中间必须有一张持久映射。
+#
+# 这里把「解析出来的链接 ↔ 文件指纹」落盘到 .link_files.json：
+# 列表页据此在卡片上直接标「已归档」，hide_archived 时整条链接不再列出；
+# 解析弹窗据此把已归档候选默认不勾选。
+# ---------------------------------------------------------------------------
+_LINK_INDEX_FILE = os.path.join(_config.APP_ROOT_DIR, ".link_files.json")
+_LINK_INDEX: Dict[str, Dict[str, Any]] = {}
+_LINK_INDEX_LOADED = False
+_LINK_INDEX_MAX = 4000
+_LINK_INDEX_SAVED_AT = 0.0
+_LINK_INDEX_SAVE_GAP = 2.0
+
+
+def _link_key(link: Any) -> str:
+    """链接台账的键：去空白、去 fragment、去尾部斜杠，host 统一小写。
+
+    只归一化到这一层：t.me 链接的 ?single / ?comment= 参数决定「具体是哪条
+    消息/图集里的哪一张」，抹掉会把 A 视频的归档状态误判到 B 视频头上。
+    """
+    u = str(link or "").strip()
+    if not u:
+        return ""
+    u = u.split("#", 1)[0].rstrip("/")
+    m = re.match(r"^(https?://)([^/]+)(.*)$", u, re.I)
+    if m:
+        return m.group(1).lower() + m.group(2).lower() + m.group(3)
+    return u
+
+
+def _link_index_load() -> None:
+    global _LINK_INDEX_LOADED
+    if _LINK_INDEX_LOADED:
+        return
+    _LINK_INDEX_LOADED = True
+    try:
+        with open(_LINK_INDEX_FILE, "rb") as f:
+            d = json.loads(f.read().decode("utf-8"))
+    except FileNotFoundError:
+        return
+    except Exception as e:  # noqa: BLE001
+        log.warning("恢复链接台账失败: %s", e)
+        return
+    items = d.get("links") if isinstance(d, dict) else None
+    if not isinstance(items, dict):
+        return
+    for k, v in items.items():
+        if isinstance(k, str) and k and isinstance(v, dict):
+            _LINK_INDEX[k] = v
+    if _LINK_INDEX:
+        log.info("已恢复链接台账（%d 条）", len(_LINK_INDEX))
+
+
+def _link_index_save() -> None:
+    """节流落盘：一屏链接会连续 put 几十次，每次都写盘没必要。"""
+    global _LINK_INDEX_SAVED_AT
+    now = time.monotonic()
+    if now - _LINK_INDEX_SAVED_AT < _LINK_INDEX_SAVE_GAP:
+        return
+    _LINK_INDEX_SAVED_AT = now
+    try:
+        os.makedirs(_config.APP_ROOT_DIR, exist_ok=True)
+        payload = json.dumps({"links": _LINK_INDEX}, ensure_ascii=False).encode("utf-8")
+        fd = os.open(_LINK_INDEX_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+    except Exception as e:  # noqa: BLE001
+        log.warning("保存链接台账失败: %s", e)
+
+
+def _link_index_put(link: str, files: Any) -> None:
+    """记录「这条链接解析出来的文件指纹」；内容没变只刷新时间戳。"""
+    key = _link_key(link)
+    if not key:
+        return
+    _link_index_load()
+    rows: List[Dict[str, Any]] = []
+    for f in files if isinstance(files, (list, tuple)) else []:
+        if not isinstance(f, dict):
+            continue
+        uid = str(f.get("uniqueId") or f.get("uid") or "").strip()
+        fn = str(f.get("filename") or "").strip()
+        if not uid and not fn:
+            continue
+        rows.append({
+            "uid": uid,
+            "filename": fn,
+            "size": f.get("size") or 0,
+            "chatId": f.get("chatId"),
+            "messageId": f.get("messageId"),
+        })
+    if not rows:
+        return
+    prev = _LINK_INDEX.get(key)
+    if isinstance(prev, dict) and prev.get("files") == rows:
+        prev["at"] = time.time()
+        return
+    _LINK_INDEX[key] = {"files": rows, "at": time.time()}
+    if len(_LINK_INDEX) > _LINK_INDEX_MAX:
+        drop = len(_LINK_INDEX) - _LINK_INDEX_MAX
+        for k in sorted(_LINK_INDEX, key=lambda x: _LINK_INDEX[x].get("at") or 0)[:drop]:
+            _LINK_INDEX.pop(k, None)
+    _link_index_save()
+
+
+def _link_index_files(link: Any) -> List[Dict[str, Any]]:
+    _link_index_load()
+    ent = _LINK_INDEX.get(_link_key(link))
+    if not isinstance(ent, dict):
+        return []
+    files = ent.get("files")
+    return [f for f in files if isinstance(f, dict)] if isinstance(files, list) else []
+
+
+def _link_archive_state(links: Any, ai: Any = None) -> Dict[str, Any]:
+    """这条链接里的文件「下过没有 / 归档没有」。
+
+    ai 是 _archive_index_snapshot() 建的一次性索引（整页渲染共用，O(1) 查询）；
+    不传则退回全表扫描（单条调用场景，比如测试或零星查询）。
+    """
+    out: Dict[str, Any] = {
+        "known": 0, "archived": 0, "downloaded": 0, "state": "",
+        "uid": "", "filename": "", "size": 0, "remotePath": "", "url": "",
+    }
+    entries: List[Dict[str, Any]] = []
+    seen: set = set()
+    for link in links if isinstance(links, (list, tuple)) else []:
+        for f in _link_index_files(link):
+            uid = str(f.get("uid") or "")
+            key = uid or ("name", str(f.get("filename") or ""), f.get("size"))
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append(f)
+    if not entries:
+        return out
+    lookup = ai.registry_lookup if ai is not None else _archive_registry_lookup
+    out["known"] = len(entries)
+    hit_job = None
+    for f in entries:
+        uid = str(f.get("uid") or "")
+        try:
+            job = lookup(uid, str(f.get("filename") or ""), f.get("size"))
+        except Exception:  # noqa: BLE001
+            job = None
+        if job and (job.get("state") in ("done", "uploading", "queued") or job.get("remote_path")):
+            out["archived"] += 1
+            if hit_job is None:
+                hit_job = job
+            continue
+        if uid:
+            try:
+                if _downloaded_registry_get(uid):
+                    out["downloaded"] += 1
+            except Exception:  # noqa: BLE001
+                pass
+    if out["archived"] >= out["known"]:
+        out["state"] = "archived"
+    elif out["archived"]:
+        out["state"] = "partial"
+    elif out["downloaded"] >= out["known"]:
+        out["state"] = "downloaded"
+    if hit_job:
+        rp = str(hit_job.get("remote_path") or "")
+        out["uid"] = str(hit_job.get("unique_id") or "")
+        out["filename"] = str(hit_job.get("filename") or hit_job.get("raw_filename") or "")
+        out["size"] = hit_job.get("size_bytes") or 0
+        out["remotePath"] = rp
+        try:
+            out["url"] = _openlist_direct_url(rp) if rp else ""
+        except Exception:  # noqa: BLE001
+            out["url"] = ""
+    return out
 
 
 def _link_rec_candidate(rec: Dict[str, Any], tg_id: Any, link: str) -> Dict[str, Any] | None:
@@ -579,6 +772,9 @@ async def _resolve_link_candidates(link: str, tg_id: Any = None,
         if files:
             out = {"ok": True, "link": link, "files": files, "message": ""}
             _link_resolve_put(key, out)
+            # 解析一次就记住「这条链接里是哪些文件」：缓存 10 分钟过期后，
+            # 列表页仍能凭这条台账标出「已归档」，不用再回 TDLib 探查（用户 m04699）
+            _link_index_put(link, files)
             return out
         message = "这条链接里没有可下载的文件"
     return {"ok": False, "link": link, "files": [], "message": message or "链接解析不到可下载的文件"}
@@ -849,9 +1045,10 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
     if type_ not in {t for t, _ in _BROWSE_TYPES}:
         type_ = "media"
     # 「链接」不是文件类型：产品端没有对应记录，必须改走 TDLib 消息历史。
-    # 提前分派还能省掉下面的归档索引快照（链接页不需要归档状态）。
+    # 归档状态在 _browse_links 里靠 .link_files.json 台账单独查（链接卡没有
+    # uniqueId，这里建的文件索引快照对链接页用不上），所以提前分派。
     if type_ == "link":
-        return await _browse_links(tg_id, chat_id, cursor, limit)
+        return await _browse_links(tg_id, chat_id, cursor, limit, hide_archived)
     # 一次性归档索引：补页循环里逐文件查归档表（hide_archived 时）
     _ai = _archive_index_snapshot()
     params: Dict[str, Any] = {"type": type_, "limit": limit}

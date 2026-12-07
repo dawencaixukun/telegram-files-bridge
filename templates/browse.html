@@ -1030,9 +1030,30 @@
     var items = window.__browseLinkThumbItems(files, 1);
     return items.length ? items[0] : null;
   };
+  /* 链接里的视频已归档（用户 m04699）：卡片落到「已归档」终态 ——
+     徽标换掉、解析入口置灰，点也点不出下载。 */
+  window.__browseLinkMarkArchived = function (cards) {
+    (cards || []).forEach(function (card) {
+      if (!card) return;
+      card.dataset.archived = '1';
+      card.classList.add('is-archived');
+      var badge = card.querySelector('.t-badge');
+      if (badge) badge.innerHTML = '<span class="badge ok" title="链接里的视频已归档，已自动屏蔽">已归档</span>';
+      var dl = card.querySelector('.cap-dl');
+      if (dl) {
+        dl.outerHTML = '<button type="button" class="cap-btn" disabled title="链接里的视频已归档，已自动屏蔽，不会重复下载">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
+          '<use href="#ic-check"/></svg><span>已归档</span></button>';
+      }
+    });
+  };
   window.__browseLinkResolve = function (btn) {
     var card = btn && btn.closest ? btn.closest('.browse-link-card') : null;
     if (!card) return;
+    if (card.dataset.archived === '1') {
+      window.__toast('已归档', 'info', '这条链接里的视频已经归档，不会重复下载');
+      return;
+    }
     var links = window.__browseLinkParse(card);
     if (!links.length) {
       window.__toast('这条消息里没有可解析的链接', 'error', '只有 t.me 链接能直接解析下载，其它站点请点「打开」');
@@ -1083,8 +1104,23 @@
           }
         });
       });
-      if (files.length === 1) {
-        window.__browsePost(files, '已提交 1 个下载任务');
+      /* 已归档/已下载的候选不再自动提交（用户 m04699）：后端已把它们标成
+         dupType，这里整条链接都被挡就直接收尾；只挡了一部分就只提交没挡的。 */
+      (d.links || []).forEach(function (res) {
+        if (!res || !res.blocked) return;
+        (cards || []).forEach(function (c) {
+          if (c && window.__browseLinkParse(c).indexOf(res.link) !== -1) {
+            window.__browseLinkMarkArchived([c]);
+          }
+        });
+      });
+      var free = files.filter(function (f) { return !f.dupType; });
+      if (!free.length) {
+        window.__toast('视频已归档', 'info', '这条链接里的视频都已下载或归档过，已自动跳过，不会重复下载');
+        return;
+      }
+      if (files.length === 1 && free.length === 1) {
+        window.__browsePost(free, '已提交 1 个下载任务');
         window.__browseLinkMark(cards || []);
         return;
       }
@@ -1110,8 +1146,9 @@
         ? '<span class="lk-dup ' + (f.dupType === 'history' ? 'hist' : (f.dupType === 'task' ? 'task' : 'cloud')) +
           '">' + (f.dupLabel || '已下载') + '</span>'
         : '';
-      return '<label class="lk-row">' +
-        '<input type="checkbox" class="check lk-pick" value="' + i + '" checked>' +
+      /* 已归档的条目默认不勾选（用户 m04699）：想按备注名另存一份，用户自己勾 */
+      return '<label class="lk-row' + (f.dupType ? ' lk-row-dup' : '') + '">' +
+        '<input type="checkbox" class="check lk-pick" value="' + i + '"' + (f.dupType ? '' : ' checked') + '>' +
         thumb +
         '<span class="lk-info">' +
           '<span class="lk-name">' + (f.displayName || f.filename || ('消息 ' + f.messageId)) + dupTag + '</span>' +
@@ -1126,7 +1163,7 @@
       '<div class="lk-dialog" role="dialog" aria-label="选择要下载的视频">' +
         '<div class="lk-head"><strong>这条链接里有 ' + files.length + ' 个文件</strong>' +
           '<button type="button" class="lk-x" aria-label="关闭">×</button></div>' +
-        '<div class="lk-sub">勾选要下载的条目（可全选），确认后加入下载队列</div>' +
+        '<div class="lk-sub">勾选要下载的条目（可全选），确认后加入下载队列。已归档的条目默认不勾选</div>' +
         '<div class="lk-list">' + rows + '</div>' +
         '<div class="lk-foot">' +
           '<button type="button" class="btn sm ghost lk-all">全选 / 反选</button>' +

@@ -351,23 +351,31 @@ async def browse_link_download(request: Request):
     return JSONResponse({"ok": False, "message": err or "链接解析不到可下载的文件"})
 
 
-def _link_dup_of(row: Dict[str, Any]) -> str:
+def _link_dup_of(row: Dict[str, Any]) -> Dict[str, Any]:
     """候选文件是否「已下过 / 已归档」。只查内存里的两块同步索引，
-    解析阶段不打 tasks_all（6 条链接 × N 个候选，远程查询扛不住）。"""
+    解析阶段不打 tasks_all（6 条链接 × N 个候选，远程查询扛不住）。
+
+    返回查重结果本身（含 asset.filename）而不是一个字符串：带备注名的候选要
+    复用 _dedup_allows_custom_name 判断「改名重存」，只给类型会丢掉已存文件名。
+    """
     uid = str(row.get("uniqueId") or "").strip()
     if not uid or uid in _DELETED_LOCAL_UIDS:
-        return ""
+        return {}
     try:
-        if _downloaded_registry_get(uid):
-            return "history"
+        got = _downloaded_registry_get(uid)
     except Exception:  # noqa: BLE001
-        pass
+        got = None
+    if got:
+        return {"duplicate": True, "duplicateType": "history",
+                "asset": {"filename": str((got or {}).get("filename") or row.get("filename") or "")}}
     try:
-        if _archive_registry_lookup(uid, str(row.get("filename") or ""), row.get("size")):
-            return "cloud"
+        job = _archive_registry_lookup(uid, str(row.get("filename") or ""), row.get("size"))
     except Exception:  # noqa: BLE001
-        pass
-    return ""
+        job = None
+    if job:
+        return {"duplicate": True, "duplicateType": "cloud",
+                "asset": {"filename": str(job.get("filename") or job.get("raw_filename") or "")}}
+    return {}
 
 
 @router.post("/browse/link-resolve")
@@ -419,6 +427,7 @@ async def browse_link_resolve(request: Request):
         if note:
             res["note"] = note
         results.append(res)
+        _before = len(files)      # 本轮摊平出来的候选从 files[_before:] 起
         for f in res.get("files") or []:
             k = (f.get("chatId"), f.get("messageId"))
             if k in seen_key:
@@ -429,13 +438,25 @@ async def browse_link_resolve(request: Request):
                 # 弹窗与前端都用这个显示名：备注名 + 真实扩展名
                 row["note"] = note
                 row["displayName"] = _note_filename(note, row)
-            # 已下过/已归档的候选先在弹窗里标出来，避免用户以为没下过又点一遍；
-            # 带备注名时仍会在提交阶段按「改名重存」放行（用户 m02318）。
-            _dt = _link_dup_of(row)
-            if _dt:
-                row["dupType"] = _dt
-                row["dupLabel"] = "已下载" if _dt == "history" else "已归档"
+            # 已下过/已归档的候选必须挡住（用户 m04699）：以前只标个「已归档」还
+            # 默认勾选，用户顺着点下去就是重复下载。现在标类型 + blocked，
+            # 前端据此默认不勾、单条时不自动提交。
+            # 带备注名且与已存名字不同 = 改名重存（用户 m02318），与
+            # /browse/download 的判定保持一致，否则两边结论会打架。
+            _dup = _link_dup_of(row)
+            if _dup and note and _dedup_allows_custom_name(_dup, row.get("displayName") or ""):
+                _dup = {}
+            if _dup:
+                row["dupType"] = _dup["duplicateType"]
+                row["dupLabel"] = "已下载" if _dup["duplicateType"] == "history" else "已归档"
+                row["blocked"] = True
             files.append(row)
+        # 整条链接都被挡时前端要直接给结论，不用再逐个候选判断。
+        # 必须看刚摊平出来的 row（带 blocked），res["files"] 是服务层缓存里的原件。
+        # 按「本轮新增」切片而不是按 link 字段过滤：候选可能没带 link（单测/旧缓存），
+        # 一旦过滤成空表 blocked 就成了 False，等于放行。
+        _link_rows = files[_before:]
+        res["blocked"] = bool(_link_rows) and all(x.get("blocked") for x in _link_rows)
         if not res.get("ok") and res.get("message"):
             errors.append(str(res["message"]))
     return JSONResponse({
