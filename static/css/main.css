@@ -3416,3 +3416,21 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .set-key { width: 100%; }
   .set-key-auto { margin-left: 0; }
 }
+
+/* ---------- 设置页：两列卡片网格 ----------
+   用户 m06504：容器原锁死 840px，右侧大片留白。放宽到 1180px 并居中，
+   短卡按可用宽度自动并排，长卡用 .set-span-2 整宽跨列。
+   视觉顺序由卡片上的 inline style="order:N" 决定，DOM 顺序保持原样
+   （Session / 归档 / Doctor 三张大卡必须整宽，不能被拆到半列）。 */
+.settings-wrap { max-width: 1180px; margin-left: auto; margin-right: auto; }
+.set-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.set-grid > .card { margin-bottom: 0; }
+.set-grid > .set-span-2 { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .set-grid { grid-template-columns: minmax(0, 1fr); }
+}
