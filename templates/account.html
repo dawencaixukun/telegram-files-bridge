@@ -11,12 +11,6 @@
 {% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <div>
-    <h1>账号健康</h1>
-  </div>
-</div>
-
 {% set _err_seq = (stats.get('trend_errors') or [])[-7:] if stats else [] %}
 {% set _task_seq = (stats.get('trend_tasks') or [])[-7:] if stats else [] %}
 {% set total_errors = _err_seq | sum %}

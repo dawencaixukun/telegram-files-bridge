@@ -6,12 +6,6 @@
 {% block page_title %}总览{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <div>
-    <h1>总览</h1>
-  </div>
-</div>
-
 <!-- KPI row：顶部 3 张卡片（累计下载/上传合并卡 + 本地磁盘占用 + 云端归档累计） -->
 <div class="grid g-3" style="margin-bottom:var(--space-5);">
   {% for k in (stats.get('kpis') if stats else []) %}

@@ -666,6 +666,18 @@ body.drawer-open .scrim {
 }
 .page-header p { margin: 0; color: var(--text-2); font-size: 14px; }
 
+/* ---------- 页面操作条 ----------
+   用户 m06672：顶栏 .page-title 已经显示页名，正文再写一遍 <h1> 就是重复。
+   没有操作按钮的页面整块删掉 .page-header；有按钮的留这条右对齐操作行。 */
+.page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: var(--space-4);
+}
+
 /* ---------- KPI cards ---------- */
 .kpi {
   position: relative;
