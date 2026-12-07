@@ -11,7 +11,8 @@ import re
 import time
 import asyncio
 from typing import Any, Dict, List, Tuple
-from core.config import _pick, _pick_id, _fmt_size, _fmt_time, _human_name, _sanitize_note_filename, _infer_rec_ext
+from core.config import (_pick, _pick_id, _fmt_size, _fmt_time, _human_name, _sanitize_note_filename,
+                          _infer_rec_ext, _is_video_rec)
 from core import config as _config
 from core.state import _archive_index_snapshot, _archive_registry_lookup, _downloaded_registry_get
 from core.backend import BACKEND
@@ -709,6 +710,10 @@ def _link_rec_candidate(rec: Dict[str, Any], tg_id: Any, link: str) -> Dict[str,
     """后端 resolve_link 的一条文件记录 → 前端候选（字段对齐 /browse/download）。"""
     if not isinstance(rec, dict):
         return None
+    # 用户 m06450：一条链接里经常混着图片/封面，图片不需要。解析阶段就丢掉，
+    # 于是卡片缩略图九宫格、解析弹窗候选、链接下载走的都是同一份「只有视频」的结果。
+    if not _is_video_rec(rec):
+        return None
     try:
         chat_id = int(rec.get("chatId"))
         mid = int(rec.get("messageId"))
@@ -804,7 +809,7 @@ async def _resolve_link_candidates(link: str, tg_id: Any = None,
             # 列表页仍能凭这条台账标出「已归档」，不用再回 TDLib 探查（用户 m04699）
             _link_index_put(link, files)
             return out
-        message = "这条链接里没有可下载的文件"
+        message = "这条链接里没有视频（图片和文件不解析）"
     return {"ok": False, "link": link, "files": [], "message": message or "链接解析不到可下载的文件"}
 
 

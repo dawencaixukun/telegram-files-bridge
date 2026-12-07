@@ -888,6 +888,28 @@ def _classify_file_type(ftype: Any, mime: Any) -> str:
         return "audio"
     return "document"
 
+# 视频后缀兜底：后端偶尔不给 type/mimeType（历史库里 type 可能落成 document），
+# 这种记录靠文件名后缀认。表里只放「一定是视频」的容器，宁可漏也不放图片进来。
+_VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".wmv", ".m4v",
+               ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".rmvb", ".rm")
+
+
+def _is_video_rec(rec: Dict[str, Any]) -> bool:
+    """链接解析出来的一条记录是不是视频（用户 m06450：链接里混着的图片不要）。
+
+    判据按可靠性排序：后端 type/mimeType 优先，其次文件名后缀；都不认识就判否 ——
+    宁可漏掉一个罕见容器，也不让图片混进解析结果、缩略图九宫格和下载队列。
+    """
+    if not isinstance(rec, dict):
+        return False
+    ftype = _pick(rec, "type", "_type", default="")
+    mime = _pick(rec, "mimeType", "_mimeType", default="")
+    if _classify_file_type(ftype, mime) == "video":
+        return True
+    name = str(_pick(rec, "fileName", "filename", "name", "title", default="") or "").strip().lower()
+    return bool(name) and name.endswith(_VIDEO_EXTS)
+
+
 
 def _match_size_bucket(size_bytes: Any, bucket: str) -> bool:
     if not bucket:

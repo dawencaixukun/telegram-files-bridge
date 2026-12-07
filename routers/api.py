@@ -299,6 +299,9 @@ async def api_tg_resolve_link(request: Request):
     # 提取多媒体元数据
     files_data = []
     for rec in recs:
+        # 用户 m06450：解析只出视频，图片/封面/文档一概不返回
+        if not _is_video_rec(rec):
+            continue
         fid = rec.get("fileId") or rec.get("id")
         if not fid and not rec.get("messageId"):
             continue
