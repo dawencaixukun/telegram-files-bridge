@@ -7,11 +7,8 @@
 {% block ctx_chip %}<span class="ctx-chip">任务 #{{ task.id }}</span>{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <div>
-    <h1>任务详情</h1>
-    <p>{{ task.filename }}</p>
-  </div>
+<div class="page-actions" style="justify-content:space-between;align-items:center;">
+  <span style="font-size:13.5px;color:var(--text-2);word-break:break-all;min-width:0;">{{ task.filename }}</span>
   <div class="row">
     {{ pill(task.status) }}
     <a class="btn sm ghost" href="/tasks"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-chevron"/></svg>返回队列</a>

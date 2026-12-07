@@ -6,10 +6,7 @@
 
 {% block content %}
 <div x-data="logConsole()" x-init="init()">
-  <div class="page-header">
-    <div>
-      <h1>日志中心</h1>
-    </div>
+  <div class="page-actions">
     <div class="row">
       <button class="btn" @click="paused=!paused" :title="paused ? '点击继续实时滚动' : '点击暂停实时滚动'">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

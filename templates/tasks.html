@@ -7,14 +7,9 @@
 {% block ctx_chip %}<span class="ctx-chip">任务队列 · 进行中 {{ running_count }}</span>{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <div>
-    <h1>任务队列</h1>
-  </div>
-  <div class="row">
-    <span class="delta up" style="padding:6px 12px;">运行中 {{ running_count }}</span>
-    <span class="delta flat" style="padding:6px 12px;">今日完成 {{ done_today }}</span>
-  </div>
+<div class="page-actions">
+  <span class="delta up" style="padding:6px 12px;">运行中 {{ running_count }}</span>
+  <span class="delta flat" style="padding:6px 12px;">今日完成 {{ done_today }}</span>
 </div>
 
 <!-- TG 请求节流状态条：用户最需要知道「今天还能下几个 / 被挂起的什么时候跑」，
