@@ -515,6 +515,31 @@
       </div>
     </div>
 
+    {# 分组四：按文件名分流目录（用户 m06028）——插件推送的成品原本全落默认目录根 #}
+    <div class="set-group">
+      <div class="set-group-title">按文件名分流目录</div>
+      <div class="hint" style="margin-bottom:2px;">
+        文件名包含关键词就改投指定目录，省得几十个成品全堆在默认目录根。
+        关键词可填多个（逗号分隔，大小写不敏感，按子串匹配）；目录不带 <code>/</code> 表示「默认归档位置」下的子目录，带 <code>/</code> 表示网盘绝对路径。
+        只在「没有显式指定归档目录」时生效，订阅规则自己的目录模板不受影响。
+      </div>
+      <div class="kw-row" x-show="!(cfg.keywordDirs && cfg.keywordDirs.length)" style="display:none;">
+        <span class="hint">还没有规则，点下面「添加规则」开始，例如关键词 <code>cuteli</code> → 目录 <code>cuteli</code>。</span>
+      </div>
+      <template x-for="(r, idx) in (cfg.keywordDirs || [])" :key="r.id || idx">
+        <div class="kw-row">
+          <input class="input" type="text" x-model="r.keyword" placeholder="关键词，如 cuteli,萝莉" autocomplete="off" spellcheck="false">
+          <input class="input" type="text" x-model="r.dir" placeholder="目标目录，如 cuteli 或 /onedrive/yello/cuteli" autocomplete="off" spellcheck="false">
+          <label class="switch-row kw-on">
+            <span class="switch"><input type="checkbox" x-model="r.enabled"><span class="track"></span></span>
+            <span class="switch-label">启用</span>
+          </label>
+          <button type="button" class="btn sm ghost" @click="removeKeywordDir(idx)">删除</button>
+        </div>
+      </template>
+      <button type="button" class="btn sm ghost" style="margin-top:8px;" @click="addKeywordDir()">+ 添加规则</button>
+    </div>
+
     {# 统计独立成块：原先直接浮在卡片底部、与按钮混在一起，容易被忽略 #}
     <div class="set-stats" x-show="cfg.stats && (cfg.stats.enqueued > 0 || cfg.stats.done > 0)" style="display:none;">
       <span class="stat-label">默认规则统计</span>

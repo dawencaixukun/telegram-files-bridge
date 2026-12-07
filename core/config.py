@@ -474,6 +474,94 @@ def _archive_norm_dir(p: str) -> Optional[str]:
     return "/" + "/".join(parts)
 
 
+# ---------------------------------------------------------------------
+# 归档目录关键词分流（用户 m06028）
+# ---------------------------------------------------------------------
+# 需求：插件推送/批量下载的成品全落进默认归档目录根，几十个文件混在一起
+# （/onedrive/yello 下堆成一片）。这里提供一张「文件名关键词 → 目标目录」表，
+# 命中就把该次归档改投到子目录（cuteli 相关全进 cuteli/）。
+# 规则字段：{id, keyword, dir, enabled}
+#   keyword 逗号/顿号/空格分隔，大小写不敏感，**子串**命中
+#   dir 以 / 开头 = 网盘绝对目录；不带 / = 默认归档目录下的子目录
+_KEYWORD_DIRS_MAX = 50
+_KEYWORD_LEN_MAX = 64
+_KEYWORD_SPLIT_RE = re.compile(r"[,，、;；|\s]+")
+
+
+def _keyword_dirs_clean(raw: Any) -> List[Dict[str, Any]]:
+    """规范化关键词分流规则表；非法项直接丢弃，不抛异常。"""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        kw = " ".join(str(item.get("keyword") or "").split())
+        if not kw:
+            continue
+        d = str(item.get("dir") or "").strip().replace("\\", "/")
+        if not d:
+            continue
+        if d.startswith("/"):
+            norm = _archive_norm_dir(d)
+            if not norm or norm == "/":
+                continue
+            d = norm
+        else:
+            # 相对目录：先按绝对目录校验一遍，再把前导 / 去掉存回相对形式
+            norm = _archive_norm_dir("/" + d)
+            if not norm or norm == "/":
+                continue
+            d = norm.lstrip("/")
+        out.append({
+            "id": str(item.get("id") or "")[:32] or f"kw{len(out) + 1}",
+            "keyword": kw[:_KEYWORD_LEN_MAX],
+            "dir": d[:_KEYWORD_LEN_MAX * 2],
+            "enabled": bool(item.get("enabled", True)),
+        })
+        if len(out) >= _KEYWORD_DIRS_MAX:
+            break
+    return out
+
+
+def _keyword_dir_match(filename: str, rules: Any = None, base_dir: Optional[str] = None) -> str:
+    """按文件名找关键词分流目录，未命中返回空串。
+
+    相对规则（dir 不带 /）拼在 base_dir 下；base_dir 为空时退回
+    _ARCHIVE_CONFIG["defaultDir"]；仍然没有就判定为未命中（不能投到网盘根）。
+    """
+    name = str(filename or "").lower()
+    if not name:
+        return ""
+    if rules is None:
+        try:
+            from core.state import _ARCHIVE_CONFIG
+            rules = _ARCHIVE_CONFIG.get("keywordDirs")
+        except Exception:  # noqa: BLE001
+            return ""
+    for r in _keyword_dirs_clean(rules):
+        if not r.get("enabled"):
+            continue
+        for kw in _KEYWORD_SPLIT_RE.split(str(r.get("keyword") or "").lower()):
+            if not kw or kw not in name:
+                continue
+            d = r["dir"]
+            if d.startswith("/"):
+                return d
+            base = base_dir
+            if base is None:
+                try:
+                    from core.state import _ARCHIVE_CONFIG
+                    base = str(_ARCHIVE_CONFIG.get("defaultDir") or "")
+                except Exception:  # noqa: BLE001
+                    base = ""
+            norm_base = _archive_norm_dir(str(base or ""))
+            if not norm_base or norm_base == "/":
+                return ""
+            return f"{norm_base}/{d}"
+    return ""
+
+
 def _norm_public_base(raw: str) -> str:
     """归一化 OpenList 对外访问域名（全局唯一，所有页面的「在 OpenList 中打开」共用）。
 

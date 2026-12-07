@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 from core.config import (
-    APP_ROOT_DIR, OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _DOWNLOADED_REGISTRY_FILE, _mask_token, _same_file_name
+    APP_ROOT_DIR, OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _DOWNLOADED_REGISTRY_FILE, _mask_token, _same_file_name, _keyword_dirs_clean
 )
 from core.logging import log
 
@@ -85,6 +85,9 @@ _ARCHIVE_CONFIG: Dict[str, Any] = {
     "policy": "overwrite",
     "deleteLocal": False,
     "cleanFilename": True,
+    # 按文件名关键词分流归档目录：[{id, keyword, dir, enabled}]。
+    # 未显式指定目录时生效（插件推送成品、自动归档默认分支）。
+    "keywordDirs": [],
     "diskWatermarkGB": 5.0,
     "diskAutoClean": True,
     "diskHighWatermarkPercent": 85.0,
@@ -821,6 +824,8 @@ def _archive_config_load() -> None:
                 _ARCHIVE_CONFIG["deleteLocal"] = bool(d["deleteLocal"])
             if "cleanFilename" in d:
                 _ARCHIVE_CONFIG["cleanFilename"] = bool(d["cleanFilename"])
+            if "keywordDirs" in d:
+                _ARCHIVE_CONFIG["keywordDirs"] = _keyword_dirs_clean(d["keywordDirs"])
             if "diskWatermarkGB" in d:
                 _ARCHIVE_CONFIG["diskWatermarkGB"] = float(d["diskWatermarkGB"] or 5.0)
             if "diskAutoClean" in d:
@@ -869,6 +874,8 @@ def _archive_config_public() -> Dict[str, Any]:
         "policy": str(_ARCHIVE_CONFIG.get("policy") or "overwrite"),
         "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal")),
         "cleanFilename": bool(_ARCHIVE_CONFIG.get("cleanFilename", True)),
+        # 关键词分流规则（前端列表编辑器直接读写，需原样返回）
+        "keywordDirs": _keyword_dirs_clean(_ARCHIVE_CONFIG.get("keywordDirs")),
         "diskWatermarkGB": float(_ARCHIVE_CONFIG.get("diskWatermarkGB") or 5.0),
         "diskAutoClean": bool(_ARCHIVE_CONFIG.get("diskAutoClean", True)),
         "diskHighWatermarkPercent": float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent") or 85.0),
