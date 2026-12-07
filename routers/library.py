@@ -95,8 +95,9 @@ def _local_rows(tasks_list: List[Dict[str, Any]], openlist_ready: bool) -> List[
     扫描结果还原，不信任请求体。
     """
     _ai = _archive_index_snapshot()
-    rows = [_enrich_archive(f, openlist_ready, _ai)
-            for f in _dedup_files([_to_local_file_from_task(t) for t in tasks_list])]
+    # 先 enrich 再去重：local_exists 是 _dedup_files 在重复身份之间取谁的依据。
+    rows = _dedup_files([_enrich_archive(_to_local_file_from_task(t), openlist_ready, _ai)
+                         for t in tasks_list])
     known = [_resolve_host_local_path(str(t.get("local_path") or "")) for t in tasks_list]
     # 合成行不再强制禁用归档：/archive/start 已支持 local: uid，走同一套
     # 上传/查重/删除本地逻辑，保留 _enrich_archive 算出来的按钮状态即可。

@@ -1326,13 +1326,27 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
 
 
 def _dedup_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    seen = set()
-    out = []
+    """按「文件身份」去重，不是按显示名。
+
+    旧键是 (filename, source)：视频自定义备注（把 Cos艾莉同学.mp4 备注成
+    「菜菜萝莉.mp4」这类人工命名）会让两个完全不同的文件撞成同一个键，后到的
+    那条被直接丢掉 —— 磁盘上 673 MB 还在，本地在存里却怎么都看不到（用户
+    m04521）。有 unique_id 就按它认身份；真的没有才退回 (文件名, 来源, 本地
+    路径)。同一身份重复出现时保留本地确实还在盘上的那条（调用方要先 enrich，
+    local_exists 才算得出来）。
+    """
+    out: List[Dict[str, Any]] = []
+    pos: Dict[Any, int] = {}
     for f in files:
-        k = (f.get("filename"), f.get("source"))
-        if k in seen:
+        uid = f.get("_unique_id") or f.get("unique_id")
+        k = ("uid", str(uid)) if uid else (
+            "file", f.get("filename"), f.get("source"), f.get("local_path") or "")
+        if k in pos:
+            i = pos[k]
+            if f.get("local_exists") and not out[i].get("local_exists"):
+                out[i] = f
             continue
-        seen.add(k)
+        pos[k] = len(out)
         out.append(f)
     return out
 
