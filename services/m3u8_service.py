@@ -362,7 +362,13 @@ def _clean_old_m3u8_tasks(keep_count: int = 100, max_age_days: int = 7) -> None:
             to_delete.add(t["id"])
     if to_delete:
         for tid in to_delete:
-            _M3U8_TASKS.pop(tid, None)
+            gone = _M3U8_TASKS.pop(tid, None)
+            if gone is not None:
+                # 记录都没了就没法再「重试续传」，分片目录留着只是占盘，跟着回收
+                try:
+                    _safe_remove_task_dir(gone)
+                except Exception:  # noqa: BLE001
+                    pass
         _m3u8_tasks_save()
 
 
@@ -748,6 +754,8 @@ async def _download_worker(task_id: str) -> None:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             _archive_enqueue_task(task, final_out_path)
             _clean_old_m3u8_tasks()
+            # 顺手兜底回收历史残留的 .m3u8_tmp_*（按小时节流，不会每次都扫）
+            sweep_m3u8_tmp_dirs_maybe()
             _m3u8_tasks_save()
 
         except asyncio.CancelledError:
@@ -1047,6 +1055,105 @@ def _safe_remove_task_dir(task: Dict[str, Any]) -> int:
                 pass
     shutil.rmtree(real_target, ignore_errors=True)
     return freed
+
+
+# ---------------------------------------------------------------------
+# 11.5 分片暂存目录清扫（合并完成后不留 .m3u8_tmp_*）
+# ---------------------------------------------------------------------
+# 成功合并的分片目录在 worker 里已经 rmtree；但下面三种情况会留下垃圾：
+#   1. 进程被 kill / OOM，成功分支根本没跑到；
+#   2. 失败或取消后任务记录被 _clean_old_m3u8_tasks 清掉，目录成了孤儿；
+#   3. 历史版本留下的老目录（比如 .m3u8_tmp_ce938cb960fe 这类几十 MB 的分片）。
+# 用户报障「ts 合并完成后不自动删除」看到的就是这些残留。
+_M3U8_TMP_DIR_RE = re.compile(r"^\.m3u8_tmp_([A-Za-z0-9_-]{1,64})$")
+# 失败/取消任务的目录保留一段时间，让「重试」还能从已下好的分片续传。
+_M3U8_TMP_KEEP_SECS = 3 * 86400
+# 没有任务记录的孤儿目录只留 1 天（刚被 GC 掉记录时别立刻丢分片）。
+_M3U8_TMP_ORPHAN_KEEP_SECS = 86400
+_M3U8_SWEEP_INTERVAL = 3600.0
+_m3u8_sweep_last = 0.0
+
+
+def sweep_m3u8_tmp_dirs(keep_secs: float = _M3U8_TMP_KEEP_SECS) -> Dict[str, Any]:
+    """回收 downloads/ 下已无用的 .m3u8_tmp_* 分片目录。
+
+    保留范围只有两种：正在下载/合并（queued/running 或协程还活着）的任务，
+    以及保留期内 failed/cancelled 任务（重试可续传）。其余一律删掉——
+    包括状态已是 done 但目录还在的（进程崩溃后重启的典型残留）。
+    """
+    if not os.path.isdir(DOWNLOADS_DIR):
+        return {"ok": True, "removed": [], "freed": 0, "kept": 0}
+    now = time.time()
+    removed: List[str] = []
+    freed = 0
+    kept = 0
+    try:
+        entries = list(os.scandir(DOWNLOADS_DIR))
+    except OSError as e:  # noqa: BLE001
+        return {"ok": False, "message": f"读取下载目录失败: {e}",
+                "removed": [], "freed": 0, "kept": 0}
+
+    for ent in entries:
+        try:
+            if not ent.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        m = _M3U8_TMP_DIR_RE.match(ent.name)
+        if not m:
+            continue
+        tid = m.group(1)
+        task = _M3U8_TASKS.get(tid)
+        active = _M3U8_ACTIVE_TASKS.get(tid)
+        if active is not None and not active.done():
+            kept += 1
+            continue
+        if task is not None:
+            state = str(task.get("state") or "")
+            if state in ("queued", "running"):
+                kept += 1
+                continue
+            try:
+                age = now - float(task.get("updated_at") or 0)
+            except (TypeError, ValueError):
+                age = 0.0
+            if state in ("failed", "cancelled") and age < keep_secs:
+                kept += 1
+                continue
+        else:
+            try:
+                age = now - ent.stat().st_mtime
+            except OSError:
+                age = 0.0
+            if age < _M3U8_TMP_ORPHAN_KEEP_SECS:
+                kept += 1
+                continue
+
+        one = _safe_remove_task_dir({"id": tid})
+        if one or not os.path.isdir(ent.path):
+            removed.append(ent.name)
+            freed += one
+        else:
+            # 撞到 _safe_remove_task_dir 的红线（越界/名字不符）就不动它
+            kept += 1
+
+    if removed:
+        log.info("回收 m3u8 分片目录 %d 个，释放 %.1f MB：%s",
+                 len(removed), freed / 1024.0 / 1024.0, ", ".join(removed))
+    return {"ok": True, "removed": removed, "freed": freed, "kept": kept}
+
+
+def sweep_m3u8_tmp_dirs_maybe() -> None:
+    """按小时节流的自动清扫：合并成功后顺手跑一次，不额外起后台循环。"""
+    global _m3u8_sweep_last
+    now = time.time()
+    if now - _m3u8_sweep_last < _M3U8_SWEEP_INTERVAL:
+        return
+    _m3u8_sweep_last = now
+    try:
+        sweep_m3u8_tmp_dirs()
+    except Exception as e:  # noqa: BLE001
+        log.warning("m3u8 分片目录清扫失败: %s", e)
 
 
 async def delete_m3u8_task(task_id: str) -> Tuple[bool, str, int]:
