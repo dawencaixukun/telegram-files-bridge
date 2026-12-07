@@ -10,7 +10,6 @@
   <div class="page-header">
     <div>
       <h1>订阅归档</h1>
-      <p>命中规则的聊天：下载完成后自动归档到网盘，并按规则清理本地（失败自动重试，最多 3 次）</p>
     </div>
     <button class="btn ghost" @click="runNow()" :disabled="running">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
@@ -58,7 +57,6 @@
       <div class="field">
         <label>优先级权重（数字越大越先判定）</label>
         <input class="input num" type="number" x-model.number="form.priority" placeholder="0">
-        <div class="hint">多规则冲突时优先命中权重高者（首个命中即止）</div>
       </div>
       <div class="field">
         <label>同名冲突策略</label>

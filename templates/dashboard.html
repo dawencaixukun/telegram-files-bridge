@@ -4,13 +4,11 @@
 {% block page_id %}dashboard{% endblock %}
 {% block active_nav %}dashboard{% endblock %}
 {% block page_title %}总览{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">总览 · 刷新于 {{ now_fmt }}</span>{% endblock %}
 
 {% block content %}
 <div class="page-header">
   <div>
     <h1>总览</h1>
-    <p>归档管线运行概览 · 实时数据</p>
   </div>
 </div>
 
@@ -112,7 +110,6 @@
   <div class="card-head" style="justify-content:space-between;">
     <div>
       <h2 class="card-title">任务动态</h2>
-      <div class="card-sub">进行中优先 · 前 8 条</div>
     </div>
     <a class="btn sm ghost" href="/tasks">查看全部 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-chevron"/></svg></a>
   </div>

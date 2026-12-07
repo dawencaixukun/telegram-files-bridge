@@ -10,7 +10,6 @@
 <div class="page-header">
   <div>
     <h1>任务队列</h1>
-    <p>管理下载、校验与归档任务</p>
   </div>
   <div class="row">
     <span class="delta up" style="padding:6px 12px;">运行中 {{ running_count }}</span>
@@ -85,8 +84,7 @@
 <div class="card pad-lg mb-4" x-data="webDownloadPanel()" x-init="init()" style="margin-bottom:var(--space-4);">
   <div class="card-head" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
     <div style="min-width:0;">
-      <h2 class="card-title" style="margin-bottom:2px;">网页下载</h2>
-      <div class="card-sub">浏览器插件（OmniSnag）提交的 M3U8 任务 · 下载完成后自动归档到 OpenList</div>
+      <h2 class="card-title">网页下载</h2>
     </div>
     <div class="row" style="gap:8px;flex-wrap:wrap;">
       <span class="pill" :class="active > 0 ? 'download' : 'pending'">

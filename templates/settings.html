@@ -3,14 +3,12 @@
 {% block page_id %}settings{% endblock %}
 {% block active_nav %}settings{% endblock %}
 {% block page_title %}设置{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">设置 · 配置热更新</span>{% endblock %}
 
 {% block content %}
 <div x-data="settingsForm()" x-init="init()" class="settings-wrap">
   <div class="page-header">
     <div>
       <h1>设置</h1>
-      <p>系统运行参数配置（写入后端数据库，实时生效）</p>
     </div>
   </div>
 
@@ -492,7 +490,6 @@
         <span class="set-key">服务器地址</span>
         <input class="input set-grow" type="text" :value="apiBase" readonly style="font-family:var(--font-mono);font-size:13px;">
       </div>
-      <div class="set-mini">插件里只填这两个值，<code>/api/ext/m3u8</code> 自动拼接；成品落到本地后按归档设置自动入队。</div>
     </div>
     <details class="set-more">
       <summary>接口速查</summary>
