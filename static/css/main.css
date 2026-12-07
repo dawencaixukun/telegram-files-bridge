@@ -3168,6 +3168,20 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 .ui-confirm-foot { margin-top: var(--space-5); }
 .ui-confirm-field { display: flex; flex-direction: column; gap: 6px; margin-top: var(--space-2); }
 .ui-confirm-field label { font-size: 13px; opacity: 0.7; }
+/* 长文件名改名的输入框：单行 420px 只能看到一截中文名，改宽并允许折行 */
+.ui-confirm.ui-confirm-wide { max-width: 560px; }
+.ui-prompt-area {
+  min-height: 0;
+  height: auto;
+  max-height: 168px;
+  overflow-y: auto;
+  resize: none;
+  line-height: 1.55;
+  word-break: break-all;
+  font-size: 14px;
+  font-family: inherit;
+}
+[data-theme="light"] .ui-prompt-area { background: rgba(255, 255, 255, 0.88); }
 
 /* ---------- 顶部导航进度条 ---------- */
 /* 历史事故（线上可复现）：这里曾给 .thumb 加 content-visibility: auto +
