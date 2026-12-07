@@ -790,18 +790,26 @@ def _archive_enqueue_task(task: Dict[str, Any], out_path: str) -> None:
     try:
         import hashlib
         from services.archive_service import _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _archive_enqueue
-        from core.config import _archive_norm_dir, _archive_join, _archive_unique_name
+        from core.config import _archive_norm_dir, _archive_join, _archive_unique_name, _keyword_dir_match
         from core.state import _archive_path_owners
 
         if not bool(_ARCHIVE_CONFIG.get("autoArchive", True)):
             log.info("自动归档开关已关闭，跳过 m3u8 任务 %s", task.get("id"))
             return
+        raw_name = str(task.get("filename") or os.path.basename(out_path) or "m3u8.mp4")
         remote_dir = _archive_norm_dir(str(task.get("remote_dir") or ""))
         if not remote_dir:
             remote_dir = _archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or ""))
+            # 关键词分流（用户 m06028）：插件推送通常不带 remote_dir，成品全砸在
+            # 默认目录根，几十个文件混在一起。文件名命中设置页的关键词表就改投子目录。
+            # 只在「没显式指定目录」时生效 —— 显式指定的目录是用户意图，不覆盖。
+            if remote_dir and remote_dir != "/":
+                kw_dir = _keyword_dir_match(raw_name, base_dir=remote_dir)
+                if kw_dir:
+                    log.info("m3u8 任务 %s 命中名称关键词，归档目录改投 %s", task.get("id"), kw_dir)
+                    remote_dir = kw_dir
         if not remote_dir or remote_dir == "/":
             remote_dir = "/m3u8"
-        raw_name = str(task.get("filename") or os.path.basename(out_path) or "m3u8.mp4")
         digest = hashlib.sha1(str(task.get("url") or "").encode("utf-8")).hexdigest()[:16]
         uid = f"m3u8-{digest}"
         # 云端同名唯一化：本地唯一化只看 downloads/ 目录，管不到网盘上已有的同名

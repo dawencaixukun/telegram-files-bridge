@@ -16,6 +16,7 @@ from core.config import (
     _resolve_host_local_path, _archive_norm_dir, _archive_join,
     _ensure_archive_ext, _same_file_name,
     _archive_unique_name, _archive_name_suffix,
+    _keyword_dir_match,
     _CUSTOM_FILE_NOTES, _is_meaningless_filename,
     APP_ROOT_DIR,
 )
@@ -1420,6 +1421,15 @@ async def _auto_archive_sweep_impl() -> int:
             rule_label = "默认归档"
         else:
             continue
+
+        # 关键词分流（用户 m06028）：目标目录取自设置页默认目录时，文件名命中关键词表
+        # 就改投子目录，避免几十个成品全堆在默认目录根。订阅规则自己渲染出来的目录
+        # 不参与（那是按会话/日期显式配的）。
+        if remote_dir and default_dir and remote_dir == default_dir:
+            kw_dir = _keyword_dir_match(str(t.get("filename") or ""), base_dir=default_dir)
+            if kw_dir:
+                remote_dir = kw_dir
+                rule_label = (rule_label or "默认归档") + f"（关键词 → {kw_dir}）"
 
         if not remote_dir or remote_dir == "/":
             if rule is not None:

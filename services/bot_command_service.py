@@ -290,7 +290,10 @@ def _resolve_target_dir_for_task(t: Dict[str, Any], rules: List[Dict[str, Any]],
 
     def_dir = _archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or ""))
     if def_dir and def_dir != "/":
-        return def_dir, default_policy, default_del
+        # 关键词分流（用户 m06028）：落到默认目录的成品按文件名关键词改投子目录
+        from core.config import _keyword_dir_match
+        kw_dir = _keyword_dir_match(str(t.get("filename") or ""), base_dir=def_dir)
+        return (kw_dir or def_dir), default_policy, default_del
     return None, default_policy, default_del
 
 

@@ -480,6 +480,11 @@ async def archive_config_post(request: Request):
     _ARCHIVE_CONFIG["deleteLocal"] = bool(body.get("deleteLocal"))
     if "cleanFilename" in body:
         _ARCHIVE_CONFIG["cleanFilename"] = bool(body.get("cleanFilename"))
+    if "keywordDirs" in body:
+        # 文件名关键词分流：非法项静默丢弃（_keyword_dirs_clean 兜底），
+        # 不做整体 400 —— 前端列表里删空一行也会带上空 keyword，不该让整次保存失败。
+        from core.config import _keyword_dirs_clean
+        _ARCHIVE_CONFIG["keywordDirs"] = _keyword_dirs_clean(body.get("keywordDirs"))
     if "diskWatermarkGB" in body:
         try:
             _ARCHIVE_CONFIG["diskWatermarkGB"] = max(1.0, min(100.0, float(body.get("diskWatermarkGB") or 5)))

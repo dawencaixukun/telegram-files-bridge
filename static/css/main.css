@@ -3356,3 +3356,17 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 .lk-name .lk-dup.hist { color: #7cc4ff; background: rgba(60, 140, 255, .14); border-color: rgba(60, 140, 255, .35); }
 .lk-name .lk-dup.cloud { color: var(--ok); background: rgba(70, 200, 130, .13); border-color: rgba(70, 200, 130, .32); }
 .lk-name .lk-dup.task { color: var(--warn); background: rgba(235, 180, 60, .13); border-color: rgba(235, 180, 60, .32); }
+
+/* ---- 归档设置：按文件名分流目录的行编辑器（用户 m06028） ---- */
+.kw-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.kw-row .kw-on { flex: none; gap: 6px; white-space: nowrap; }
+.kw-row .kw-on .switch-label { font-size: 13px; }
+@media (max-width: 720px) {
+  .kw-row { grid-template-columns: 1fr; }
+}

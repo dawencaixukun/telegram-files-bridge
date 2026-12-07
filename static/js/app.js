@@ -2217,6 +2217,7 @@ window.openlistCard = function openlistCard() {
         policy: 'overwrite',
         deleteLocal: false,
         cleanFilename: true,
+        keywordDirs: [],
         diskWatermarkGB: 5.0,
         diskAutoClean: true,
         diskHighWatermarkPercent: 85.0,
@@ -2262,6 +2263,7 @@ window.openlistCard = function openlistCard() {
           .then(function (d) {
             if (d && d.ok && d.config) {
               self.cfg = d.config;
+              self.normalizeKeywordDirs();
               if (d.config.defaultDir) {
                 window.__DEFAULT_ARCH_DIR = d.config.defaultDir;
               } else {
@@ -2273,6 +2275,27 @@ window.openlistCard = function openlistCard() {
             }
           })
           .catch(function () {});
+      },
+      /* 关键词分流规则表（用户 m06028）：{id, keyword, dir, enabled}。
+         id 只用于 Alpine x-for 的稳定 key，后端按 id 原样回存。 */
+      normalizeKeywordDirs: function () {
+        if (!Array.isArray(this.cfg.keywordDirs)) this.cfg.keywordDirs = [];
+        this.cfg.keywordDirs.forEach(function (r, i) {
+          if (!r || typeof r !== 'object') return;
+          if (!r.id) r.id = 'kw' + Date.now().toString(36) + '-' + i;
+          if (r.enabled === undefined) r.enabled = true;
+        });
+      },
+      addKeywordDir: function () {
+        this.normalizeKeywordDirs();
+        this.cfg.keywordDirs.push({
+          id: 'kw' + Date.now().toString(36) + '-' + this.cfg.keywordDirs.length,
+          keyword: '', dir: '', enabled: true
+        });
+      },
+      removeKeywordDir: function (idx) {
+        this.normalizeKeywordDirs();
+        this.cfg.keywordDirs.splice(idx, 1);
       },
       save: function () {
         if (this.busy) return;
@@ -2286,6 +2309,7 @@ window.openlistCard = function openlistCard() {
           self.busy = false;
           if (d && d.ok) {
             self.cfg = d.config || self.cfg;
+            self.normalizeKeywordDirs();
             if (self.cfg.defaultDir) {
               window.__DEFAULT_ARCH_DIR = self.cfg.defaultDir;
               try { localStorage.setItem('tg-archive-last-dir', self.cfg.defaultDir); } catch (e) {}
