@@ -30,17 +30,15 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
             <span class="t-ext">{{ (f.filename.rsplit('.', 1)[-1] if '.' in f.filename else '文件') | upper }}</span>
             {% endif %}
+            {# 整页就是云端归档，正常卡片不再逐张标「已归档」（用户 m06856：多余）；
+               只有「云端失效」是例外状态，仍需显式提示。 #}
+            {% if f.status == 'missing' %}
             <span class="t-badge">
-              {% if f.status == 'missing' %}
               <span class="badge danger" title="OpenList 目录里已找不到该文件（可能在云端被删除/移动）">
                 <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:12px;height:12px;display:inline-block;vertical-align:-1px;margin-right:2px;"><use href="#ic-alert"/></svg>云端失效
               </span>
-              {% else %}
-              <span class="badge ok" title="云端正常在存：{{ f.cloud_path }}" style="color:var(--ok);background:rgba(52,211,153,.18);font-weight:600;">
-                <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:12px;height:12px;display:inline-block;vertical-align:-1px;margin-right:2px;"><use href="#ic-cloud"/></svg>已归档
-              </span>
-              {% endif %}
             </span>
+            {% endif %}
             {# 取回中状态胶囊（轮询 JS 控制显隐，与旧表格共用同一 data-ret-pill 契约） #}
             <span class="pill pending" style="display:none;" data-ret-pill data-cloud-path="{{ f.cloud_path }}"><span class="p-dot"></span>取回中</span>
           </div>
