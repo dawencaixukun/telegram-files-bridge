@@ -3333,7 +3333,9 @@ window.openlistCard = function openlistCard() {
 
     var name = card.dataset.name || '文件';
     var size = card.dataset.size || '—';
-    var uid = card.dataset.uid || '—';
+    /* 默认值不能是 '—'：它本身 truthy，'指纹 ID: ' + uid.slice(0,16) + '...'
+       就会渲染成「—...」（用户 m05830 截图里那一行）。 */
+    var uid = card.dataset.uid || '';
     var isArchived = (card.dataset.archived === '1');
     var isDownloaded = (card.dataset.downloaded === '1');
     var cloudPath = card.dataset.cloudPath || '—';
@@ -3353,6 +3355,68 @@ window.openlistCard = function openlistCard() {
 
     if (nameEl) nameEl.textContent = name;
     if (metaEl) metaEl.textContent = '文件大小: ' + size + ' · 指纹 ID: ' + (uid ? uid.slice(0, 16) + '...' : '—');
+
+    /* 链接卡（type=link）单独一版（用户 m05830）：链接消息没有 fileId，
+       档案全在归档索引里，套用文件卡模板只会得到「文件 / —/ —」的空壳。 */
+    if (card.classList.contains('browse-link-card') || card.dataset.lk === '1') {
+      var lkState = card.dataset.archiveState || (card.dataset.downloaded === '1' ? 'downloaded' : 'archived');
+      var lkArchName = card.dataset.archiveName || '';
+      var lkTarget = openlistUrl;
+      if (window.__browseOpenListUrl) {
+        try { lkTarget = window.__browseOpenListUrl(cloudPath, openlistUrl) || openlistUrl; } catch (e) { lkTarget = openlistUrl; }
+      }
+      var lkRow = function (key, val, extra) {
+        return '<div style="display:flex;justify-content:space-between;padding:4px 0;gap:12px;">' +
+          '<span style="color:var(--text-3);white-space:nowrap;">' + key + '</span>' +
+          '<span style="' + (extra || '') + 'word-break:break-all;text-align:right;">' + val + '</span></div>';
+      };
+      var lkMono = 'font-family:var(--font-mono);font-size:12px;';
+      var lkDetails = '';
+      if (lkArchName) lkDetails += lkRow('归档文件名', lkArchName, lkMono);
+      if (lkState === 'downloaded') {
+        if (iconEl) iconEl.textContent = '💾';
+        if (headEl) headEl.textContent = '链接视频已下载';
+        if (promptEl) {
+          promptEl.className = 'quick-status-banner info';
+          promptEl.innerHTML = '💾 <b>提示：</b>这条链接里的视频已经下载完成，重复点「解析」不会再次下载；确需重下请点「⚡ 强制重新下载」。';
+        }
+        lkDetails += lkRow('存储状态', '已下载（自动屏蔽重复下载）', 'color:var(--ok);font-weight:600;');
+      } else {
+        if (iconEl) iconEl.textContent = '☁️';
+        if (headEl) headEl.textContent = '云端网盘已归档资产';
+        if (promptEl) {
+          promptEl.className = 'quick-status-banner warning';
+          promptEl.innerHTML = '☁️ <b>提示：</b>这条链接里的视频已于 <b>' + (archivedDate || '近期') + '</b> 安全归档至网盘，无需重复占用 VPS 磁盘和带宽下载。';
+        }
+        lkDetails += lkRow('目标网盘', cloudDrive || '默认网盘', 'font-weight:600;');
+        lkDetails += lkRow('网盘存储路径', cloudPath || '—', lkMono);
+        lkDetails += lkRow('归档时间', archivedDate || '—');
+      }
+      lkDetails += lkRow('文件唯一标识', uid || '—', lkMono);
+      if (detailsEl) detailsEl.innerHTML = lkDetails;
+      if (btnPrimary) {
+        btnPrimary.style.display = 'inline-flex';
+        btnPrimary.className = 'btn';
+        btnPrimary.textContent = lkTarget ? '🔗 直达网盘查看' : '🔗 打开原链接';
+        btnPrimary.onclick = function () {
+          if (lkTarget) { window.open(lkTarget, '_blank', 'noopener'); return; }
+          window.__closeBrowseAssetDrawer();
+          if (window.__browseLinkOpen) window.__browseLinkOpen(card);
+        };
+      }
+      if (btnSecondary) {
+        btnSecondary.style.display = 'inline-flex';
+        btnSecondary.className = 'btn primary';
+        btnSecondary.textContent = '⚡ 强制重新下载';
+        btnSecondary.onclick = function () {
+          window.__closeBrowseAssetDrawer();
+          if (window.__browseLinkForceDownload) window.__browseLinkForceDownload(card);
+        };
+      }
+      backdrop.classList.add('show');
+      document.body.classList.add('modal-open');
+      return;
+    }
 
     if (isArchived) {
       if (iconEl) iconEl.textContent = '☁️';
