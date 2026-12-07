@@ -2249,12 +2249,16 @@ window.openlistCard = function openlistCard() {
         // 可用空间，但前端从未调用它 —— cfg.diskUsagePercent 初值是写死的 0，
         // 于是页面恒显「占用 0% · 可用 0 GB」，连高水位告警也永不触发。
         // 这里补上真实的取值。
+        // 两个请求谁先回不定：/archive/config 直接整体替换 cfg，会把先取到的
+        // 磁盘指标冲回 0，所以把水位单独记一份，配置到位后再盖回去。
+        var disk = null;
         fetch('/api/disk/watermark/status', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) {
             if (d && d.ok) {
-              self.cfg.diskUsagePercent = Number(d.usagePercent) || 0;
-              self.cfg.diskFreeGB = Number(d.freeGB) || 0;
+              disk = { usage: Number(d.usagePercent) || 0, free: Number(d.freeGB) || 0 };
+              self.cfg.diskUsagePercent = disk.usage;
+              self.cfg.diskFreeGB = disk.free;
             }
           })
           .catch(function () {});
@@ -2263,6 +2267,10 @@ window.openlistCard = function openlistCard() {
           .then(function (d) {
             if (d && d.ok && d.config) {
               self.cfg = d.config;
+              if (disk) {
+                self.cfg.diskUsagePercent = disk.usage;
+                self.cfg.diskFreeGB = disk.free;
+              }
               self.normalizeKeywordDirs();
               if (d.config.defaultDir) {
                 window.__DEFAULT_ARCH_DIR = d.config.defaultDir;
