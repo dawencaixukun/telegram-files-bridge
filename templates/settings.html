@@ -6,7 +6,7 @@
 {% block ctx_chip %}<span class="ctx-chip">设置 · 配置热更新</span>{% endblock %}
 
 {% block content %}
-<div x-data="settingsForm()" x-init="init()" style="max-width:840px;">
+<div x-data="settingsForm()" x-init="init()" class="settings-wrap">
   <div class="page-header">
     <div>
       <h1>设置</h1>
@@ -14,8 +14,11 @@
     </div>
   </div>
 
+  <!-- 两列卡片网格：短卡并排，长卡整宽跨列；order 决定视觉顺序（DOM 顺序不变） -->
+  <div class="set-grid">
+
   <!-- 下载 -->
-  <div class="card pad-lg mb-4">
+  <div class="card pad-lg mb-4" style="order:1;">
     <div class="card-head"><h2 class="card-title">下载</h2></div>
     <div class="set-list">
       <div class="set-row">
@@ -34,7 +37,7 @@
   </div>
 
   <!-- 显示与预览 -->
-  <div class="card pad-lg mb-4">
+  <div class="card pad-lg mb-4" style="order:2;">
     <div class="card-head"><h2 class="card-title">显示与预览</h2></div>
     <div class="set-list">
       <div class="set-row">
@@ -65,7 +68,7 @@
   </div>
 
   <!-- 修改管理台密码 -->
-  <div class="card pad-lg mb-4">
+  <div class="card pad-lg mb-4" style="order:3;">
     <div class="card-head"><h2 class="card-title">修改管理台密码</h2></div>
     <div class="set-list">
       <div class="set-row">
@@ -84,7 +87,7 @@
   </div>
 
   <!-- OpenList 云端存储 -->
-  <div class="card pad-lg mb-4" x-data="openlistCard()" x-init="load()">
+  <div class="card pad-lg mb-4" x-data="openlistCard()" x-init="load()" style="order:5;">
     <div class="card-head" style="justify-content:space-between;">
       <h2 class="card-title">OpenList 云端存储</h2>
       <span class="pill" :class="st.loggedIn ? (st.verified ? 'archived' : 'failed') : 'pending'">
@@ -152,7 +155,7 @@
   </div>
 
   <!-- AI 接入（MCP） -->
-  <div class="card pad-lg mb-4" x-data="mcpCard()" x-init="load()">
+  <div class="card pad-lg mb-4" x-data="mcpCard()" x-init="load()" style="order:4;">
     <div class="card-head" style="justify-content:space-between;">
       <div style="display:flex;align-items:center;gap:12px;">
         <h2 class="card-title">AI 接入（MCP）</h2>
@@ -190,7 +193,7 @@
   </div>
 
   <!-- Session 备份与还原 -->
-  <div class="card pad-lg mb-4" x-data="sessionBackupCard()" x-init="load()">
+  <div class="card pad-lg mb-4 set-span-2" x-data="sessionBackupCard()" x-init="load()" style="order:9;">
     <div class="card-head" style="justify-content:space-between;">
       <div style="display:flex;align-items:center;gap:12px;">
         <h2 class="card-title">Session 备份与还原</h2>
@@ -319,7 +322,7 @@
   </div>
 
   <!-- TG 请求节流（防封号） -->
-  <div class="card pad-lg mb-4" x-data="throttleSettingsCard()" x-init="load()">
+  <div class="card pad-lg mb-4" x-data="throttleSettingsCard()" x-init="load()" style="order:7;">
     <div class="card-head" style="justify-content:space-between;align-items:center;gap:12px;">
       <h2 class="card-title">TG 请求节流（防封号）</h2>
       <span class="pill" style="flex-shrink:0;" :class="cfg.enabled ? 'archived' : 'pending'">
@@ -406,7 +409,7 @@
   </div>
 
   <!-- Telegram 消息通知外发 -->
-  <div class="card pad-lg mb-4" x-data="notifySettingsCard()" x-init="load()">
+  <div class="card pad-lg mb-4" x-data="notifySettingsCard()" x-init="load()" style="order:8;">
     <div class="card-head" style="justify-content:space-between;align-items:center;gap:12px;">
       <div style="display:flex;align-items:center;gap:12px;">
         <h2 class="card-title">Telegram 消息通知外发</h2>
@@ -466,7 +469,7 @@
   </div>
 
   <!-- 浏览器插件接入 -->
-  <div class="card pad-lg mb-4" x-data="extPluginCard()" x-init="load()">
+  <div class="card pad-lg mb-4" x-data="extPluginCard()" x-init="load()" style="order:6;">
     <div class="card-head" style="justify-content:space-between;align-items:center;gap:12px;">
       <h2 class="card-title">浏览器插件接入</h2>
       <span class="pill" :class="cfg.token ? 'archived' : 'pending'" style="flex-shrink:0;">
@@ -505,7 +508,7 @@
   </div>
 
   <!-- 归档与自动转存：一行一条设置，只留控件本身，不写说明文字 -->
-  <div class="card pad-lg mb-4" x-data="archiveSettingsCard()" x-init="load()">
+  <div class="card pad-lg mb-4 set-span-2" x-data="archiveSettingsCard()" x-init="load()" style="order:10;">
     <div class="card-head" style="justify-content:space-between;align-items:center;gap:12px;">
       <h2 class="card-title">归档与自动转存</h2>
       <span class="pill" style="flex-shrink:0;" :class="cfg.autoArchive ? (cfg.defaultDir ? 'archived' : 'pending') : 'pending'">
@@ -647,7 +650,7 @@
     </div>
   </div>
 
-  <div class="card pad-lg mb-4" id="systemDoctorCard" x-data="doctorCard()" x-init="init()" style="margin-bottom:var(--space-5);">
+  <div class="card pad-lg mb-4 set-span-2" id="systemDoctorCard" x-data="doctorCard()" x-init="init()" style="order:11;">
     <div class="card-head" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
       <div style="display:flex;align-items:center;gap:12px;">
         <span style="font-size:22px;">🩺</span>
@@ -765,6 +768,8 @@
       </div>
     </div>
   </div>
+
+  </div><!-- /set-grid -->
 
   <div class="row" style="position:sticky;bottom:16px;justify-content:flex-end;z-index:10;pointer-events:none;">
     <button class="btn primary" style="padding:13px 28px;pointer-events:auto;" :disabled="saving" @click="save()">
