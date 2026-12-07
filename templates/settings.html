@@ -384,167 +384,132 @@
     </div>
   </div>
 
-  <!-- 归档与自动转存：默认归档目录、自动归档开关、目录选择器 -->
+  <!-- 归档与自动转存：一行一条设置，只留控件本身，不写说明文字 -->
   <div class="card pad-lg mb-4" x-data="archiveSettingsCard()" x-init="load()">
-    <div class="card-head" style="justify-content:space-between;align-items:flex-start;gap:12px;">
-      <div style="min-width:0;">
-        <h2 class="card-title" style="margin-bottom:2px;">归档与自动转存</h2>
-        <div class="hint">配置下载完成后的默认归档位置（OpenList 网盘目录）与自动转存规则</div>
-      </div>
-      <span class="pill" style="flex-shrink:0;margin-top:2px;" :class="cfg.autoArchive ? (cfg.defaultDir ? 'archived' : 'pending') : 'pending'">
+    <div class="card-head" style="justify-content:space-between;align-items:center;gap:12px;">
+      <h2 class="card-title">归档与自动转存</h2>
+      <span class="pill" style="flex-shrink:0;" :class="cfg.autoArchive ? (cfg.defaultDir ? 'archived' : 'pending') : 'pending'">
         <span class="p-dot"></span>
         <span x-text="cfg.autoArchive ? (cfg.defaultDir ? '自动归档已开启' : '未指定默认目录') : '自动归档已关闭'"></span>
       </span>
     </div>
 
-    {# 分组一：归档方式（是否自动归档、是否删除本地） #}
-    <div class="set-group">
-      <div class="set-group-title">归档方式</div>
-      <div class="grid g-2">
-        <div class="field" style="margin-bottom:0;">
-          <label class="switch-row">
-            <span class="switch"><input type="checkbox" x-model="cfg.autoArchive"><span class="track"></span></span>
-            <span class="switch-label"><b>下载完成自动归档</b><br>任务下载完成后自动排队上传至 OpenList 网盘</span>
-          </label>
-        </div>
-        <div class="field" style="margin-bottom:0;">
-          <label class="switch-row">
-            <span class="switch"><input type="checkbox" x-model="cfg.deleteLocal"><span class="track"></span></span>
-            <span class="switch-label"><b>归档成功后自动删除本地文件</b><br>上传成功后清理本地磁盘，释放存储空间</span>
-          </label>
-        </div>
+    <div class="arch-list">
+      {# 三个开关一行：都是开/关语义，横排扫一眼就看完 #}
+      <div class="arch-row">
+        <label class="arch-switch">
+          <span class="switch"><input type="checkbox" x-model="cfg.autoArchive"><span class="track"></span></span>
+          <span>自动归档</span>
+        </label>
+        <label class="arch-switch">
+          <span class="switch"><input type="checkbox" x-model="cfg.deleteLocal"><span class="track"></span></span>
+          <span>归档后删本地</span>
+        </label>
+        <label class="arch-switch">
+          <span class="switch"><input type="checkbox" x-model="cfg.cleanFilename"><span class="track"></span></span>
+          <span>广告清洗</span>
+        </label>
       </div>
-    </div>
 
-    {# 分组二：目标位置与命名 #}
-    <div class="set-group">
-      <div class="set-group-title">目标位置与命名</div>
-      <div class="grid g-2">
-        <div class="field" style="margin-bottom:0;">
-          <label for="cfgDefaultDir">默认归档位置（OpenList 网盘目录）</label>
-          <div class="arch-dir-field" style="position:relative;">
-            <input id="cfgDefaultDir" class="input" type="text" x-model="cfg.defaultDir"
-                   placeholder="输入或点击右侧 ▾ 选择，如 /阿里云盘/tg-archive" autocomplete="off" spellcheck="false">
-            <button type="button" class="arch-dir-arrow" :class="{ 'open': dirOpen }"
-                    aria-label="浏览目录" @click="toggleDir()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                   stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
-            </button>
-            <div class="arch-dd-scrim" x-show="dirOpen" x-cloak @click="dirOpen = false"></div>
-            <div class="arch-dropdown" x-show="dirOpen" @click.away="dirOpen = false" style="display:none;" :style="{ display: dirOpen ? 'flex' : 'none' }">
-              <div class="arch-crumb">
-                <template x-for="(seg, idx) in crumbList" :key="idx">
-                  <span class="crumb-seg">
-                    <a href="javascript:void(0)" class="crumb-link" :class="{ 'cur': idx === crumbList.length - 1 }"
-                       @click="loadDir(seg.path)" x-text="seg.label"></a>
-                    <span class="crumb-sep" x-show="idx < crumbList.length - 1">/</span>
-                  </span>
-                </template>
+      {# 默认归档目录：输入框 + ▾ 目录选择器（浏览逻辑原样保留） #}
+      <div class="arch-row">
+        <span class="arch-key">默认归档目录</span>
+        <div class="arch-dir-field arch-field" style="position:relative;">
+          <input id="cfgDefaultDir" class="input" type="text" x-model="cfg.defaultDir"
+                 placeholder="如 /onedrive/yello" autocomplete="off" spellcheck="false">
+          <button type="button" class="arch-dir-arrow" :class="{ 'open': dirOpen }"
+                  aria-label="浏览目录" @click="toggleDir()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
+          </button>
+          <div class="arch-dd-scrim" x-show="dirOpen" x-cloak @click="dirOpen = false"></div>
+          <div class="arch-dropdown" x-show="dirOpen" @click.away="dirOpen = false" style="display:none;" :style="{ display: dirOpen ? 'flex' : 'none' }">
+            <div class="arch-crumb">
+              <template x-for="(seg, idx) in crumbList" :key="idx">
+                <span class="crumb-seg">
+                  <a href="javascript:void(0)" class="crumb-link" :class="{ 'cur': idx === crumbList.length - 1 }"
+                     @click="loadDir(seg.path)" x-text="seg.label"></a>
+                  <span class="crumb-sep" x-show="idx < crumbList.length - 1">/</span>
+                </span>
+              </template>
+            </div>
+            <div class="arch-dir-list">
+              <div class="arch-dir-row arch-up-row" x-show="browsePath && browsePath !== '/'"
+                   @click="goUpDir()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round" class="arch-up-icon"><use href="#ic-chevron"/></svg>
+                <span class="d-name">返回上一级</span>
               </div>
-              <div class="arch-dir-list">
-                <div class="arch-dir-row arch-up-row" x-show="browsePath && browsePath !== '/'"
-                     @click="goUpDir()">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                       stroke-linecap="round" stroke-linejoin="round" class="arch-up-icon"><use href="#ic-chevron"/></svg>
-                  <span class="d-name">返回上一级</span>
+              <template x-for="d in dirs" :key="d.path">
+                <div class="arch-dir-row" @click="loadDir(d.path)">
+                  <span class="arch-dir-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#ic-folder"/></svg></span>
+                  <span class="d-name" x-text="d.name"></span>
+                  <svg class="arch-dir-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                       stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
                 </div>
-                <template x-for="d in dirs" :key="d.path">
-                  <div class="arch-dir-row" @click="loadDir(d.path)">
-                    <span class="arch-dir-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#ic-folder"/></svg></span>
-                    <span class="d-name" x-text="d.name"></span>
-                    <svg class="arch-dir-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                         stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
-                  </div>
-                </template>
-                <div class="arch-dir-empty" x-show="!dirs.length && !loadingDirs">此目录下无子目录</div>
-                <div class="arch-dir-empty" x-show="loadingDirs">加载中…</div>
-              </div>
-              <div class="arch-drop-foot">
-                <span class="arch-drop-cur" x-text="browsePath || '/'"></span>
-                <button type="button" class="btn sm primary" @click="pickCurrentDir()">
-                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
-                  使用此目录
-                </button>
-              </div>
+              </template>
+              <div class="arch-dir-empty" x-show="!dirs.length && !loadingDirs">此目录下无子目录</div>
+              <div class="arch-dir-empty" x-show="loadingDirs">加载中…</div>
+            </div>
+            <div class="arch-drop-foot">
+              <span class="arch-drop-cur" x-text="browsePath || '/'"></span>
+              <button type="button" class="btn sm primary" @click="pickCurrentDir()">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
+                使用此目录
+              </button>
             </div>
           </div>
-          <div class="hint">未匹配特定「订阅规则」的任务完成下载后归档至此；点 ▾ 浏览各挂载网盘</div>
-        </div>
-        <div class="field" style="margin-bottom:0;">
-          <label>同名冲突处理</label>
-          <select class="select" x-model="cfg.policy">
-            <option value="overwrite">覆盖（云端存在同名文件则覆盖）</option>
-            <option value="skip">跳过已存在（云端已有同名文件则直接标记完成）</option>
-          </select>
-          <div class="hint">目标目录中已存在同名文件时的处理策略</div>
         </div>
       </div>
-    </div>
 
-    {# 分组三：文件与磁盘保护 #}
-    {# 磁盘保护控件多（开关+两个输入+实时读数），双列里必然"右挤左空"。
-       改为通栏：广告清洗独占一行，磁盘保护整行通栏，密度均衡。 #}
-    <div class="set-group">
-      <div class="set-group-title">文件与磁盘保护</div>
-      <div class="field" style="margin-bottom:var(--space-4);">
-        <label class="switch-row">
-          <span class="switch"><input type="checkbox" x-model="cfg.cleanFilename"><span class="track"></span></span>
-          <span class="switch-label"><b>文件名广告清洗</b>（Emby / Jellyfin 友好）——归档时自动去除文件名中的 @频道、推广群号、方括号广告标签；仅清洗文件名显示，不影响文件内容</span>
-        </label>
+      <div class="arch-row">
+        <span class="arch-key">同名冲突</span>
+        <select class="select arch-field arch-select" x-model="cfg.policy">
+          <option value="overwrite">覆盖</option>
+          <option value="skip">跳过已存在</option>
+        </select>
       </div>
-      <div class="field" style="margin-bottom:0;">
-        <label class="switch-row">
+
+      <div class="arch-row">
+        <span class="arch-key">磁盘水位</span>
+        <label class="arch-switch">
           <span class="switch"><input type="checkbox" x-model="cfg.diskAutoClean"><span class="track"></span></span>
-          <span class="switch-label"><b>VPS 磁盘高低水位熔断保护</b>——达到高水位时挂起新下载并应急清理已归档文件，回落到低水位后自动恢复</span>
+          <span>自动熔断</span>
         </label>
-        <div class="row" style="gap:10px;margin-top:10px;align-items:center;">
-          <span class="hint" style="flex:none;">高水位 &ge;</span>
-          <input class="input num" type="number" min="50" max="98" style="width:76px;height:34px;padding:4px 8px;flex:none;" x-model.number="cfg.diskHighWatermarkPercent">
-          <span class="hint" style="flex:none;">% 熔断</span>
-          <span class="hint" style="flex:none;opacity:.6;">|</span>
-          <span class="hint" style="flex:none;">低水位 &le;</span>
-          <input class="input num" type="number" min="30" max="90" style="width:76px;height:34px;padding:4px 8px;flex:none;" x-model.number="cfg.diskLowWatermarkPercent">
-          <span class="hint" style="flex:none;">% 恢复</span>
-          <span style="flex:1;"></span>
-          <span class="hint" style="flex:none;">当前占用率 <b x-text="(cfg.diskUsagePercent || 0) + '%'"></b> · 可用 <b x-text="(cfg.diskFreeGB || 0) + ' GB'"></b>
-            <span x-show="(cfg.diskUsagePercent || 0) >= (cfg.diskHighWatermarkPercent || 85)" style="color:var(--err);font-weight:700;">⚠️ 已达熔断线</span>
-          </span>
-          <button type="button" class="btn sm ghost" style="flex:none;"
-                  onclick="window.__openDiskBreakdown && window.__openDiskBreakdown(this)">查看目录占用明细</button>
-        </div>
+        <span class="arch-mini">高 ≥</span>
+        <input class="input num arch-num" type="number" min="50" max="98" x-model.number="cfg.diskHighWatermarkPercent">
+        <span class="arch-mini">%</span>
+        <span class="arch-mini">低 ≤</span>
+        <input class="input num arch-num" type="number" min="30" max="90" x-model.number="cfg.diskLowWatermarkPercent">
+        <span class="arch-mini">%</span>
+        <span class="arch-usage"><b x-text="(cfg.diskUsagePercent || 0) + '%'"></b> · 可用 <b x-text="(cfg.diskFreeGB || 0) + ' GB'"></b>
+          <span x-show="(cfg.diskUsagePercent || 0) >= (cfg.diskHighWatermarkPercent || 85)" style="color:var(--err);font-weight:700;">已达熔断线</span>
+        </span>
+        <button type="button" class="btn sm ghost" style="flex:none;"
+                onclick="window.__openDiskBreakdown && window.__openDiskBreakdown(this)">占用明细</button>
+      </div>
+
+      {# 按文件名分流目录：标题 + 添加按钮同排，下面一行一条规则 #}
+      <div class="arch-row arch-row-sep">
+        <span class="arch-key">按文件名分流目录</span>
+        <button type="button" class="btn sm ghost" style="margin-left:auto;" @click="addKeywordDir()">+ 添加规则</button>
+      </div>
+      <div class="kw-list">
+        <template x-for="(r, idx) in (cfg.keywordDirs || [])" :key="r.id || idx">
+          <div class="kw-row">
+            <input class="input" type="text" x-model="r.keyword" placeholder="关键词，多个用逗号" autocomplete="off" spellcheck="false">
+            <span class="kw-arrow">→</span>
+            <input class="input" type="text" x-model="r.dir" placeholder="目录，如 cuteli" autocomplete="off" spellcheck="false">
+            <label class="switch kw-on" title="启用"><input type="checkbox" x-model="r.enabled"><span class="track"></span></label>
+            <button type="button" class="btn sm ghost" @click="removeKeywordDir(idx)">删除</button>
+          </div>
+        </template>
       </div>
     </div>
 
-    {# 分组四：按文件名分流目录（用户 m06028）——插件推送的成品原本全落默认目录根 #}
-    <div class="set-group">
-      <div class="set-group-title">按文件名分流目录</div>
-      <div class="hint" style="margin-bottom:2px;">
-        文件名包含关键词就改投指定目录，省得几十个成品全堆在默认目录根。
-        关键词可填多个（逗号分隔，大小写不敏感，按子串匹配）；目录不带 <code>/</code> 表示「默认归档位置」下的子目录，带 <code>/</code> 表示网盘绝对路径。
-        只在「没有显式指定归档目录」时生效，订阅规则自己的目录模板不受影响。
-      </div>
-      <div class="kw-row" x-show="!(cfg.keywordDirs && cfg.keywordDirs.length)" style="display:none;">
-        <span class="hint">还没有规则，点下面「添加规则」开始，例如关键词 <code>cuteli</code> → 目录 <code>cuteli</code>。</span>
-      </div>
-      <template x-for="(r, idx) in (cfg.keywordDirs || [])" :key="r.id || idx">
-        <div class="kw-row">
-          <input class="input" type="text" x-model="r.keyword" placeholder="关键词，如 cuteli,萝莉" autocomplete="off" spellcheck="false">
-          <input class="input" type="text" x-model="r.dir" placeholder="目标目录，如 cuteli 或 /onedrive/yello/cuteli" autocomplete="off" spellcheck="false">
-          <label class="switch-row kw-on">
-            <span class="switch"><input type="checkbox" x-model="r.enabled"><span class="track"></span></span>
-            <span class="switch-label">启用</span>
-          </label>
-          <button type="button" class="btn sm ghost" @click="removeKeywordDir(idx)">删除</button>
-        </div>
-      </template>
-      <button type="button" class="btn sm ghost" style="margin-top:8px;" @click="addKeywordDir()">+ 添加规则</button>
-    </div>
-
-    {# 统计独立成块：原先直接浮在卡片底部、与按钮混在一起，容易被忽略 #}
     <div class="set-stats" x-show="cfg.stats && (cfg.stats.enqueued > 0 || cfg.stats.done > 0)" style="display:none;">
-      <span class="stat-label">默认规则统计</span>
-      <span class="stat"><span class="stat-label">累计自动入队</span><b x-text="cfg.stats.enqueued || 0"></b></span>
-      <span class="stat"><span class="stat-label">已归档完成</span><b x-text="cfg.stats.done || 0"></b></span>
+      <span class="stat"><span class="stat-label">累计入队</span><b x-text="cfg.stats.enqueued || 0"></b></span>
+      <span class="stat"><span class="stat-label">已归档</span><b x-text="cfg.stats.done || 0"></b></span>
       <span class="stat" x-show="cfg.stats.failed > 0"><span class="stat-label">失败</span><b x-text="cfg.stats.failed" style="color:var(--err);"></b></span>
     </div>
 
@@ -554,7 +519,7 @@
         <svg x-show="!busy" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
         保存归档设置
       </button>
-      <button type="button" class="btn ghost" style="height:38px;padding:9px 18px;" :disabled="sweeping" @click="triggerSweep()" title="立即检测所有已完成下载并归档">
+      <button type="button" class="btn ghost" style="height:38px;padding:9px 18px;" :disabled="sweeping" @click="triggerSweep()">
         <span x-show="sweeping" class="spinner"></span>
         <svg x-show="!sweeping" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
         <span x-text="sweeping ? '正在扫描…' : '立即扫描归档'">立即扫描归档</span>
