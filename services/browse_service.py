@@ -635,7 +635,8 @@ def _link_archive_state(links: Any, ai: Any = None) -> Dict[str, Any]:
     """
     out: Dict[str, Any] = {
         "known": 0, "archived": 0, "downloaded": 0, "state": "",
-        "uid": "", "filename": "", "size": 0, "remotePath": "", "url": "",
+        "uid": "", "filename": "", "size": 0, "sizeText": "", "remotePath": "",
+        "url": "", "archivedAt": "",
     }
     entries: List[Dict[str, Any]] = []
     seen: set = set()
@@ -680,11 +681,27 @@ def _link_archive_state(links: Any, ai: Any = None) -> Dict[str, Any]:
         out["uid"] = str(hit_job.get("unique_id") or "")
         out["filename"] = str(hit_job.get("filename") or hit_job.get("raw_filename") or "")
         out["size"] = hit_job.get("size_bytes") or 0
+        # 资产详情抽屉要「642.2 MB / 12-08 03:12」这种人话（用户 m05830）：
+        # 只给字节数和原始时间戳，卡片与抽屉只能显示成「—」或一长串数字。
+        out["sizeText"] = _fmt_size(out["size"]) if out["size"] else ""
         out["remotePath"] = rp
+        _arch_ts = hit_job.get("archived_at") or hit_job.get("created_at") or 0
+        out["archivedAt"] = _fmt_time(_arch_ts) if _arch_ts else ""
         try:
             out["url"] = _openlist_direct_url(rp) if rp else ""
         except Exception:  # noqa: BLE001
             out["url"] = ""
+    if not out["sizeText"]:
+        # 只有「已下载」没有归档 job 时拿不到 size_bytes：退回链接索引里的原文件大小
+        for f in entries:
+            try:
+                _sz = int(f.get("size") or 0)
+            except (TypeError, ValueError):
+                _sz = 0
+            if _sz > 0:
+                out["size"] = _sz
+                out["sizeText"] = _fmt_size(_sz)
+                break
     return out
 
 
@@ -902,6 +919,12 @@ async def _resolve_link_thumbs(links, tg_id: Any = None,
             "label": label,
             "filename": st.get("filename") or "",
             "remotePath": st.get("remotePath") or "",
+            # 预取路径也要够撑起资产详情抽屉（用户 m05830）：
+            # 首屏没渲染出这几个字段时，点卡片就是一片空白。
+            "uid": st.get("uid") or "",
+            "sizeText": st.get("sizeText") or "",
+            "url": st.get("url") or "",
+            "archivedAt": st.get("archivedAt") or "",
         }
     return {"ok": bool(thumbs), "thumbs": thumbs, "count": hits, "total": len(clean),
             "archive": archive,

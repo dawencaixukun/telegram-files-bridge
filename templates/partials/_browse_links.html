@@ -10,7 +10,18 @@
      data-note="{{ l.note }}"
      data-downloadable="{{ '1' if l.downloadable else '0' }}"
      data-archived="{{ '1' if l.archived else '0' }}"
+     data-downloaded="{{ '1' if l.archive and l.archive.state == 'downloaded' else '0' }}"
      data-archive-state="{{ l.archive.state if l.archive else '' }}"
+     {# 资产详情抽屉（用户 m05830）：链接卡没有 fileId，抽屉只有拿到这组
+        data-* 才画得出内容，否则就是「文件 / —/ —」的空壳。 #}
+     data-lk="1"
+     data-name="{{ l.note or l.title }}"
+     data-size="{{ l.archive.sizeText if l.archive else '' }}"
+     data-uid="{{ l.archive.uid if l.archive else '' }}"
+     data-cloud-path="{{ l.archive.remotePath if l.archive else '' }}"
+     data-openlist-url="{{ l.archive.url if l.archive else '' }}"
+     data-archived-date="{{ l.archive.archivedAt if l.archive else '' }}"
+     data-archive-name="{{ l.archive.filename if l.archive else '' }}"
      onclick="window.__browseCardClick(event, this)">
   <div class="t-img">
     {% if l.thumb %}

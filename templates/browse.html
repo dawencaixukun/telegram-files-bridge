@@ -1044,6 +1044,15 @@
       if (!card) return;
       card.dataset.archived = '1';
       if (st.state) card.dataset.archiveState = st.state;
+      /* 预取回来的状态也要能撑起资产详情抽屉（用户 m05830）：
+         首屏没渲染 data-* 的卡片，抽屉点开就是一片空白。 */
+      if (st.state === 'downloaded') card.dataset.downloaded = '1';
+      if (st.uid) card.dataset.uid = st.uid;
+      if (st.sizeText) card.dataset.size = st.sizeText;
+      if (st.filename) card.dataset.archiveName = st.filename;
+      if (st.remotePath) card.dataset.cloudPath = st.remotePath;
+      if (st.url) card.dataset.openlistUrl = st.url;
+      if (st.archivedAt) card.dataset.archivedDate = st.archivedAt;
       card.classList.add('is-archived');
       var badge = card.querySelector('.t-badge');
       if (badge) {
@@ -1077,6 +1086,35 @@
       return;
     }
     window.__browseLinkResolveLinks(links, [card], btn);
+  };
+  /* 已归档链接卡片的「⚡ 强制重新下载」（用户 m05830）：
+     正常「解析」会被查重挡回去，抽屉里这个按钮是唯一显式绕过的入口，
+     服务端 /browse/link-download 带 force 跳过台账比对。 */
+  window.__browseLinkForceDownload = function (card) {
+    if (!card) return;
+    var links = window.__browseLinkParse(card);
+    if (!links.length) {
+      window.__toast('这条消息里没有可解析的链接', 'error', '只有 t.me 链接能解析下载，其它站点请点「打开」');
+      return;
+    }
+    var notes = {};
+    var n = card.dataset.note || '';
+    if (n) links.forEach(function (u) { if (!notes[u]) notes[u] = n; });
+    window.__toast('正在强制解析链接', 'info', '绕过查重重新入队，首次解析最长约 30 秒');
+    fetch('/browse/link-download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+      body: JSON.stringify({ links: links, force: true, notes: notes })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok) {
+        window.__toast('强制重新下载失败', 'error', (d && d.message) || '链接解析不到可下载的文件');
+        return;
+      }
+      window.__toast('已强制提交', 'info', d.message || '已绕过查重重新入队');
+      window.__browseLinkMark([card]);
+    }).catch(function (e) {
+      window.__toast('强制重新下载失败', 'error', '网络错误：' + e);
+    });
   };
   /* 解析 + 分流：
      - 0 个文件：报错（服务端已把超时/解析失败翻成中文）；

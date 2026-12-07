@@ -336,18 +336,29 @@ async def browse_link_download(request: Request):
             clean.append(u)
     if not clean:
         return JSONResponse({"ok": False, "message": "没有选中可下载的链接"})
+    # 已归档的链接卡片点「⚡ 强制重新下载」要绕过查重（用户 m05830）：
+    # 抽屉里的显式按钮就是「我知道它归档过，仍要重下」的唯一入口。
+    force = bool(body.get("force"))
+    raw_notes = body.get("notes")
+    notes: Dict[str, str] = {}
+    if isinstance(raw_notes, dict):
+        for k, v in raw_notes.items():
+            n = _sanitize_note_filename(str(v or ""))
+            if n:
+                notes[str(k)] = n
     # 磁盘水位熔断：链接解析成文件后同样要落盘，保护水位必须提前拦
     guard = await _disk_guard_or_enqueue_links(clean, "browse")
     if guard is not None:
         return JSONResponse(guard)
     try:
-        ok_count, err = await _resolve_links_to_files(clean)
+        ok_count, err = await _resolve_links_to_files(
+            clean, force=force, notes_by_link=(notes or None))
     except Exception as e:  # noqa: BLE001
         log.error("browse 链接下载失败: %s", e)
         return JSONResponse({"ok": False, "message": _tg_err_public(e)})
     if ok_count:
         return JSONResponse({"ok": True, "count": ok_count,
-                             "message": "已提交 %d 条链接" % ok_count})
+                             "message": "已%s提交 %d 条链接" % ("强制" if force else "", ok_count)})
     return JSONResponse({"ok": False, "message": err or "链接解析不到可下载的文件"})
 
 
