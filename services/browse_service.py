@@ -395,7 +395,10 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
     seen_mids: set = set()
     cur = int(cursor or 0)
     next_cursor = 0
-    for _round in range(4):
+    # TDLib 冷缓存时同一个 GetChatHistory 会先回一小段、再补满（实测 1 → 51 → 100 条）。
+    # 所以「短页」不等于「历史到底」：同一游标重试，直到条数不再增长才认账。
+    prev_len = -1
+    for _round in range(12):
         try:
             res = await telegram_api_call("GetChatHistory", {
                 "chatId": ch,
@@ -409,7 +412,14 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
             break
         msgs = res.get("messages") if isinstance(res, dict) else None
         if not isinstance(msgs, list) or not msgs:
+            next_cursor = 0
             break
+        got = len(msgs)
+        if got < raw_limit and got > prev_len and _round < 11:
+            # 没拉满但比上一轮多 —— TDLib 还在补缓存，同一游标再来一次
+            prev_len = got
+            continue
+        prev_len = -1
         oldest = 0
         fresh = 0
         for rec in msgs:
@@ -442,21 +452,22 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
                     continue
                 rows.append(row)
         if not fresh:
+            next_cursor = 0          # 这一批全是见过的消息：没有更早的历史了
             break
         next_cursor = oldest
         if len(rows) >= page_size:
+            # 凑够一页就在这批里截断：游标必须指向最后一条**真正展示**的链接消息，
+            # 用批次最老的 id 会把中间那些链接消息跳过（用户 m04996）。
+            rows = rows[:page_size]
+            try:
+                next_cursor = int(rows[-1].get("messageId") or 0)
+            except (TypeError, ValueError):
+                next_cursor = 0
             break
-        if len(msgs) < raw_limit:
-            next_cursor = 0          # 历史到底，没有更多了
+        if got < raw_limit:
+            next_cursor = 0          # 重试后仍不满页 = 历史到底，没有更多了
             break
         cur = oldest
-    if len(rows) > page_size:
-        rows = rows[:page_size]
-        # 游标收缩到最后一条真正展示的消息，被截掉的那些下一页继续列
-        try:
-            next_cursor = int(rows[-1].get("messageId") or 0)
-        except (TypeError, ValueError):
-            next_cursor = 0
     loaded = len(rows)
     return rows, loaded, next_cursor, {"collapsed": 0, "loaded": loaded}
 

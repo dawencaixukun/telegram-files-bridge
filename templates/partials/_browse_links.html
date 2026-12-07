@@ -74,7 +74,7 @@
 {# 滚动到底部自动加载下一页（IntersectionObserver 见 browse.html）。 #}
 <div class="browse-more" id="browse-more-row" data-cursor="{{ browse_cursor }}">
   <button type="button" class="btn sm ghost" id="browseMoreBtn"
-          hx-get="/partials/browse-files?tg={{ sel_tg }}&amp;chat={{ sel_chat }}&amp;type=link&amp;cursor={{ browse_cursor }}&amp;hide_archived=0"
+          hx-get="/partials/browse-files?tg={{ sel_tg }}&amp;chat={{ sel_chat }}&amp;type=link&amp;cursor={{ browse_cursor }}&amp;hide_archived={{ '1' if hide_archived else '0' }}"
           hx-target="#browse-more-row" hx-swap="outerHTML">
     <span class="spinner" id="browseMoreSpin" style="display:none;margin-right:6px;"></span>
     加载更多（已列 <span class="tnum">{{ browse_loaded | default(browse_rows | length) }}</span> 条链接消息）
