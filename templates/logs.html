@@ -3,14 +3,12 @@
 {% block page_id %}logs{% endblock %}
 {% block active_nav %}logs{% endblock %}
 {% block page_title %}日志中心{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">实时输出 · SSE</span>{% endblock %}
 
 {% block content %}
 <div x-data="logConsole()" x-init="init()">
   <div class="page-header">
     <div>
       <h1>日志中心</h1>
-      <p>实时运行日志 · SSE 实时推送</p>
     </div>
     <div class="row">
       <button class="btn" @click="paused=!paused" :title="paused ? '点击继续实时滚动' : '点击暂停实时滚动'">
@@ -34,9 +32,6 @@
         <div>
           <div style="font-weight:600;font-size:14px;color:var(--text-1);">
             归档异常告警中心 · 存在 <span class="tnum" style="color:var(--err);font-weight:700;" x-text="total">0</span> 个转存失败任务
-          </div>
-          <div style="font-size:12px;color:var(--text-3);margin-top:2px;">
-            可按错误类别快捷排查，或执行一键批量重试
           </div>
         </div>
       </div>

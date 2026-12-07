@@ -68,7 +68,7 @@
       <div class="card-head browse-toolbar">
         <div class="browse-toolbar-title" style="min-width:0;">
           <h2 class="card-title" id="browseCurTitle">{{ cur_title }}</h2>
-          <span class="card-sub"><span class="tnum" id="browseCount">{{ browse_count }}</span> 个文件 · 点卡片勾选，一键加入下载队列</span>
+          <span class="card-sub"><span class="tnum" id="browseCount">{{ browse_count }}</span> 个文件</span>
         </div>
         <div class="browse-tools">
           <div class="type-chips" role="tablist" aria-label="文件类型筛选">
@@ -121,9 +121,6 @@
         <button type="button" class="btn xs danger" onclick="window.__browseClearPins()"
                 title="清空全部已选，侧栏立即恢复显示所有会话">一键清空</button>
         <span class="sub" style="font-size:12px;color:var(--text-3);" id="browseManageCount"></span>
-      </div>
-      <div class="hint" style="margin:0 0 8px;">
-        开关含义：<b style="color:var(--text-1);">开 = 显示</b>，关 = 隐藏（立即生效）。想隐藏谁，把谁的开关关掉即可。
       </div>
       <input class="input" type="search" id="browseManageSearch" placeholder="筛选会话…" autocomplete="off"
              oninput="window.__browseManageFilter(this.value)" style="margin-bottom:12px;">
@@ -1218,7 +1215,6 @@
       '<div class="lk-dialog" role="dialog" aria-label="选择要下载的视频">' +
         '<div class="lk-head"><strong>这条链接里有 ' + files.length + ' 个文件</strong>' +
           '<button type="button" class="lk-x" aria-label="关闭">×</button></div>' +
-        '<div class="lk-sub">勾选要下载的条目（可全选），确认后加入下载队列。已归档的条目默认不勾选</div>' +
         '<div class="lk-list">' + rows + '</div>' +
         '<div class="lk-foot">' +
           '<button type="button" class="btn sm ghost lk-all">全选 / 反选</button>' +

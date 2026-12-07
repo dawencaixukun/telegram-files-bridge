@@ -10,7 +10,6 @@
   <div class="page-header">
     <div>
       <h1>TG 登录向导</h1>
-      <p>使用你的 Telegram 账号授权下载（通过后端 TDLib 真实登录）</p>
     </div>
   </div>
 
@@ -98,7 +97,6 @@
           <span x-text="'输入 ' + otpLen + ' 位验证码'"></span>
           <template x-if="otpLen === 6"><span> · 验证码只有 5 位？<button type="button" class="otp-len-switch" @click="setOtpLen(5)">切换为 5 位</button></span></template>
           <template x-if="otpLen === 5"><span> · 验证码有 6 位？<button type="button" class="otp-len-switch" @click="setOtpLen(6)">切换为 6 位</button></span></template>
-          <span> · 备用码可在 TG 安全设置中查看</span>
         </div>
         <div class="row mt-4" style="justify-content:space-between;">
           <button class="btn ghost" @click="step=1">返回</button>
@@ -116,7 +114,6 @@
         <div class="field">
           <label>两步验证密码（可选）</label>
           <input class="input" type="password" x-model="tfa" placeholder="留空则跳过（若账号已开启两步验证则必填）">
-          <div class="hint">若账号未开启两步验证，可留空直接完成。</div>
         </div>
         <div class="row mt-4" style="justify-content:space-between;">
           <button class="btn ghost" @click="step=2">返回</button>
