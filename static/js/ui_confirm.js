@@ -93,6 +93,8 @@
       cancelBtn.textContent = opts.cancelText || '取消';
       el.querySelector('.ui-confirm-icon').className =
         'ui-confirm-icon' + (opts.danger ? ' danger' : '');
+      // 弹窗节点是复用的：上一次 prompt 加过宽版类，确认框必须收回来
+      el.querySelector('.ui-confirm').classList.remove('ui-confirm-wide');
 
       el.classList.add('show');
       // 危险操作默认焦点落在「取消」防误触；普通确认落「确定」
@@ -133,18 +135,40 @@
         h.textContent = opts.hint;
         bodyEl.appendChild(h);
       }
+      var rawValue = String(opts.value == null ? '' : opts.value);
+      /* 长文件名（尤其中文）在 420px 单行输入框里只能横向滚动看到一截，
+         用户核对不了要改的那段。按「显示宽度」判断而不是字符数：一个汉字
+         约占两个西文字宽，27 个汉字的名字就已经溢出单行框。超宽则换成可
+         折行、随内容增高的 textarea，并把弹窗加宽；调用方也可显式传
+         multiline / wide。 */
+      var visualWidth = 0;
+      for (var ci = 0; ci < rawValue.length; ci++) {
+        visualWidth += rawValue.charCodeAt(ci) > 0x2e7f ? 2 : 1;
+      }
+      var multiline = opts.multiline != null ? !!opts.multiline : visualWidth > 34;
       var wrap = document.createElement('div');
       wrap.className = 'ui-confirm-field';
       var lbl = document.createElement('label');
       lbl.textContent = opts.label || '请输入';
       lbl.htmlFor = 'uiPromptInput';
-      var inp = document.createElement('input');
+      var inp = document.createElement(multiline ? 'textarea' : 'input');
       inp.id = 'uiPromptInput';
-      inp.type = 'text';
-      inp.className = 'input';
-      inp.value = String(opts.value == null ? '' : opts.value);
+      if (multiline) {
+        inp.rows = 2;
+        inp.className = 'input ui-prompt-area';
+      } else {
+        inp.type = 'text';
+        inp.className = 'input';
+      }
+      inp.value = rawValue;
       inp.setAttribute('autocomplete', 'off');
       inp.setAttribute('spellcheck', 'false');
+      var autoGrow = function () {
+        if (!multiline) return;
+        inp.style.height = 'auto';
+        inp.style.height = Math.min(inp.scrollHeight || 0, 168) + 'px';
+      };
+      if (multiline) inp.addEventListener('input', autoGrow);
       wrap.appendChild(lbl);
       wrap.appendChild(inp);
       bodyEl.appendChild(wrap);
@@ -161,6 +185,7 @@
       okBtn.className = 'btn primary';
       cancelBtn.textContent = opts.cancelText || '取消';
       el.querySelector('.ui-confirm-icon').className = 'ui-confirm-icon';
+      el.querySelector('.ui-confirm').classList.toggle('ui-confirm-wide', !!(opts.wide || multiline));
 
       var closePrompt = function (val) {
         cleanup();
@@ -171,10 +196,13 @@
       };
       var keyHandler = function (ev) {
         if (!el.classList.contains('show')) return;
+        // 中文输入法选词时的回车不能当成「提交」，否则一句话没打完弹窗就关了
+        if (ev.isComposing || ev.keyCode === 229) return;
         if (ev.key === 'Escape') {
           ev.preventDefault();
           closePrompt(null);
         } else if (ev.key === 'Enter' && ev.target === inp) {
+          // 文件名不允许换行（后端会以控制字符拒掉），回车一律当提交
           ev.preventDefault();
           closePrompt(inp.value);
         }
@@ -209,8 +237,10 @@
       };
 
       el.classList.add('show');
+      autoGrow();
       setTimeout(function () {
         inp.focus();
+        autoGrow();
         var dot = inp.value.lastIndexOf('.');
         inp.setSelectionRange(0, dot > 0 ? dot : inp.value.length); // 默认全选主名，后缀不动
       }, 30);
