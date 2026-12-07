@@ -46,8 +46,10 @@
       <span class="badge lk-arch-badge" title="链接里 {{ l.archive.archived }}/{{ l.archive.known }} 个视频已归档">部分已归档</span>
       {% endif %}
       {% if l.note %}<span class="badge ok" title="下载后就用这个名字">备注命名</span>{% endif %}
-      {% if l.downloadable %}<span class="badge accent">{{ l.count }} 条链接</span>
-      {% else %}<span class="badge">仅展示</span>{% endif %}
+      {# 卡片本身就在「链接」筛选里、名字就是 URL，「1 条链接」纯属废话（用户 m05830）：
+         只有一条消息里连发多链接时，条数才有信息量。 #}
+      {% if l.downloadable and l.count and l.count > 1 %}<span class="badge accent">{{ l.count }} 条链接</span>
+      {% elif not l.downloadable %}<span class="badge">仅展示</span>{% endif %}
     </span>
   </div>
   <div class="t-body">
