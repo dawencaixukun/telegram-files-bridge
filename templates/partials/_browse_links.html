@@ -28,11 +28,11 @@
     <span class="t-badge">
       {# 链接里的视频已归档：卡片直接标出来，并在「隐藏已归档」时整条消失（用户 m04699） #}
       {% if l.archive and l.archive.state == 'archived' %}
-      <span class="badge ok" title="链接里的视频已归档：{{ l.archive.remotePath or l.archive.filename }}">{% if l.archive.known > 1 %}{{ l.archive.known }} 个已归档{% else %}已归档{% endif %}</span>
+      <span class="badge ok lk-arch-badge" title="链接里的视频已归档：{{ l.archive.remotePath or l.archive.filename }}">{% if l.archive.known > 1 %}{{ l.archive.known }} 个已归档{% else %}已归档{% endif %}</span>
       {% elif l.archive and l.archive.state == 'downloaded' %}
-      <span class="badge" title="链接里的视频已下载过，不会重复下载">已下载</span>
+      <span class="badge lk-arch-badge" title="链接里的视频已下载过，不会重复下载">已下载</span>
       {% elif l.archive and l.archive.state == 'partial' %}
-      <span class="badge" title="链接里 {{ l.archive.archived }}/{{ l.archive.known }} 个视频已归档">部分已归档</span>
+      <span class="badge lk-arch-badge" title="链接里 {{ l.archive.archived }}/{{ l.archive.known }} 个视频已归档">部分已归档</span>
       {% endif %}
       {% if l.note %}<span class="badge ok" title="下载后就用这个名字">备注命名</span>{% endif %}
       {% if l.downloadable %}<span class="badge accent">{{ l.count }} 条链接</span>
@@ -51,8 +51,8 @@
       {% if l.downloadable %}
       {% if l.archived %}
       {# 已归档 = 终态：解析入口直接置灰，杜绝「再解析一次又下一遍」（用户 m04699） #}
-      <button type="button" class="cap-btn" disabled title="链接里的视频已归档（{{ l.archive.filename or l.archive.remotePath }}），已自动屏蔽，不会重复下载">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-check"/></svg><span>已归档</span>
+      <button type="button" class="cap-btn" disabled title="链接里的视频{{ '已下载过' if l.archive and l.archive.state == 'downloaded' else '已归档' }}（{{ l.archive.filename or l.archive.remotePath }}），已自动屏蔽，不会重复下载">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-check"/></svg><span>{{ '已下载' if l.archive and l.archive.state == 'downloaded' else '已归档' }}</span>
       </button>
       {% else %}
       {# 「解析」先问后端要候选：单条直接下，多条弹窗让用户挑（相册/图集） #}

@@ -256,6 +256,20 @@ textarea {
   border-color: transparent;
   color: #fff;
 }
+/* 「已完成 / 已归档」徽标（用户 m04879）：模板里 6 处在用 .badge.ok，但一直
+   没有对应规则，落到 .badge 基类的面板底 —— 暗房里是深底浅字还好，浅色主题
+   下就成了「浅灰药丸 + 深字」的一团灰，链接卡的「已归档 / 备注命名」几乎
+   看不清。这里补上语义绿：绿字 + 淡绿底，与 _browse_files.html 里手写的
+   那两枚徽标同款。 */
+.badge.ok {
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.34);
+}
+[data-theme="light"] .badge.ok {
+  background: rgba(79, 107, 50, 0.12);
+  border-color: rgba(79, 107, 50, 0.34);
+}
 
 .sidebar .foot {
   padding-top: var(--space-4);
@@ -2242,10 +2256,26 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   overflow: hidden;
 }
 .browse-link-card .t-foot { justify-content: flex-start; }
-/* 链接里的视频已归档：整卡降一档存在感，但内容仍可读（用户 m04699） */
-.browse-link-card.is-archived { opacity: .78; }
-.browse-link-card.is-archived .t-name { color: var(--text-2); }
-.lk-row.lk-row-dup { opacity: .62; }
+/* 链接里的视频已归档（用户 m04699）：整卡 opacity:.78 会把标题一起压成
+   灰字，用户 m04879 反馈「太灰了根本看不清」。改成不降透明度，用左侧苔绿
+   竖条 + 顶部一层极淡绿光表达终态，标题保持正常对比度。 */
+.browse-link-card.is-archived {
+  border-color: rgba(52, 211, 153, 0.28);
+  box-shadow: inset 3px 0 0 var(--ok);
+  background-image: linear-gradient(180deg, rgba(52, 211, 153, 0.07), rgba(52, 211, 153, 0) 58%);
+}
+.browse-link-card.is-archived .t-name { color: var(--text-1); }
+.browse-link-card.is-archived .t-img img { opacity: .92; }
+/* 终态按钮（disabled）：浏览器默认把 disabled 文字刷灰，这里明确用绿色，
+   一眼看出是「已完成」而不是「点不动」 */
+.browse-link-card .cap-btn:disabled {
+  cursor: default;
+  opacity: 1;
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.34);
+}
+.lk-row.lk-row-dup { opacity: .78; }
 /* 解析后拿到视频缩略图：铺满卡片，隐藏「地球图标 + 域名」占位。
    img 用绝对定位铺底（复用 .t-img img 的 contain 规则），占位元素直接隐藏。 */
 .browse-link-card.lk-has-thumb .t-img > svg,
