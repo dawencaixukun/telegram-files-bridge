@@ -3403,13 +3403,18 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 }
 /* ---------- 设置页：通用紧凑列表 ----------
    用户 m06346：卡里一行一条设置，左列标签、右列控件，不再写说明段落。 */
-.set-list { display: flex; flex-direction: column; gap: 12px; }
-.set-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.set-list { display: flex; flex-direction: column; gap: 10px; }
+/* 行内所有控件统一 38px 高：默认 .input 是 41px、数字框曾写 34px，
+   同一行混排时上下沿对不齐，看着就是「杂乱」（用户 m06714）。 */
+.set-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 38px; }
+.set-row .input, .set-row .select { height: 38px; }
 .set-row-sep { margin-top: 2px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
-.set-key { flex: none; width: 96px; font-size: 12.5px; color: var(--text-3); }
-.set-key-auto { width: auto; margin-left: 8px; }
+.set-key { flex: none; width: 96px; font-size: 12.5px; color: var(--text-3); line-height: 1.4; }
+/* 一行里的第二组设置（如「速度单位」「每日额度」）用竖线隔开，否则两个标签连排看不出边界 */
+.set-key-auto { width: auto; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--border-subtle); }
 .set-grow { flex: 1; min-width: 0; }
-.set-num { flex: none; width: 72px; height: 34px; padding: 4px 8px; }
+.set-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.set-num { flex: none; width: 72px; height: 38px; padding: 4px 8px; text-align: center; }
 .set-mini { flex: none; font-size: 12px; color: var(--text-3); }
 .set-switch {
   display: inline-flex; align-items: center; gap: 8px;
