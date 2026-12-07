@@ -47,14 +47,16 @@
         </label>
       </div>
       <div class="set-row">
-        <span class="set-key">速度统计窗口</span>
-        <input class="input num set-num" type="number" min="30" max="3600" x-model.number="form.avgSpeedInterval">
-        <span class="set-mini">秒</span>
-        <span class="set-key set-key-auto">速度单位</span>
-        <select class="select" style="width:120px;" x-model="form.speedUnits">
-          <option value="bits">bit/s</option>
-          <option value="bytes">B/s</option>
-        </select>
+        <span class="set-key">速度统计</span>
+        <div class="set-grow set-wrap">
+          <input class="input num set-num" type="number" min="30" max="3600" x-model.number="form.avgSpeedInterval">
+          <span class="set-mini">秒</span>
+          <span class="set-key set-key-auto">速度单位</span>
+          <select class="select" style="width:120px;" x-model="form.speedUnits">
+            <option value="bits">bit/s</option>
+            <option value="bytes">B/s</option>
+          </select>
+        </div>
       </div>
     </div>
   </div>
@@ -362,30 +364,36 @@
       <div class="set-list" style="margin-top:10px;">
         <div class="set-row">
           <span class="set-key">并发</span>
-          <input class="input num set-num" type="number" min="1" max="20" x-model.number="cfg.concurrencyMin">
-          <span class="set-mini">~</span>
-          <input class="input num set-num" type="number" min="1" max="20" x-model.number="cfg.concurrencyMax">
-          <span class="set-key set-key-auto">每日额度</span>
-          <input class="input num" style="width:86px;height:34px;padding:4px 8px;" type="number" min="0" max="100000" x-model.number="cfg.dailyBudget">
-          <span class="set-mini">个（0 = 不限）</span>
+          <div class="set-grow set-wrap">
+            <input class="input num set-num" type="number" min="1" max="20" x-model.number="cfg.concurrencyMin">
+            <span class="set-mini">~</span>
+            <input class="input num set-num" type="number" min="1" max="20" x-model.number="cfg.concurrencyMax">
+            <span class="set-key set-key-auto">每日额度</span>
+            <input class="input num set-num" type="number" min="0" max="100000" x-model.number="cfg.dailyBudget">
+            <span class="set-mini">个（0 不限）</span>
+          </div>
         </div>
         <div class="set-row">
           <span class="set-key">请求间隔</span>
-          <input class="input num" style="width:76px;height:34px;padding:4px 8px;" type="number" min="0" max="3600" step="1" x-model.number="cfg.intervalMin">
-          <span class="set-mini">~</span>
-          <input class="input num" style="width:76px;height:34px;padding:4px 8px;" type="number" min="0" max="3600" step="1" x-model.number="cfg.intervalMax">
-          <span class="set-mini">秒</span>
-          <span class="set-key set-key-auto">次日续跑</span>
-          <input class="input num" style="width:80px;height:34px;padding:4px 8px;" type="number" min="0" max="23" x-model.number="cfg.resumeHour">
-          <span class="set-mini">点</span>
+          <div class="set-grow set-wrap">
+            <input class="input num set-num" type="number" min="0" max="3600" step="1" x-model.number="cfg.intervalMin">
+            <span class="set-mini">~</span>
+            <input class="input num set-num" type="number" min="0" max="3600" step="1" x-model.number="cfg.intervalMax">
+            <span class="set-mini">秒</span>
+            <span class="set-key set-key-auto">次日续跑</span>
+            <input class="input num set-num" type="number" min="0" max="23" x-model.number="cfg.resumeHour">
+            <span class="set-mini">点</span>
+          </div>
         </div>
         <div class="set-row">
           <span class="set-key">节流范围</span>
-          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.browse"><span>浏览页</span></label>
-          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.submit"><span>链接提交</span></label>
-          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.api"><span>接口直投</span></label>
-          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.watch"><span>频道监听</span></label>
-          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.thumb"><span>缩略图补图</span></label>
+          <div class="set-grow set-wrap">
+            <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.browse"><span>浏览页</span></label>
+            <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.submit"><span>链接提交</span></label>
+            <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.api"><span>接口直投</span></label>
+            <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.watch"><span>频道监听</span></label>
+            <label class="set-check"><input type="checkbox" class="check" x-model="cfg.scope.thumb"><span>缩略图补图</span></label>
+          </div>
         </div>
         <div class="row" style="gap:10px;">
           <button class="btn primary sm" :disabled="busy" @click="save()">
@@ -418,14 +426,16 @@
     <div class="set-list" style="margin-top:12px;">
       <div class="set-row">
         <span class="set-key">外发通道</span>
-        <select class="select" style="width:200px;" x-model="cfg.channel">
-          <option value="both">双通道（Bot + 收藏夹）</option>
-          <option value="bot">仅 Bot</option>
-          <option value="saved_messages">仅收藏夹</option>
-        </select>
-        <span class="set-key set-key-auto">大文件阈值</span>
-        <input class="input num set-num" type="number" min="1" max="50000" x-model.number="cfg.minFileSizeMB">
-        <span class="set-mini">MB</span>
+        <div class="set-grow set-wrap">
+          <select class="select" style="width:184px;" x-model="cfg.channel">
+            <option value="both">双通道（Bot + 收藏夹）</option>
+            <option value="bot">仅 Bot</option>
+            <option value="saved_messages">仅收藏夹</option>
+          </select>
+          <span class="set-key set-key-auto">大文件阈值</span>
+          <input class="input num set-num" type="number" min="1" max="50000" x-model.number="cfg.minFileSizeMB">
+          <span class="set-mini">MB</span>
+        </div>
       </div>
       <div class="set-row" x-show="cfg.channel === 'bot' || cfg.channel === 'both'">
         <span class="set-key">Bot Token</span>
@@ -440,10 +450,12 @@
       </div>
       <div class="set-row">
         <span class="set-key">推送事件</span>
-        <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.downloadCompleted"><span>下载完成</span></label>
-        <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.archiveSuccess"><span>归档成功</span></label>
-        <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.archiveFailed"><span>归档失败</span></label>
-        <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.diskWatermarkAlert"><span>磁盘水位</span></label>
+        <div class="set-grow set-wrap">
+          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.downloadCompleted"><span>下载完成</span></label>
+          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.archiveSuccess"><span>归档成功</span></label>
+          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.archiveFailed"><span>归档失败</span></label>
+          <label class="set-check"><input type="checkbox" class="check" x-model="cfg.events.diskWatermarkAlert"><span>磁盘水位</span></label>
+        </div>
       </div>
     </div>
     <div class="row" style="gap:10px;margin-top:16px;">
