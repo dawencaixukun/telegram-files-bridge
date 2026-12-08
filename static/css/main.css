@@ -3470,3 +3470,84 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .bt-row { flex-direction: column; }
   .bt-acts { align-self: flex-end; }
 }
+
+/* ============================================================
+   提交下载页（用户 m07273）：三种来源同屏铺满，不再标签切换；
+   底部一条整宽实时队列（M3U8 + 种子合并，进行中优先）。
+   ============================================================ */
+.submit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--space-4);
+  align-items: stretch;
+}
+.submit-card { display: flex; flex-direction: column; min-width: 0; }
+
+.sc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; min-width: 0; }
+.sc-head > .icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.sc-title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.sc-stat { margin-left: auto; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.sc-stat.bad { color: var(--err); }
+.sc-head-act { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.sc-head-act .btn { padding: 5px 10px; font-size: 12px; }
+.sc-head-act .icon { width: 13px; height: 13px; }
+
+.sc-input { flex: 1 1 auto; height: 176px; min-height: 128px; resize: vertical; line-height: 1.65; }
+.sc-note { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.sc-badlist { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; max-height: 108px; overflow-y: auto; }
+.sc-badlist .fmt-row { font-size: 11.5px; align-items: flex-start; }
+.sc-badlist .fmt-row .t-icon { margin-top: 2px; }
+
+.sc-file { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.sc-file-btn { padding: 6px 12px; font-size: 12px; cursor: pointer; }
+.sc-file-btn .icon { width: 14px; height: 14px; }
+
+.sc-more { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.sc-more > summary {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-2); cursor: pointer; list-style: none;
+}
+.sc-more > summary::-webkit-details-marker { display: none; }
+.sc-more > summary::before { content: "▸"; font-size: 12px; margin-right: 4px; color: var(--text-2); }
+.sc-more[open] > summary::before { content: "▾"; }
+.sc-more-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.sc-more-body .textarea { min-height: 66px; }
+
+.sc-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 14px; }
+.sc-foot .btn { padding: 8px 16px; }
+.sc-foot .icon { width: 15px; height: 15px; }
+
+/* ---------- 整宽实时队列 ---------- */
+.submit-queue { margin-top: var(--space-4); }
+.q-list { display: flex; flex-direction: column; gap: 8px; }
+.q-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 12px; border-radius: var(--radius-control);
+  background: rgba(0, 0, 0, 0.14); border: 1px solid var(--border-subtle);
+}
+.q-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.q-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-meta { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-bar { height: 3px; margin-top: 2px; border-radius: 2px; background: var(--border-subtle); overflow: hidden; }
+.q-bar > i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.q-kind {
+  flex: none; padding: 2px 6px; border-radius: 4px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .04em;
+  background: var(--glass-bg-strong); color: var(--text-2);
+}
+.q-kind-m3u8 { color: var(--info); }
+.q-kind-bt { color: var(--accent); }
+.q-state { flex: none; font-size: 11.5px; white-space: nowrap; color: var(--text-3); }
+.q-state.q-running { color: var(--accent); }
+.q-state.q-done { color: var(--ok); }
+.q-state.q-failed, .q-state.q-error { color: var(--err); }
+.q-acts { flex: none; display: flex; align-items: center; gap: 4px; }
+.q-acts .btn { padding: 5px; line-height: 0; }
+.q-acts .icon { width: 14px; height: 14px; }
+.q-empty { padding: 18px 0; text-align: center; font-size: 12.5px; color: var(--text-3); }
+
+@media (max-width: 720px) {
+  .q-row { flex-wrap: wrap; }
+  .q-main { flex-basis: 100%; order: -1; }
+}
+
