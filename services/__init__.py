@@ -26,6 +26,7 @@ _SUBMODULES = [
     "services.bot_command_service",
     "services.watch_service",
     "services.m3u8_service",
+    "services.bt_service",
 ]
 
 __all__ = []

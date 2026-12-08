@@ -16,6 +16,7 @@ from routers.api import router as api_router
 from routers.ext_m3u8 import router as ext_m3u8_router
 from routers.media import router as media_router
 from routers.mcp import router as mcp_router
+from routers.bt import router as bt_router
 
 __all__ = [
     "auth_router",
@@ -30,4 +31,5 @@ __all__ = [
     "ext_m3u8_router",
     "media_router",
     "mcp_router",
+    "bt_router",
 ]
