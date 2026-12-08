@@ -17,6 +17,10 @@
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
       M3U8 链接
     </button>
+    <button type="button" class="btn" :class="mode === 'bt' ? 'primary' : 'ghost'" @click="switchMode('bt')">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
+      磁力 / 种子
+    </button>
   </div>
 
   <!-- ==================== Telegram 链接 ==================== -->
@@ -124,6 +128,62 @@
       </button>
     </div>
   </div>
+  <!-- ==================== 磁力 / 种子 ==================== -->
+  <div class="card pad-lg" x-show="mode === 'bt'" x-cloak>
+    <div class="field">
+      <label for="btMagnets">磁力链接</label>
+      <textarea class="textarea" id="btMagnets" x-ref="btText" rows="3"
+        placeholder="magnet:?xt=urn:btih:...&#10;一行一条，可一次提交多个"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="btFile">或上传 .torrent 种子文件</label>
+      <input class="input" type="file" id="btFile" accept=".torrent" @change="uploadBt($event)">
+    </div>
+
+    <div class="field">
+      <label for="btRemoteDir">归档目录（可选）</label>
+      <input class="input" type="text" id="btRemoteDir" x-ref="btDir"
+             placeholder="留空 = 默认归档目录">
+    </div>
+
+    <div class="row" style="justify-content:flex-end;">
+      <button class="btn primary" @click="submitBt()" :disabled="btBusy">
+        <span x-show="btBusy" class="spinner"></span>
+        <svg x-show="!btBusy" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
+        <span x-text="btBusy ? '提交中…' : '加入下载队列'"></span>
+      </button>
+    </div>
+
+    <div class="row between" style="margin-top:var(--space-5);margin-bottom:8px;">
+      <span style="font-weight:600;font-size:13px;">种子任务</span>
+      <button type="button" class="btn ghost" @click="loadBt()">刷新</button>
+    </div>
+    <div class="bt-list">
+      <template x-for="t in btTasks" :key="t.info_hash">
+        <div class="bt-row">
+          <div class="bt-main">
+            <div class="bt-name" x-text="t.name"></div>
+            <div class="bt-meta">
+              <span x-text="btStateLabel(t)"></span>
+              <span x-show="t.total_bytes"> · <span x-text="btFmt(t.progress_bytes) + ' / ' + btFmt(t.total_bytes)"></span></span>
+              <span x-show="t.download_speed"> · <span x-text="t.download_speed"></span></span>
+            </div>
+            <div class="bt-bar" x-show="t.state === 'downloading' || t.state === 'paused'">
+              <i :style="'width:' + btPct(t) + '%'"></i>
+            </div>
+            <div class="bt-err" x-show="t.error" x-text="t.error"></div>
+          </div>
+          <div class="bt-acts">
+            <button type="button" class="btn ghost" x-show="t.state === 'downloading'" @click="btAct('cancel', t.info_hash)">暂停</button>
+            <button type="button" class="btn ghost" x-show="t.state === 'paused' || t.state === 'error'" @click="btAct('retry', t.info_hash)">继续</button>
+            <button type="button" class="btn ghost" @click="btAct('delete', t.info_hash)">删除</button>
+          </div>
+        </div>
+      </template>
+      <div x-show="!btTasks.length" style="color:var(--text-3);font-size:13px;padding:8px 0;">暂无种子任务</div>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -135,6 +195,9 @@
       rows: [],
       m3u8Rows: [],
       m3u8Busy: false,
+      btBusy: false,
+      btTasks: [],
+      btTimer: null,
       get validCount() { return this.rows.filter(function(r){ return r.valid; }).length; },
       get invalidCount() { return this.rows.filter(function(r){ return !r.valid; }).length; },
       get m3u8ValidCount() { return this.m3u8Rows.filter(function(r){ return r.valid; }).length; },
@@ -143,6 +206,13 @@
       switchMode: function (m) {
         this.mode = m;
         if (m === 'm3u8') this.parseM3u8();
+        if (m === 'bt') {
+          this.loadBt();
+          if (!this.btTimer) {
+            var self = this;
+            this.btTimer = setInterval(function () { if (self.mode === 'bt') self.loadBt(); }, 4000);
+          }
+        }
       },
 
       /* ---------------- Telegram 链接 ---------------- */
@@ -277,6 +347,115 @@
         }).catch(function (e) {
           self.m3u8Busy = false;
           window.__toast('提交失败', 'error', '网络错误：' + e);
+          return null;
+        });
+      },
+
+      /* ---------------- 磁力 / 种子 ---------------- */
+      loadBt: function () {
+        var self = this;
+        fetch('/api/bt/tasks?limit=100', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d && d.ok) self.btTasks = d.tasks || []; return null; })
+          .catch(function () { return null; });
+      },
+      btPct: function (t) {
+        var total = Number(t.total_bytes || 0), prog = Number(t.progress_bytes || 0);
+        if (!total) return 0;
+        return Math.max(0, Math.min(100, Math.round(prog / total * 100)));
+      },
+      btFmt: function (n) {
+        n = Number(n || 0);
+        if (n <= 0) return '0 B';
+        var u = ['B', 'KB', 'MB', 'GB', 'TB'];
+        var i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), u.length - 1);
+        return (n / Math.pow(1024, i)).toFixed(i ? 1 : 0) + ' ' + u[i];
+      },
+      btStateLabel: function (t) {
+        var map = { downloading: '下载中', paused: '已暂停', done: '已完成', error: '失败', expired: '已清理本地' };
+        return map[t.state] || t.state || '';
+      },
+      submitBt: function () {
+        var self = this;
+        var raw = (this.$refs.btText && this.$refs.btText.value) || '';
+        var lines = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (!lines.length) { window.__toast('请填写磁力链接', 'error'); return; }
+        var ok = [], bad = 0;
+        lines.forEach(function (l) {
+          if (/xt=urn:btih:[0-9a-zA-Z]{32,40}/i.test(l)) ok.push(l); else bad++;
+        });
+        if (!ok.length) { window.__toast('没有合法的磁力链接', 'error'); return; }
+        var dir = (this.$refs.btDir && this.$refs.btDir.value || '').trim();
+        this.btBusy = true;
+        var done = 0, fail = 0, dup = 0;
+        var chain = Promise.resolve();
+        ok.forEach(function (m) {
+          chain = chain.then(function () {
+            return fetch('/api/bt/submit', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+              body: JSON.stringify({ magnet: m, remote_dir: dir })
+            }).then(function (r) { return r.json(); }).then(function (d) {
+              if (d && d.ok) { done++; if (d.duplicate) dup++; } else { fail++; }
+              return null;
+            }).catch(function () { fail++; return null; });
+          });
+        });
+        chain.then(function () {
+          self.btBusy = false;
+          window.__toast(
+            '已提交 ' + done + '/' + ok.length + ' 个种子',
+            done ? 'success' : 'error',
+            (dup ? dup + ' 个已在队列 · ' : '') +
+            (fail ? fail + ' 个失败' : '已加入下载队列') +
+            (bad ? ' · ' + bad + ' 行格式无效' : '')
+          );
+          if (done && self.$refs.btText) self.$refs.btText.value = '';
+          self.loadBt();
+          return null;
+        });
+      },
+      uploadBt: function (ev) {
+        var self = this;
+        var f = ev && ev.target && ev.target.files && ev.target.files[0];
+        if (!f) return;
+        if (f.size > 8 * 1024 * 1024) { window.__toast('种子文件过大（上限 8 MB）', 'error'); return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var b64 = String(reader.result || '');
+          var dir = (self.$refs.btDir && self.$refs.btDir.value || '').trim();
+          self.btBusy = true;
+          fetch('/api/bt/torrent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+            body: JSON.stringify({ data_base64: b64, filename: f.name, remote_dir: dir })
+          }).then(function (r) { return r.json(); }).then(function (d) {
+            self.btBusy = false;
+            window.__toast(d && d.ok ? '种子已加入队列' : '提交失败',
+              d && d.ok ? 'success' : 'error', (d && d.message) || '');
+            if (d && d.ok) { ev.target.value = ''; self.loadBt(); }
+            return null;
+          }).catch(function (e) {
+            self.btBusy = false;
+            window.__toast('提交失败', 'error', '网络错误：' + e);
+            return null;
+          });
+        };
+        reader.readAsDataURL(f);
+      },
+      btAct: function (action, ih) {
+        var self = this;
+        fetch('/api/bt/' + action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({ info_hash: ih })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          window.__toast(d && d.ok ? '操作完成' : '操作失败',
+            d && d.ok ? 'success' : 'error', (d && d.message) || '');
+          self.loadBt();
+          return null;
+        }).catch(function (e) {
+          window.__toast('操作失败', 'error', '网络错误：' + e);
           return null;
         });
       }

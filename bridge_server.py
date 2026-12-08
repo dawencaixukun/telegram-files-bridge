@@ -36,6 +36,7 @@ from routers import (
     ext_m3u8_router,
     media_router,
     mcp_router,
+    bt_router,
 )
 
 
@@ -98,6 +99,8 @@ app.include_router(ext_m3u8_router)
 # 签名媒体出口（/m/*）与 MCP 接入（/mcp、/api/mcp/*）
 app.include_router(media_router)
 app.include_router(mcp_router)
+# 种子下载（rqbit）：提交页第三种模式与 /api/bt/* 接口
+app.include_router(bt_router)
 
 # ---------------------------------------------------------------------
 # 5. 应用全局生命周期管理
@@ -189,6 +192,14 @@ async def _startup():
     # 云端目录快照预热：重启后快照为空，不预热则头几页卡片只能回落 TG 取图。
     # 预热完「已下载好的视频」缩略图就能直接走网盘原生 thumb。
     asyncio.create_task(_prewarm_cloud_thumbs())
+
+    # 种子下载轮询：每 3s 刷进度，完成即入队归档，到期/磁盘告急清本地。
+    # 引擎（rqbit）不可达时循环内部自己跳过，不影响其它后台任务。
+    try:
+        from services.bt_service import bt_loop
+        asyncio.create_task(bt_loop())
+    except Exception as _bte:  # noqa: BLE001
+        log.warning("BT 轮询启动失败: %s", _bte)
 
     # 衍生品队列（缩略图/预览）：入库即做、做完存着、重复不做。
     # 状态落盘到 app-data/derivatives.json，重启后 processing 自动重置回 queued

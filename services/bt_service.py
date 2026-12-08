@@ -1,0 +1,642 @@
+# -*- coding: utf-8 -*-
+"""
+services/bt_service.py — 种子（BitTorrent）下载任务编排
+=======================================================
+职责边界：
+  core/rqbit_client.py  只管和 rqbit 说话（HTTP）
+  services/bt_service.py 管任务表、轮询进度、完成后自动归档、保留期与磁盘清理
+
+三个设计事实（改动前先读）：
+1. 任务主键是 info_hash。rqbit 的 id 是进程内自增，重启后重排，所以每轮
+   轮询都用 GET /torrents 重建 info_hash → id 映射，id 不落盘。
+2. rqbit v9.1.0 没有可用的删文件接口（DELETE 405 / POST delete 500），
+   删盘一律由本模块 os.remove + 清空目录，且顺序是「先 forget 再删盘」。
+3. 落盘目录与 TG / m3u8 一致：APP_ROOT_DIR/downloads（用户 m07038 第 1 条）。
+"""
+import asyncio
+import json
+import logging
+import os
+import posixpath
+import re
+import secrets
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.config import APP_ROOT_DIR
+from core.rqbit_client import (
+    RqbitError,
+    magnet_info_hash,
+    magnet_valid,
+    rqbit_action,
+    rqbit_add,
+    rqbit_available,
+    rqbit_list,
+    rqbit_ping,
+    rqbit_stat,
+)
+
+log = logging.getLogger("bt_service")
+
+DOWNLOADS_DIR = os.path.join(APP_ROOT_DIR, "downloads")
+_BT_TASKS_FILE = os.path.join(APP_ROOT_DIR, ".bt_tasks.json")
+_BT_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".bt_config.json")
+
+_BT_POLL_INTERVAL = 3.0
+_BT_MAX_QUEUE = 50
+_BT_DISK_FREE_FLOOR_GB = 2.0
+
+_BT_TASKS: Dict[str, Dict[str, Any]] = {}
+_BT_LOADED = False
+_BT_CONFIG: Dict[str, Any] = {}
+
+_BT_DEFAULT_CONFIG: Dict[str, Any] = {
+    "autoArchive": True,
+    "keepHours": 12,
+    "maxActive": 3,
+    "maxQueue": 50,
+}
+
+_STATE_ACTIVE = ("queued", "downloading", "paused")
+
+
+# ---------------------------------------------------------------------
+# 1. 配置
+# ---------------------------------------------------------------------
+def _bt_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _bt_config_clean(raw: Any) -> Dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    return {
+        "autoArchive": bool(src.get("autoArchive", True)),
+        "keepHours": _bt_int(src.get("keepHours", 12), 12, 1, 720),
+        "maxActive": _bt_int(src.get("maxActive", 3), 3, 1, 10),
+        "maxQueue": _bt_int(src.get("maxQueue", 50), 50, 1, 200),
+    }
+
+
+def bt_config_load() -> Dict[str, Any]:
+    global _BT_CONFIG
+    if _BT_CONFIG:
+        return _BT_CONFIG
+    data: Any = {}
+    try:
+        with open(_BT_CONFIG_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    _BT_CONFIG = _bt_config_clean(data)
+    return _BT_CONFIG
+
+
+def bt_config_save(patch: Any) -> Dict[str, Any]:
+    global _BT_CONFIG
+    merged = dict(bt_config_load())
+    if isinstance(patch, dict):
+        merged.update(patch)
+    _BT_CONFIG = _bt_config_clean(merged)
+    try:
+        tmp = _BT_CONFIG_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_BT_CONFIG, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _BT_CONFIG_FILE)
+    except OSError as e:
+        log.warning("BT 配置落盘失败: %s", e)
+    return dict(_BT_CONFIG)
+
+
+def bt_config_public() -> Dict[str, Any]:
+    return dict(bt_config_load())
+
+
+# ---------------------------------------------------------------------
+# 2. 任务持久化
+# ---------------------------------------------------------------------
+def _bt_tasks_load() -> None:
+    global _BT_LOADED
+    if _BT_LOADED:
+        return
+    _BT_LOADED = True
+    try:
+        with open(_BT_TASKS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    items = data.get("tasks") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return
+    for t in items:
+        if not isinstance(t, dict):
+            continue
+        ih = str(t.get("info_hash") or "").lower()
+        if ih:
+            _BT_TASKS[ih] = t
+
+
+def _bt_tasks_save() -> None:
+    payload = {"tasks": list(_BT_TASKS.values()), "saved_at": time.time()}
+    try:
+        tmp = _BT_TASKS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, _BT_TASKS_FILE)
+    except OSError as e:
+        log.warning("BT 任务落盘失败: %s", e)
+
+
+def get_bt_tasks(limit: int = 100) -> Dict[str, Any]:
+    _bt_tasks_load()
+    try:
+        limit = min(500, max(1, int(limit or 100)))
+    except (TypeError, ValueError):
+        limit = 100
+    items = sorted(_BT_TASKS.values(), key=lambda t: float(t.get("created_at") or 0), reverse=True)
+    return {
+        "ok": True,
+        "engine": rqbit_available(),
+        "config": bt_config_public(),
+        "tasks": items[:limit],
+        "total": len(items),
+        "active": sum(1 for t in items if t.get("state") in _STATE_ACTIVE),
+    }
+
+
+def _bt_task_public(t: Dict[str, Any]) -> Dict[str, Any]:
+    return t
+
+
+# ---------------------------------------------------------------------
+# 3. 提交 / 取消 / 重试 / 删除
+# ---------------------------------------------------------------------
+def _bt_new_task(info_hash: str, name: str, total_bytes: int, files: List[Dict[str, Any]],
+                 output_folder: str, source: str, remote_dir: str) -> Dict[str, Any]:
+    now = time.time()
+    return {
+        "info_hash": info_hash,
+        "name": name,
+        "state": "downloading",
+        "progress_bytes": 0,
+        "total_bytes": int(total_bytes or 0),
+        "download_speed": "",
+        "file_count": len(files),
+        "files": files,
+        "output_folder": output_folder,
+        "source": source,
+        "remote_dir": remote_dir,
+        "error": "",
+        "created_at": now,
+        "updated_at": now,
+        "finished_at": 0.0,
+        "archived": False,
+        "archive_jobs": [],
+        "local_deleted": False,
+    }
+
+
+def _bt_files_from_details(details: Dict[str, Any], output_folder: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    raw_files = details.get("files") if isinstance(details, dict) else None
+    if not isinstance(raw_files, list):
+        return out
+    for f in raw_files:
+        if not isinstance(f, dict):
+            continue
+        if f.get("included") is False:
+            continue
+        comps = f.get("components")
+        if isinstance(comps, list) and comps:
+            rel = "/".join(str(c) for c in comps)
+        else:
+            rel = str(f.get("name") or "").replace("\\", "/")
+        if not rel:
+            continue
+        local_path = os.path.join(output_folder, *rel.split("/"))
+        out.append({
+            "rel_path": rel,
+            "local_path": local_path,
+            "size": int(f.get("length") or 0),
+        })
+    return out
+
+
+async def submit_bt(payload: Any, remote_dir: str = "") -> Tuple[Dict[str, Any], bool]:
+    """提交磁力或 .torrent。返回 (task, duplicate)。"""
+    _bt_tasks_load()
+    cfg = bt_config_load()
+    if not rqbit_available():
+        raise RqbitError("BT 引擎未配置（缺少 rqbit 凭据）")
+
+    if isinstance(payload, str):
+        if not magnet_valid(payload):
+            raise RqbitError("磁力链接不合法：必须含 xt=urn:btih: 与 40/32 位 info_hash")
+        ih = magnet_info_hash(payload)
+        source = "magnet"
+    elif isinstance(payload, (bytes, bytearray)):
+        ih = ""
+        source = "torrent"
+    else:
+        raise RqbitError("不支持的种子入参")
+
+    if ih and ih in _BT_TASKS and _BT_TASKS[ih].get("state") in _STATE_ACTIVE:
+        return _BT_TASKS[ih], True
+
+    active = sum(1 for t in _BT_TASKS.values() if t.get("state") in _STATE_ACTIVE)
+    if active >= int(cfg.get("maxQueue") or _BT_MAX_QUEUE):
+        raise RqbitError("BT 队列已满，请先清理任务")
+
+    os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+    res = await rqbit_add(payload, list_only=False, output_folder=DOWNLOADS_DIR)
+    details = res.get("details") if isinstance(res, dict) else None
+    details = details if isinstance(details, dict) else {}
+    info_hash = str(details.get("info_hash") or ih or "").lower()
+    if not info_hash:
+        raise RqbitError("rqbit 未返回 info_hash，任务无法追踪")
+
+    if info_hash in _BT_TASKS and _BT_TASKS[info_hash].get("state") in _STATE_ACTIVE:
+        # 已有同种子在跑：rqbit 侧会返回同一个 torrent，直接复用本地记录
+        return _BT_TASKS[info_hash], True
+
+    name = str(details.get("name") or info_hash[:16])
+    out_folder = str(details.get("output_folder") or DOWNLOADS_DIR)
+    files = _bt_files_from_details(details, out_folder)
+    total = sum(int(f.get("size") or 0) for f in files)
+    task = _bt_new_task(info_hash, name, total, files, out_folder, source, str(remote_dir or ""))
+    try:
+        task["rid"] = int(res.get("id"))
+    except (TypeError, ValueError):
+        task["rid"] = None
+    # 并发上限：超了就先暂停，等前面的种子腾出槽位由轮询唤醒（state=queued）
+    running = sum(1 for t in _BT_TASKS.values() if t.get("state") == "downloading")
+    if running >= int(cfg.get("maxActive") or 1) and task["rid"] is not None:
+        try:
+            await rqbit_action(int(task["rid"]), "pause")
+            task["state"] = "queued"
+        except (RqbitError, TypeError, ValueError):
+            pass
+    _BT_TASKS[info_hash] = task
+    _bt_tasks_save()
+    log.info("BT 任务已入队 %s（%s，%d 个文件）", name, info_hash[:12], len(files))
+    return task, False
+
+
+async def cancel_bt_task(info_hash: str) -> bool:
+    _bt_tasks_load()
+    task = _BT_TASKS.get(str(info_hash or "").lower())
+    if not task:
+        return False
+    rid = task.get("rid")
+    if rid is not None:
+        try:
+            await rqbit_action(int(rid), "pause")
+        except (RqbitError, TypeError, ValueError):
+            pass
+    task["state"] = "paused"
+    task["download_speed"] = ""
+    task["updated_at"] = time.time()
+    _bt_tasks_save()
+    return True
+
+
+async def retry_bt_task(info_hash: str) -> bool:
+    _bt_tasks_load()
+    task = _BT_TASKS.get(str(info_hash or "").lower())
+    if not task:
+        return False
+    rid = task.get("rid")
+    if rid is None:
+        return False
+    try:
+        ok = await rqbit_action(int(rid), "start")
+    except (RqbitError, TypeError, ValueError):
+        return False
+    if ok:
+        task["state"] = "downloading"
+        task["error"] = ""
+        task["updated_at"] = time.time()
+        _bt_tasks_save()
+    return ok
+
+
+def _bt_prune_empty_dirs(path: str) -> None:
+    """删掉 downloads 根之下的空目录（不越过根）。"""
+    root = os.path.abspath(DOWNLOADS_DIR)
+    cur = os.path.abspath(os.path.dirname(path))
+    while cur.startswith(root) and cur != root:
+        try:
+            os.rmdir(cur)
+        except OSError:
+            break
+        cur = os.path.dirname(cur)
+
+
+def _bt_delete_task_files(task: Dict[str, Any]) -> int:
+    """删掉任务记录里的每个本地文件，返回删除个数。rqbit 没有删盘接口。"""
+    freed = 0
+    for f in task.get("files") or []:
+        lp = str(f.get("local_path") or "")
+        if not lp or not os.path.isfile(lp):
+            continue
+        try:
+            os.remove(lp)
+            freed += 1
+            _bt_prune_empty_dirs(lp)
+        except OSError as e:
+            log.warning("删除 BT 本地文件失败 %s: %s", lp, e)
+    return freed
+
+
+async def delete_bt_task(info_hash: str) -> Tuple[bool, str, int]:
+    _bt_tasks_load()
+    ih = str(info_hash or "").lower()
+    task = _BT_TASKS.get(ih)
+    if not task:
+        return False, "任务不存在", 0
+    rid = task.get("rid")
+    if rid is not None:
+        try:
+            await rqbit_action(int(rid), "forget")
+        except (RqbitError, TypeError, ValueError) as e:
+            log.warning("rqbit forget 失败 %s: %s", ih[:12], e)
+    freed = _bt_delete_task_files(task)
+    _BT_TASKS.pop(ih, None)
+    _bt_tasks_save()
+    return True, f"已删除任务与 {freed} 个本地文件", freed
+
+
+# ---------------------------------------------------------------------
+# 4. 完成后自动归档（复用既有归档管线）
+# ---------------------------------------------------------------------
+def _archive_task_files(task: Dict[str, Any]) -> List[str]:
+    """把已完成任务的文件逐条登记进归档队列，返回 job id 列表。"""
+    try:
+        from services.archive_service import _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _archive_enqueue
+        from core.config import (_archive_norm_dir, _archive_join, _archive_unique_name,
+                                 _keyword_dir_match)
+        from core.state import _archive_path_owners
+    except Exception as e:  # noqa: BLE001
+        log.warning("BT 归档依赖导入失败: %s", e)
+        return []
+
+    if not bool(_ARCHIVE_CONFIG.get("autoArchive", True)):
+        log.info("自动归档开关已关闭，跳过 BT 任务 %s", task.get("info_hash", "")[:12])
+        return []
+    if not bool(bt_config_load().get("autoArchive", True)):
+        log.info("BT 自动归档开关已关闭，跳过 %s", task.get("info_hash", "")[:12])
+        return []
+
+    # 显式 remote_dir 是用户意图，不参与关键词改投（与 m3u8 / 自动扫描同一规则）
+    explicit_dir = _archive_norm_dir(str(task.get("remote_dir") or ""))
+    base_dir = explicit_dir or _archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or ""))
+    if not base_dir or base_dir == "/":
+        base_dir = "/bt"
+
+    ih = str(task.get("info_hash") or "")
+    uid = "bt-" + ih[:16]
+    policy = "skip" if str(_ARCHIVE_CONFIG.get("policy") or "").lower() == "skip" else "overwrite"
+    job_ids: List[str] = []
+
+    for f in task.get("files") or []:
+        lp = str(f.get("local_path") or "")
+        rel = str(f.get("rel_path") or "")
+        if not lp or not os.path.isfile(lp):
+            continue
+        name = os.path.basename(rel or lp)
+        sub = posixpath.dirname(rel)
+        remote_dir = base_dir
+        if sub:
+            cand = _archive_norm_dir(base_dir + "/" + sub)
+            if cand:
+                remote_dir = cand
+        if not explicit_dir:
+            kw_dir = _keyword_dir_match(name, base_dir=remote_dir)
+            if kw_dir:
+                remote_dir = kw_dir
+        clean_name = _archive_unique_name(
+            remote_dir, name, owner_of=_archive_path_owners(), uid=uid)
+        job = {
+            "id": secrets.token_hex(6),
+            "unique_id": uid,
+            "filename": clean_name,
+            "raw_filename": name,
+            "size_bytes": os.path.getsize(lp),
+            "local_path": lp,
+            "remote_dir": remote_dir,
+            "remote_path": _archive_join(remote_dir, clean_name),
+            "policy": policy,
+            # 用户 m07038 第 3 条：本地要留 12h 做种，归档成功也不能删本地。
+            "delete_local": False,
+            "state": "queued",
+            "progress": 0,
+            "error": "",
+            "created_at": time.time(),
+            "updated_at": time.time(),
+            "archived_at": 0.0,
+            "auto": True,
+            "auto_attempts": 1,
+            "rule_id": "bt",
+        }
+        _ARCHIVE_JOBS[job["id"]] = job
+        try:
+            _archive_enqueue(job)
+            job_ids.append(job["id"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("BT 归档入队失败 %s: %s", name, e)
+    if job_ids:
+        log.info("BT 任务 %s 已入队归档 %d 个文件", ih[:12], len(job_ids))
+    else:
+        log.warning("BT 任务 %s 没有可归档的文件", ih[:12])
+    return job_ids
+
+
+# ---------------------------------------------------------------------
+# 5. 轮询一轮（进度 / 完成 / 保留期 / 磁盘告急）
+# ---------------------------------------------------------------------
+def _bt_progress_update(task: Dict[str, Any], st: Dict[str, Any]) -> bool:
+    changed = False
+    total = int(st.get("total_bytes") or 0)
+    prog = int(st.get("progress_bytes") or 0)
+    if total and total != int(task.get("total_bytes") or 0):
+        task["total_bytes"] = total
+        changed = True
+    if prog != int(task.get("progress_bytes") or 0):
+        task["progress_bytes"] = prog
+        changed = True
+    live = st.get("live") if isinstance(st.get("live"), dict) else {}
+    spd = live.get("download_speed") if isinstance(live, dict) else None
+    human = str((spd or {}).get("human_readable") or "") if isinstance(spd, dict) else ""
+    if human != str(task.get("download_speed") or ""):
+        task["download_speed"] = human
+        changed = True
+    err = str(st.get("error") or "")
+    if err and err != str(task.get("error") or ""):
+        task["error"] = err
+        changed = True
+    return changed
+
+
+def _bt_is_finished(st: Dict[str, Any]) -> bool:
+    if bool(st.get("finished")):
+        return True
+    total = int(st.get("total_bytes") or 0)
+    prog = int(st.get("progress_bytes") or 0)
+    return bool(total) and prog >= total
+
+
+async def _bt_expire_task(task: Dict[str, Any], reason: str) -> None:
+    rid = task.get("rid")
+    if rid is not None:
+        try:
+            await rqbit_action(int(rid), "forget")
+        except (RqbitError, TypeError, ValueError):
+            pass
+    freed = _bt_delete_task_files(task)
+    task["local_deleted"] = True
+    task["state"] = "expired"
+    task["download_speed"] = ""
+    task["updated_at"] = time.time()
+    log.info("BT 任务 %s 本地文件已清理（%s，%d 个文件）",
+             str(task.get("info_hash") or "")[:12], reason, freed)
+
+
+async def bt_sweep_once() -> None:
+    """轮询一轮：刷进度、判完成并归档、处理保留期与磁盘告急。"""
+    _bt_tasks_load()
+    cfg = bt_config_load()
+    if not rqbit_available():
+        return
+    try:
+        items = await rqbit_list()
+    except RqbitError as e:
+        log.debug("BT 轮询跳过（rqbit 不可达）: %s", e)
+        return
+
+    id_map: Dict[str, int] = {}
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        ih = str(it.get("info_hash") or "").lower()
+        try:
+            rid = int(it.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if ih:
+            id_map[ih] = rid
+
+    changed = False
+
+    # 并发上限：有槽位就把最早排队的种子放出来
+    max_active = int(cfg.get("maxActive") or 1)
+    running = sum(1 for t in _BT_TASKS.values() if t.get("state") == "downloading")
+    waiting = [t for t in _BT_TASKS.values() if t.get("state") == "queued"]
+    waiting.sort(key=lambda x: float(x.get("created_at") or 0))
+    for task in waiting:
+        if running >= max_active:
+            break
+        wid = task.get("rid")
+        if wid is None:
+            continue
+        try:
+            if await rqbit_action(int(wid), "start"):
+                task["state"] = "downloading"
+                task["updated_at"] = time.time()
+                running += 1
+                changed = True
+        except (RqbitError, TypeError, ValueError):
+            continue
+
+    for ih, task in list(_BT_TASKS.items()):
+        state = str(task.get("state") or "")
+        if state not in _STATE_ACTIVE:
+            continue
+        rid = id_map.get(ih)
+        if rid is None:
+            # rqbit 重启后清单还在则能补回；彻底不在清单里说明被 forget 了
+            if state == "downloading" and not task.get("rid"):
+                task["state"] = "error"
+                task["error"] = "种子不在 rqbit 清单中（引擎可能重启过）"
+                changed = True
+            continue
+        if task.get("rid") != rid:
+            task["rid"] = rid
+            changed = True
+        try:
+            st = await rqbit_stat(rid)
+        except RqbitError:
+            continue
+        if _bt_progress_update(task, st):
+            changed = True
+        task["updated_at"] = time.time()
+        if _bt_is_finished(st):
+            task["state"] = "done"
+            task["progress_bytes"] = int(st.get("progress_bytes") or task.get("progress_bytes") or 0)
+            task["finished_at"] = time.time()
+            task["download_speed"] = ""
+            changed = True
+            if not task.get("archived"):
+                jobs = _archive_task_files(task)
+                task["archived"] = bool(jobs)
+                task["archive_jobs"] = jobs
+            log.info("BT 任务完成 %s", str(task.get("name") or ih[:12]))
+    if changed:
+        _bt_tasks_save()
+
+    # 保留期：完成超过 keepHours 的，删本地文件（云端已归档，做种结束）
+    try:
+        keep = float(cfg.get("keepHours") or 12) * 3600.0
+    except (TypeError, ValueError):
+        keep = 12 * 3600.0
+    now = time.time()
+    for task in list(_BT_TASKS.values()):
+        if task.get("state") != "done" or task.get("local_deleted"):
+            continue
+        fin = float(task.get("finished_at") or 0)
+        if fin and now - fin >= keep:
+            await _bt_expire_task(task, "保留期到期")
+            changed = True
+
+    # 磁盘告急：先删「较早完成」的种子，腾到水位线以上就停
+    try:
+        from services.watermark_service import _get_disk_free_gb
+        free_gb = _get_disk_free_gb()
+    except Exception:  # noqa: BLE001
+        free_gb = 0.0
+    if free_gb and free_gb < _BT_DISK_FREE_FLOOR_GB:
+        done = [t for t in _BT_TASKS.values()
+                if t.get("state") == "done" and not t.get("local_deleted")]
+        done.sort(key=lambda x: float(x.get("finished_at") or x.get("created_at") or 0))
+        for task in done:
+            await _bt_expire_task(task, "磁盘告急，优先清理较早完成的种子")
+            changed = True
+            try:
+                from services.watermark_service import _get_disk_free_gb as _f
+                if _f() >= _BT_DISK_FREE_FLOOR_GB:
+                    break
+            except Exception:  # noqa: BLE001
+                break
+    if changed:
+        _bt_tasks_save()
+
+
+async def bt_loop() -> None:
+    """后台常驻：每 3 秒一轮。异常吞掉记日志，绝不让循环退出。"""
+    log.info("BT 轮询循环启动（间隔 %.0fs）", _BT_POLL_INTERVAL)
+    while True:
+        try:
+            await bt_sweep_once()
+        except Exception as e:  # noqa: BLE001
+            log.warning("BT 轮询异常: %s", e)
+        await asyncio.sleep(_BT_POLL_INTERVAL)
+
+
+async def bt_engine_status() -> Dict[str, Any]:
+    return {
+        "configured": rqbit_available(),
+        "alive": await rqbit_ping() if rqbit_available() else False,
+        "config": bt_config_public(),
+    }
