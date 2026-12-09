@@ -3100,6 +3100,14 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   border-left: 4px solid var(--err, #ef4444);
   background: rgba(239, 68, 68, 0.05);
 }
+.doctor-comp-card.doctor-disabled {
+  border-left: 4px solid var(--text-3, #6b7280);
+  opacity: 0.9;
+}
+/* 组件数为奇数时（如加磁力引擎后 5 个），末卡整宽跨列，避免右下留半格空洞 */
+.doctor-comp-card.doctor-span-2 {
+  grid-column: 1 / -1;
+}
 .doctor-comp-head {
   display: flex;
   align-items: center;

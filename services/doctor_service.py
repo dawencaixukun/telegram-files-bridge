@@ -2,7 +2,7 @@
 """
 services/doctor_service.py — System Doctor 全链路健康检查与依赖自检探针服务
 ========================================================================
-四大并发探针（Java 后端、TDLib 会话、OpenList 网盘、本地存储水位），2.5s 单项超时隔离，SLA < 3.0s。
+五大并发探针（Java 后端、TDLib 会话、OpenList 网盘、本地存储水位、磁力/种子引擎），2.5s 单项超时隔离，SLA < 3.0s。
 """
 import os
 import time
@@ -274,6 +274,107 @@ async def _doctor_probe_local_storage() -> Dict[str, Any]:
         }
 
 
+async def _doctor_probe_bt_engine() -> Dict[str, Any]:
+    """磁力 / 种子下载引擎（rqbit）探针。
+
+    三层判定：
+    1. 凭据缺失（.rqbit_auth 不存在）→ disabled：不参与总体裁决，
+       否则没部署 BT 的实例会永远停在「部分预警」；
+    2. 探活成功（GET /torrents）+ 全局统计（GET /stats）→ healthy，
+       顺带报任务数、上下行速率与活跃 peer；
+    3. 探活失败/超时 → critical，附 systemctl 排查建议。
+
+    与其它探针共享 _DOCTOR_PROBE_BUDGET：两次 HTTP 不各自计时叠加，
+    否则慢盘上会击穿 3.0s SLA。
+    """
+    start = time.perf_counter()
+    # 局部导入：services 层互相引用较多，放函数里避免导入期成环。
+    from core.rqbit_client import (
+        RQBIT_BASE, rqbit_available, rqbit_global_stats, rqbit_list)
+    from services.bt_service import bt_config_load, get_bt_tasks
+
+    def _lat() -> float:
+        return round((time.perf_counter() - start) * 1000, 1)
+
+    endpoint = RQBIT_BASE
+    if not rqbit_available():
+        return {
+            "name": "磁力 / 种子引擎 (rqbit)",
+            "status": "disabled",
+            "latencyMs": _lat(),
+            "message": "BT 引擎未启用（未找到 .rqbit_auth 凭据）",
+            "recommendation": "",
+            "details": {"endpoint": endpoint, "engineConfigured": False, "alive": False},
+        }
+
+    deadline = start + _DOCTOR_PROBE_BUDGET
+    alive = False
+    torrents = 0
+    err = ""
+    try:
+        lst = await asyncio.wait_for(rqbit_list(), timeout=max(0.05, deadline - time.perf_counter()))
+        alive = True
+        torrents = len(lst or [])
+    except asyncio.TimeoutError:
+        err = "探活超时"
+    except Exception as e:  # noqa: BLE001
+        err = (str(e) or e.__class__.__name__)[:80]
+
+    stats: Dict[str, Any] = {}
+    if alive:
+        try:
+            stats = await asyncio.wait_for(
+                rqbit_global_stats(), timeout=max(0.05, deadline - time.perf_counter())) or {}
+        except Exception:  # noqa: BLE001
+            stats = {}
+
+    try:
+        tinfo = get_bt_tasks(limit=1)
+    except Exception:  # noqa: BLE001
+        tinfo = {}
+    tasks_total = int(tinfo.get("total") or 0)
+    tasks_active = int(tinfo.get("active") or 0)
+    try:
+        max_active = int(bt_config_load().get("maxActive") or 0)
+    except Exception:  # noqa: BLE001
+        max_active = 0
+
+    down = str(((stats.get("download_speed") or {}).get("human_readable")) or "0 MiB/s")
+    up = str(((stats.get("upload_speed") or {}).get("human_readable")) or "0 MiB/s")
+    peers_live = int(((stats.get("peers") or {}).get("live")) or 0)
+    uptime = int(stats.get("uptime_seconds") or 0)
+
+    if alive:
+        status = "healthy"
+        msg = f"种子引擎在线，{tasks_total} 个任务（{tasks_active} 个进行中），下行 {down} / 上行 {up}"
+        rec = ""
+    else:
+        status = "critical"
+        msg = f"rqbit 服务不可达（{err}）"
+        rec = "请检查 rqbit 服务是否运行（systemctl status rqbit），或 :3030 端口是否被改动"
+
+    return {
+        "name": "磁力 / 种子引擎 (rqbit)",
+        "status": status,
+        "latencyMs": _lat(),
+        "message": msg,
+        "recommendation": rec,
+        "details": {
+            "endpoint": endpoint,
+            "engineConfigured": True,
+            "alive": alive,
+            "torrentsInEngine": torrents,
+            "tasksTotal": tasks_total,
+            "tasksActive": tasks_active,
+            "maxActive": max_active,
+            "downloadSpeed": down,
+            "uploadSpeed": up,
+            "livePeers": peers_live,
+            "uptimeSeconds": uptime,
+        },
+    }
+
+
 async def _run_system_doctor_check() -> Dict[str, Any]:
     start_total = time.perf_counter()
     probes = [
@@ -281,6 +382,7 @@ async def _run_system_doctor_check() -> Dict[str, Any]:
         _doctor_probe_tdlib(),
         _doctor_probe_openlist(),
         _doctor_probe_local_storage(),
+        _doctor_probe_bt_engine(),
     ]
     results = await asyncio.gather(*probes, return_exceptions=True)
     res_list = []
@@ -297,15 +399,17 @@ async def _run_system_doctor_check() -> Dict[str, Any]:
         else:
             res_list.append(r)
 
-    java_b, tdlib_b, openlist_b, storage_b = res_list
+    java_b, tdlib_b, openlist_b, storage_b, bt_b = res_list
     comps = {
         "javaBackend": java_b,
         "tdlib": tdlib_b,
         "openlist": openlist_b,
         "localStorage": storage_b,
+        "btEngine": bt_b,
     }
 
-    statuses = [c.get("status") for c in comps.values()]
+    # disabled（如未部署 rqbit）不参与总体裁决：不用 BT 的实例不该被标成预警。
+    statuses = [c.get("status") for c in comps.values() if c.get("status") != "disabled"]
     if "critical" in statuses:
         overall = "critical"
         summary_msg = "系统发现关键依赖组件故障，部分转存服务可能不可用"

@@ -697,7 +697,7 @@
         <span class="pill" :class="overallPillClass()">
           <span class="p-dot"></span><span x-text="overallLabel()">检查中…</span>
         </span>
-        <button type="button" class="btn sm primary" :disabled="checking" @click="runCheck()" title="执行全系统四组件并发自检">
+        <button type="button" class="btn sm primary" :disabled="checking" @click="runCheck()" title="执行全系统五组件并发自检">
           <span x-show="checking" class="spinner"></span>
           <svg x-show="!checking" class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
           <span x-text="checking ? '正在并发体检…' : '一键体检'">一键体检</span>
@@ -719,7 +719,7 @@
         <span style="font-size:12px;font-family:var(--font-mono);opacity:0.85;" x-text="'总延时 ' + ((report && report.totalLatencyMs) || 0) + 'ms'"></span>
       </div>
 
-      <!-- 四大组件卡片网格 -->
+      <!-- 五大组件卡片网格 -->
       <div class="grid g-2" style="gap:14px;" x-show="report && report.components">
         <!-- 1. Java 后端 -->
         <div class="doctor-comp-card" :class="'doctor-' + (report && report.components && report.components.javaBackend && report.components.javaBackend.status || 'unknown')">
@@ -798,6 +798,28 @@
           </div>
           <template x-if="report && report.components && report.components.localStorage && report.components.localStorage.recommendation">
             <div class="doctor-comp-fix" x-text="'💡 建议: ' + report.components.localStorage.recommendation"></div>
+          </template>
+        </div>
+
+        <!-- 5. 磁力 / 种子引擎（rqbit） -->
+        <div class="doctor-comp-card doctor-span-2" :class="'doctor-' + (comp('btEngine') && comp('btEngine').status || 'unknown')">
+          <div class="doctor-comp-head">
+            <div class="doctor-comp-title">🧲 磁力 / 种子引擎</div>
+            <div class="row" style="gap:6px;">
+              <span class="doctor-latency" x-text="((comp('btEngine') && comp('btEngine').latencyMs) || 0) + 'ms'"></span>
+              <span class="pill sm" :class="compPillClass('btEngine')">
+                <span class="p-dot"></span><span x-text="compPillText('btEngine')"></span>
+              </span>
+            </div>
+          </div>
+          <div class="doctor-comp-msg" x-text="comp('btEngine') ? comp('btEngine').message : ''"></div>
+          <div class="doctor-comp-meta" style="font-size:11px;color:var(--text-3);margin-top:4px;">
+            端点: <code x-text="(comp('btEngine') && comp('btEngine').details && comp('btEngine').details.endpoint) || 'http://127.0.0.1:3030'"></code>
+            · 任务: <span x-text="(comp('btEngine') && comp('btEngine').details && comp('btEngine').details.tasksTotal) || 0"></span>
+            · 进行中: <span x-text="(comp('btEngine') && comp('btEngine').details && comp('btEngine').details.tasksActive) || 0"></span>
+          </div>
+          <template x-if="comp('btEngine') && comp('btEngine').recommendation">
+            <div class="doctor-comp-fix" x-text="'💡 建议: ' + comp('btEngine').recommendation"></div>
           </template>
         </div>
       </div>

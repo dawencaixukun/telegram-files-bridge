@@ -3293,7 +3293,7 @@ window.openlistCard = function openlistCard() {
               self.report = res.data;
               var st = res.data.overallStatus;
               if (st === 'healthy') {
-                window.__toast('系统体检完成', 'success', '4 大依赖组件全部健康在线');
+                window.__toast('系统体检完成', 'success', '5 大依赖组件全部健康在线');
               } else if (st === 'warning') {
                 window.__toast('系统体检完成', 'info', '系统整体在线，发现个别预警项');
               } else {
@@ -3321,6 +3321,26 @@ window.openlistCard = function openlistCard() {
         if (st === 'healthy') return '全系统健康';
         if (st === 'warning') return '部分预警';
         return '组件故障';
+      },
+      /* 按需取单个组件（磁力引擎等新卡用，避免模板里写超长表达式链） */
+      comp: function (key) {
+        return (this.report && this.report.components && this.report.components[key]) || null;
+      },
+      compPillClass: function (key) {
+        var c = this.comp(key);
+        var s = c && c.status;
+        if (s === 'healthy') return 'ok';
+        if (s === 'warning') return 'warn';
+        if (s === 'disabled') return 'pending';
+        return 'failed';
+      },
+      compPillText: function (key) {
+        var c = this.comp(key);
+        var s = c && c.status;
+        if (s === 'healthy') return '在线';
+        if (s === 'warning') return '预警';
+        if (s === 'disabled') return '未启用';
+        return '异常';
       },
       copyReport: function () {
         if (!this.report) return;
