@@ -2228,7 +2228,10 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   z-index: 2;
 }
 .browse-card .t-badge { z-index: 2; }
-.browse-card.done .t-img { opacity: 0.62; }
+/* 已下载/已归档的卡不再把整块缩略图压到 0.62 —— 深色底上会变成一层灰纱，
+   看起来像「缩略图灰蒙蒙的 / 没加载出来」（用户 m07547 报障：通过链接下载的
+   视频在浏览下载的媒体里缩略图发灰）。状态已经由右上角徽标（本地在存 /
+   已归档）+ 置灰的勾选框表达，画面保持原样。 */
 .browse-card .t-foot {
   display: flex;
   align-items: center;
