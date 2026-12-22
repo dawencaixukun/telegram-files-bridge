@@ -25,6 +25,7 @@ import sqlite3
 import threading
 from typing import Any, Callable, Dict, List, Optional
 
+from core.browse_pins import is_chat_hidden
 from core.config import APP_ROOT_DIR
 from core.logging import log, HUB
 
@@ -241,6 +242,38 @@ class KurigramIndex:
         self._execute(
             "DELETE FROM files WHERE telegram_id=? AND chat_id=? AND message_id=?",
             (int(telegram_id), int(chat_id), int(message_id)))
+
+    def purge_chat_cache(self, chat_id: int,
+                         telegram_id: Any = None) -> Dict[str, int]:
+        """清某会话的文件索引缓存（开关关=不缓存）。
+
+        保留已下载完成与正在下载的记录：前者是重复下载判定台账，
+        后者是显式下载动作的台账，都不能因隐藏会话而丢。
+        backfill_state 一并清，重新打开开关时从头回填。
+        会话元数据（chats 表）保留，管理会话面板还要列全部。
+        """
+        keep = "download_status IN ('completed','downloading')"
+        cond = "chat_id=?"
+        args: List[Any] = [int(chat_id)]
+        if telegram_id is not None:
+            cond += " AND telegram_id=?"
+            args.append(int(telegram_id))
+        with self._lock:
+            cur = self._conn.execute(
+                f"DELETE FROM downloads WHERE file_row_id IN "
+                f"(SELECT id FROM files WHERE {cond} AND NOT ({keep}))",
+                tuple(args))
+            downloads = cur.rowcount
+            cur = self._conn.execute(
+                f"DELETE FROM files WHERE {cond} AND NOT ({keep})",
+                tuple(args))
+            files = cur.rowcount
+            cur = self._conn.execute(
+                f"DELETE FROM backfill_state WHERE {cond}", tuple(args))
+            backfill = cur.rowcount
+            self._conn.commit()
+        return {"files": int(files or 0), "downloads": int(downloads or 0),
+                "backfill": int(backfill or 0)}
 
     def get_file(self, row_id: int) -> Optional[Dict[str, Any]]:
         return self._query_one("SELECT * FROM files WHERE id=?", (int(row_id),))
@@ -606,7 +639,8 @@ class KurigramBackend:
     def __init__(self, root_dir: Optional[str] = None,
                  client_factory: Optional[Callable[..., Any]] = None,
                  download_root: Optional[str] = None,
-                 event_publisher: Optional[Callable] = None):
+                 event_publisher: Optional[Callable] = None,
+                 hidden_chat_ids_provider: Optional[Callable] = None):
         self.root_dir = root_dir or os.path.join(APP_ROOT_DIR, "backend-kurigram")
         self.sessions_dir = os.path.join(self.root_dir, "sessions")
         self.download_root = download_root or os.environ.get(
@@ -627,7 +661,11 @@ class KurigramBackend:
         self._download_tasks: Dict[int, asyncio.Task] = {}
         self._semaphores: Dict[int, asyncio.Semaphore] = {}
         self._semaphore_limits: Dict[int, int] = {}
+        # 缓存白名单判据：默认读「管理会话」隐藏集合（core/browse_pins
+        # 同源同文件）；测试可注入。provider(chat_id, telegram_id)->bool
+        self._is_hidden = hidden_chat_ids_provider or is_chat_hidden
         self._backfill_task: Optional[asyncio.Task] = None
+        self._backfill_queue: List[tuple] = []
         self._backfill_pause = asyncio.Event()
         self._backfill_pause.set()
         self._wizard: Optional[Dict[str, Any]] = None
@@ -880,6 +918,7 @@ class KurigramBackend:
             if self._started:
                 return
             self._started = True
+            self._purge_hidden_cache()  # 启动清扫：隐藏会话存量索引清掉
             if not self.has_api_credentials() and self._client_factory is None:
                 log.warning("Kurigram 后端已启用但未配置 api_id/api_hash，"
                             "等待设置页填写后登录")
@@ -1014,7 +1053,14 @@ class KurigramBackend:
         except Exception as e:  # noqa: BLE001
             log.warning("Kurigram handler 注册失败: %s", e)
 
-    def _index_message(self, tg_id: int, message: Any) -> Optional[int]:
+    def _index_message(self, tg_id: int, message: Any,
+                       force: bool = False) -> Optional[int]:
+        """索引一条消息的文件记录。
+
+        缓存白名单 = 管理会话显示开关：隐藏会话不索引（回填/增量/
+        浏览现拉都走这里）；force=True 仅给显式下载/链接解析，
+        下载台账需要落索引。会话元数据始终更新（面板要列全部）。
+        """
         rec = message_to_file_rec(tg_id, message)
         if rec is None or not rec["chat_id"] or not rec["message_id"]:
             return None
@@ -1027,7 +1073,74 @@ class KurigramBackend:
                 chat_type=str(getattr(getattr(chat, "type", ""), "name", "")
                               or getattr(chat, "type", "") or ""),
                 username=str(getattr(chat, "username", "") or ""))
+        if not force and self._is_hidden(rec["chat_id"], tg_id):
+            return None
         return self.index.upsert_file(rec)
+
+    def _purge_hidden_cache(self) -> Dict[str, int]:
+        """清扫全部隐藏会话的存量文件索引（启动时与开关关闭时共用）。"""
+        total = {"chats": 0, "files": 0, "downloads": 0, "backfill": 0}
+        seen = set()
+        for acc in self.index.list_accounts():
+            tg_id = int(acc["telegram_id"])
+            for ch in self.index.list_chats(tg_id):
+                cid = int(ch["chat_id"])
+                if cid in seen or not self._is_hidden(cid, tg_id):
+                    continue
+                seen.add(cid)
+                stats = self.index.purge_chat_cache(cid)
+                total["chats"] += 1
+                for k in ("files", "downloads", "backfill"):
+                    total[k] += stats[k]
+        # 索引里有文件但 chats 元数据缺失的隐藏会话也不能漏
+        for row in self.index._query(
+                "SELECT DISTINCT telegram_id, chat_id FROM files"):
+            cid = int(row["chat_id"])
+            if cid in seen or not self._is_hidden(cid, row["telegram_id"]):
+                continue
+            seen.add(cid)
+            stats = self.index.purge_chat_cache(cid)
+            total["chats"] += 1
+            for k in ("files", "downloads", "backfill"):
+                total[k] += stats[k]
+        if total["files"] or total["backfill"]:
+            log.info("Kurigram 缓存白名单清扫：隐藏会话 %d 个，"
+                     "清文件索引 %d 条、下载任务 %d 条、回填状态 %d 条"
+                     "（已下载完成记录保留）",
+                     total["chats"], total["files"], total["downloads"],
+                     total["backfill"])
+        return total
+
+    async def on_chat_visibility_changed(
+            self, chat_ids: Any, shown: bool) -> Dict[str, Any]:
+        """管理会话开关变更回调（routers/browse 调用，鸭子类型）。
+
+        关（隐藏）：立即清该会话文件索引缓存（保留已下载完成）。
+        开（显示）：触发该会话回填；chat_ids=None 表示全部恢复显示，
+        只排一轮可见会话回填。批量打开很多时同理只排一轮。
+        """
+        ids: List[int] = []
+        for c in chat_ids or []:
+            try:
+                ids.append(int(c))
+            except (TypeError, ValueError):
+                continue
+        if not shown:
+            total = {"files": 0, "downloads": 0, "backfill": 0}
+            for cid in ids:
+                stats = self.index.purge_chat_cache(cid)
+                for k in total:
+                    total[k] += stats[k]
+            if total["files"] or total["backfill"]:
+                log.info("Kurigram 隐藏会话清缓存：%d 个会话，清文件索引 "
+                         "%d 条（已下载完成保留）", len(ids), total["files"])
+            return {"ok": True, "purged": total}
+        if chat_ids is None or len(ids) > 5:
+            self._schedule_backfill(full=False)
+        else:
+            for cid in ids:
+                self._schedule_backfill(full=False, chat_id=cid)
+        return {"ok": True, "backfillScheduled": True}
 
     async def _refresh_dialogs(self, tg_id: int) -> None:
         _tg, client = self._client_for(tg_id)
@@ -1053,10 +1166,19 @@ class KurigramBackend:
     def _schedule_backfill(self, full: bool = False,
                            telegram_id: Any = None,
                            chat_id: Any = None) -> None:
+        # 队列化：回填进行中再打开某会话开关，请求不能被吞掉。
+        job = (bool(full), telegram_id, chat_id)
+        if job not in self._backfill_queue:
+            self._backfill_queue.append(job)
         if self._backfill_task and not self._backfill_task.done():
             return
-        self._backfill_task = asyncio.create_task(
-            self._backfill(full=full, telegram_id=telegram_id, chat_id=chat_id))
+        self._backfill_task = asyncio.create_task(self._backfill_runner())
+
+    async def _backfill_runner(self) -> None:
+        while self._backfill_queue and self._started:
+            full, telegram_id, chat_id = self._backfill_queue.pop(0)
+            await self._backfill(full=full, telegram_id=telegram_id,
+                                 chat_id=chat_id)
 
     async def start_backfill(self, full: bool = True, telegram_id: Any = None,
                              chat_id: Any = None) -> Dict[str, Any]:
@@ -1092,10 +1214,15 @@ class KurigramBackend:
             for ch in self.index.list_chats(tg_id):
                 if chat_id is not None and int(chat_id) != int(ch["chat_id"]):
                     continue
+                # 缓存白名单：只回填显示中的会话（收藏永不隐藏，恒在内）
+                if self._is_hidden(int(ch["chat_id"]), tg_id):
+                    continue
                 targets.append((tg_id, int(ch["chat_id"])))
         for tg_id, cid in targets:
             if not self._started:
                 return
+            if self._is_hidden(cid, tg_id):
+                continue  # 回填途中被关掉开关：跳过，缓存已由回调清掉
             state = self.index.backfill_get(tg_id, cid)
             if full and state.get("done"):
                 continue
@@ -1179,7 +1306,12 @@ class KurigramBackend:
         } for ch in self.index.list_chats(tg)]
 
     async def _maybe_backfill_chat(self, tg: int, chat_id: int) -> None:
-        """浏览某会话但索引为空时，按需回填该会话最近文件。"""
+        """浏览某会话但索引为空时，按需回填该会话最近文件。
+
+        隐藏会话不回填不索引：浏览走现拉（_live_list_files）。
+        """
+        if self._is_hidden(chat_id, tg):
+            return
         if self.index.list_files(tg, chat_id, limit=1):
             return
         _tg, client = self._client_for(tg)
@@ -1194,12 +1326,68 @@ class KurigramBackend:
         except Exception as e:  # noqa: BLE001
             log.warning("Kurigram 按需回填失败 (%s): %s", chat_id, e)
 
+    async def _live_list_files(self, tg: int, cid: int, type_: str,
+                               limit: int, cursor: int = 0) -> tuple:
+        """隐藏会话浏览现拉：直查历史组装记录，不落索引。
+
+        已下载完成的保留记录按 unique_id 回填状态，卡片仍显示已下载；
+        点下载时 start_download 会 force 建索引（显式动作）。
+        返回 (files, next_cursor)。
+        """
+        _tg, client = self._client_for(tg)
+        if client is None:
+            return [], 0
+        want_media = str(type_ or "media").lower() == "media"
+        out: List[Dict[str, Any]] = []
+        scanned = 0
+        last_id = 0
+        try:
+            async for message in client.get_chat_history(
+                    cid, limit=0, offset_id=int(cursor or 0)):
+                scanned += 1
+                last_id = int(getattr(message, "id", 0) or last_id)
+                rec = message_to_file_rec(tg, message)
+                if rec is not None:
+                    if want_media:
+                        match = rec["type"] in ("video", "photo", "animation")
+                    else:
+                        match = rec["type"] == str(type_).lower()
+                    if match:
+                        row = dict(rec)
+                        row.update({"id": 0, "download_status": "idle",
+                                    "downloaded_size": 0, "local_path": "",
+                                    "completion_date": 0})
+                        kept = self.index.find_file(
+                            telegram_id=tg, chat_id=cid,
+                            message_id=rec["message_id"])
+                        if kept:
+                            for k in ("id", "download_status",
+                                      "downloaded_size", "local_path",
+                                      "completion_date"):
+                                row[k] = kept.get(k)
+                        out.append(file_row_to_rec(row))
+                        if len(out) >= int(limit):
+                            break
+                if scanned >= 1000:
+                    break
+        except Exception as e:  # noqa: BLE001
+            log.warning("Kurigram 隐藏会话现拉失败 (%s): %s", cid, e)
+        next_cursor = last_id if len(out) >= int(limit) else 0
+        return out, next_cursor
+
     async def list_files(self, telegram_id: Any, chat_id: Any,
                          from_message_id: int = 0, type: str = "media",
                          download_status: str = "", force: bool = False
                          ) -> List[Dict[str, Any]]:
         await self._ensure_started()
         tg, cid = int(telegram_id), int(chat_id)
+        if self._is_hidden(cid, tg):
+            files, _next = await self._live_list_files(
+                tg, cid, type, 500, cursor=int(from_message_id or 0))
+            if download_status:
+                files = [f for f in files
+                         if f["downloadStatus"] == download_status]
+            return files
         await self._maybe_backfill_chat(tg, cid)
         rows = self.index.list_files(
             tg, cid, type_=type, before_message_id=int(from_message_id or 0),
@@ -1211,6 +1399,10 @@ class KurigramBackend:
                                    cursor: int = 0) -> Any:
         await self._ensure_started()
         tg, cid = int(telegram_id), int(chat_id)
+        if self._is_hidden(cid, tg):
+            files, next_cursor = await self._live_list_files(
+                tg, cid, type_, int(limit), cursor=int(cursor or 0))
+            return {"files": files, "nextFromMessageId": next_cursor}
         await self._maybe_backfill_chat(tg, cid)
         rows = self.index.list_files(
             tg, cid, type_=type_, before_message_id=int(cursor or 0),
@@ -1485,7 +1677,8 @@ class KurigramBackend:
             message = message[0] if message else None
             if message is None:
                 return None
-        row_id = self._index_message(tg, message)
+        # 显式下载动作：隐藏会话也落索引，下载台账需要
+        row_id = self._index_message(tg, message, force=True)
         return self.index.get_file(row_id) if row_id else None
 
     # ------------------------------------------------------------------
@@ -1538,28 +1731,21 @@ class KurigramBackend:
         except Exception as e:  # noqa: BLE001
             log.warning("Kurigram 解析链接失败 %s: %s", link, e)
             raise
-        messages = message if isinstance(message, list) else [message]
-        # 相册：整组一起返回
-        first = messages[0] if messages else None
-        if first is not None and getattr(first, "media_group_id", None):
-            try:
-                group = await client.get_media_group(
-                    int(getattr(getattr(first, "chat", None), "id", 0) or 0),
-                    int(getattr(first, "id", 0) or 0))
-                if group:
-                    messages = list(group)
-            except Exception:
-                pass
-        out = []
-        for m in messages:
-            if m is None:
-                continue
-            row_id = self._index_message(tg, m)
-            if row_id:
-                row = self.index.get_file(row_id)
-                if row:
-                    out.append(file_row_to_rec(row))
-        return out
+        # 只缓存链接指向的当前文件本身（用户拍板）：不展开相册整组、
+        # 不回填该会话、不索引同频道任何其他消息。目标在隐藏会话时
+        # force 落这一条下载台账，下载完成后按已下载记录保留，
+        # 但不因此把整个会话纳入缓存（回填/增量仍被白名单挡住）。
+        if isinstance(message, list):
+            message = next(
+                (m for m in message
+                 if int(getattr(m, "id", 0) or 0) == int(message_id)), None)
+        if message is None:
+            return []
+        row_id = self._index_message(tg, message, force=True)
+        if not row_id:
+            return []
+        row = self.index.get_file(row_id)
+        return [file_row_to_rec(row)] if row else []
 
     @staticmethod
     def _parse_tme_link(link: str) -> tuple:

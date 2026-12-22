@@ -142,6 +142,10 @@ async def browse_set_pins(request: Request):
         return JSONResponse({"ok": False, "message": "缺少会话 ID"}, status_code=400)
     pinned = bool(body.get("pinned"))
     now_shown = _browse_pin_apply(chat, pinned)
+    # 缓存白名单共用显示开关：关=清索引缓存，开=触发回填（Kurigram）
+    hook = getattr(BACKEND, "on_chat_visibility_changed", None)
+    if hook is not None:
+        await hook([chat], now_shown)
     return JSONResponse({"ok": True, "chat": chat, "pinned": pinned,
                          "shown": now_shown, "hidden": _browse_pins_all()})
 
@@ -162,8 +166,13 @@ async def browse_set_pins_bulk(request: Request):
     chats = body.get("chats")
     if not isinstance(chats, list):
         return JSONResponse({"ok": False, "message": "chats 必须是数组"}, status_code=400)
-    changed = _browse_pins_apply_many(chats, bool(body.get("pinned")))
-    return JSONResponse({"ok": True, "changed": changed, "pins": _browse_pins_all()})
+    shown = bool(body.get("pinned"))
+    changed_ids = _browse_pins_apply_many_ids(chats, shown)
+    hook = getattr(BACKEND, "on_chat_visibility_changed", None)
+    if hook is not None and changed_ids:
+        await hook(changed_ids, shown)
+    return JSONResponse({"ok": True, "changed": len(changed_ids),
+                         "pins": _browse_pins_all()})
 
 
 @router.post("/browse/pins/clear")
@@ -179,8 +188,12 @@ async def browse_clear_pins(request: Request):
         body = {}
     if not isinstance(body, dict):
         body = {}
-    removed = _browse_pins_clear()
-    return JSONResponse({"ok": True, "removed": removed, "pins": _browse_pins_all()})
+    removed_ids = _browse_pins_clear_ids()
+    hook = getattr(BACKEND, "on_chat_visibility_changed", None)
+    if hook is not None and removed_ids:
+        await hook(None, True)  # 全部恢复显示：排一轮可见会话回填
+    return JSONResponse({"ok": True, "removed": len(removed_ids),
+                         "pins": _browse_pins_all()})
 
 
 @router.get("/browse/watch-rules")

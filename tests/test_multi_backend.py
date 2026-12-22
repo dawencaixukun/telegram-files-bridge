@@ -405,5 +405,154 @@ class TgLoginStep3Test(unittest.IsolatedAsyncioTestCase):
         self.assertIn("两步验证密码", r["message"])
 
 
+class CacheWhitelistTest(unittest.IsolatedAsyncioTestCase):
+    """缓存白名单共用管理会话显示开关：开=缓存，关=不缓存。"""
+
+    class TwoChatClient(FakeClient):
+        async def get_dialogs(self):
+            for cid, title in ((-100123, "显示频道"), (-100999, "隐藏频道")):
+                yield SimpleNamespace(chat=SimpleNamespace(
+                    id=cid, title=title,
+                    type=SimpleNamespace(name="CHANNEL"),
+                    username="", first_name=""))
+
+        async def get_chat_history(self, chat_id, limit=0, offset_id=0):
+            msgs = [fake_message(10, chat_id=chat_id, uid=f"u{chat_id}a"),
+                    fake_message(9, chat_id=chat_id, uid=f"u{chat_id}b",
+                                 name="b.mp4")]
+            for m in msgs:
+                if offset_id and m.id >= offset_id:
+                    continue
+                yield m
+
+        async def get_messages(self, chat_id, message_id):
+            return fake_message(message_id, chat_id=chat_id,
+                                uid=f"link{message_id}")
+
+        async def get_media_group(self, chat_id, message_id):
+            # 相册同组其他消息：链接解析绝不能顺带索引它们
+            return [fake_message(message_id, chat_id=chat_id,
+                                 uid=f"link{message_id}"),
+                    fake_message(message_id + 1, chat_id=chat_id,
+                                 uid="album-sibling")]
+
+    def make(self, tmp, hidden):
+        os.makedirs(os.path.join(tmp, "backend-kurigram", "sessions"),
+                    exist_ok=True)
+        with open(os.path.join(tmp, "backend-kurigram", "sessions",
+                               "account-1.session"), "wb") as f:
+            f.write(b"fake")
+        return KurigramBackend(
+            root_dir=os.path.join(tmp, "backend-kurigram"),
+            client_factory=lambda n, w: self.TwoChatClient(n, w),
+            download_root=os.path.join(tmp, "account"),
+            event_publisher=lambda *a: asyncio.sleep(0),
+            hidden_chat_ids_provider=lambda cid, tg=None:
+                str(cid) in hidden and str(cid) != str(tg))
+
+    async def wait_backfill(self, be):
+        for _ in range(100):
+            if not be._backfill_task or be._backfill_task.done():
+                return
+            await asyncio.sleep(0.05)
+        self.fail("backfill 未在时限内完成")
+
+    async def test_hidden_not_backfilled_not_indexed_live_browse(self):
+        hidden = {"-100999"}
+        with tempfile.TemporaryDirectory() as tmp:
+            be = self.make(tmp, hidden)
+            # 启动清扫：预置的隐藏会话存量索引被清，已下载完成保留
+            be.index.upsert_account(777)
+            be.index.upsert_chat(777, -100999, title="隐藏频道")
+            stale = be.index.upsert_file(
+                message_to_file_rec(777, fake_message(5, chat_id=-100999,
+                                                      uid="stale")))
+            done = be.index.upsert_file(
+                message_to_file_rec(777, fake_message(6, chat_id=-100999,
+                                                      uid="done")))
+            be.index.set_download_state(done, "completed",
+                                        local_path="/tmp/done.mp4")
+            be.index.backfill_put(777, -100999, 5, 10, done=False)
+            await be.start()
+            await self.wait_backfill(be)
+            self.assertIsNone(be.index.get_file(stale))
+            self.assertEqual(be.index.get_file(done)["download_status"],
+                             "completed")
+            self.assertEqual(
+                be.index.backfill_get(777, -100999)["scanned"], 0)
+            # 回填只扫显示会话；隐藏会话无新索引（除保留的已下载）
+            self.assertEqual(len(be.index.list_files(777, -100123)), 2)
+            self.assertEqual(
+                [r["unique_id"] for r in be.index.list_files(777, -100999)],
+                ["done"])
+            # 增量 handler 路径：隐藏会话新消息不索引
+            self.assertIsNone(be._index_message(
+                777, fake_message(20, chat_id=-100999, uid="new-hidden")))
+            self.assertIsNotNone(be._index_message(
+                777, fake_message(20, chat_id=-100123, uid="new-shown")))
+            # 隐藏会话浏览现拉：有结果但不落索引
+            page = await be.list_chat_files_page(777, -100999, limit=30)
+            self.assertEqual(len(page["files"]), 2)
+            self.assertEqual(
+                [r["unique_id"] for r in be.index.list_files(777, -100999)],
+                ["done"])
+            # 会话元数据保留（管理面板列全部）
+            self.assertEqual(len(be.index.list_chats(777)), 2)
+            await be.close()
+
+    async def test_toggle_off_purges_keeps_completed_on_backfills(self):
+        hidden = set()
+        with tempfile.TemporaryDirectory() as tmp:
+            be = self.make(tmp, hidden)
+            await be.start()
+            await self.wait_backfill(be)
+            self.assertEqual(len(be.index.list_files(777, -100999)), 2)
+            rows = be.index.list_files(777, -100999)
+            be.index.set_download_state(rows[0]["id"], "completed",
+                                        local_path="/tmp/x.mp4")
+            # 关开关：清缓存保留已下载
+            hidden.add("-100999")
+            await be.on_chat_visibility_changed([-100999], shown=False)
+            left = be.index.list_files(777, -100999)
+            self.assertEqual(len(left), 1)
+            self.assertEqual(left[0]["download_status"], "completed")
+            self.assertEqual(
+                be.index.backfill_get(777, -100999)["scanned"], 0)
+            # 开开关：触发回填，索引恢复
+            hidden.discard("-100999")
+            await be.on_chat_visibility_changed([-100999], shown=True)
+            await self.wait_backfill(be)
+            self.assertEqual(len(be.index.list_files(777, -100999)), 2)
+            await be.close()
+
+    async def test_link_download_indexes_only_target_file(self):
+        hidden = {"-100999"}
+        with tempfile.TemporaryDirectory() as tmp:
+            be = self.make(tmp, hidden)
+            await be.start()
+            await self.wait_backfill(be)
+            # 链接指向隐藏会话的相册消息：只落目标一条，不展开相册、
+            # 不回填该会话、不索引同频道其他内容
+            recs = await be.resolve_link(777, "https://t.me/c/999/42")
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["uniqueId"], "link42")
+            rows = be.index.list_files(777, -100999)
+            self.assertEqual([r["unique_id"] for r in rows], ["link42"])
+            self.assertEqual(
+                be.index.backfill_get(777, -100999)["scanned"], 0)
+            # 下载完成后按已下载台账保留，清扫也不删、不扩缓存
+            res = await be.start_download(777, {
+                "chatId": -100999, "messageId": 42,
+                "fileId": recs[0]["fileId"]})
+            self.assertTrue(res["ok"])
+            await asyncio.sleep(0.3)
+            row = be.index.get_file(recs[0]["fileId"])
+            self.assertEqual(row["download_status"], "completed")
+            be._purge_hidden_cache()
+            rows = be.index.list_files(777, -100999)
+            self.assertEqual([r["unique_id"] for r in rows], ["link42"])
+            await be.close()
+
+
 if __name__ == "__main__":
     unittest.main()
