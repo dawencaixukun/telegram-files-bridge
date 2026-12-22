@@ -245,6 +245,13 @@ async def _doctor_probe_local_storage() -> Dict[str, Any]:
         lat = round((time.perf_counter() - start) * 1000, 1)
         status = "healthy" if pct < 85.0 else ("warning" if pct < 95.0 else "critical")
         msg = f"存储读写正常，磁盘使用率 {pct:.1f}%（{'水位正常' if pct < 85.0 else '触发高水位预警'}）"
+        try:
+            from services.backup_service import backup_rotation_status
+            _bk = backup_rotation_status()
+            msg += (f"；备份目录 {_bk['dir']} 占用 {_fmt_size(_bk['deployBackupBytes'])}"
+                    f"（{_bk['deployBackupCount']} 份，{_bk['policy']}）")
+        except Exception:
+            _bk = {}
         rec = "" if pct < 85.0 else "本地磁盘使用率超 85%，建议及时归档清理本地文件以防下载熔断"
         return {
             "name": "VPS 本地存储与水位",
@@ -258,6 +265,7 @@ async def _doctor_probe_local_storage() -> Dict[str, Any]:
                 "freeSpace": _fmt_size(free),
                 "usedPercent": round(pct, 1),
                 "isWatermarkMeltdown": pct >= 85.0,
+                "backup": _bk,
             }
         }
     except Exception as e:

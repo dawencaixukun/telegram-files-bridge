@@ -223,7 +223,7 @@ _DOWNLOADED_REGISTRY_FILE = paths.state(".downloaded_registry.json")
 _OPENLIST_FILE = paths.secrets(".openlist_auth")
 
 _SESSION_BACKUP_REMOTE_DIR = "/TG-Backups"
-_SESSION_BACKUP_MAX_KEEP = 7
+_SESSION_BACKUP_MAX_KEEP = 1  # 用户要求：备份只留最新一份，旧的自动清除
 # 还原会话时必须先停掉写入 td.binlog/data.db 的后端容器（docker 容器名，可用环境变量覆盖）。
 # 不停容器直接覆盖会被运行中的 TDLib 进程立即回写，属于静默失败。
 _SESSION_BACKUP_CONTAINER = os.environ.get("TG_BACKUP_CONTAINER", "tg-files-api")
