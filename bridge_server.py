@@ -158,6 +158,9 @@ async def _startup():
     # → 调度永久挂起，直到下次显式触发 FloodWait 才恢复。这里拿到运行循环后补启动。
     _ensure_flood_wait_timer()
 
+    # 后端启动：kurigram 模式拉起内嵌 Client/恢复下载；tdlib 无动作。
+    # 不阻塞启动（连接可能慢），业务调用会等 _ensure_started。
+    asyncio.create_task(BACKEND.start())
     # 启动后台异步中继与循环任务
     _relay_task = asyncio.create_task(ws_relay_loop())
     asyncio.create_task(BACKEND.refresh_bootstrap_status())

@@ -9,6 +9,58 @@
   <!-- 两列卡片网格：短卡并排，长卡整宽跨列；order 决定视觉顺序（DOM 顺序不变） -->
   <div class="set-grid">
 
+  <!-- Telegram 后端（单活二选一） -->
+  <div class="card pad-lg mb-4" style="order:0;" x-data="backendCard()" x-init="load()">
+    <div class="card-head">
+      <h2 class="card-title">Telegram 后端</h2>
+      <span class="pill" :class="healthy ? 'ok' : 'err'" x-text="statusText"></span>
+    </div>
+    <div class="set-list">
+      <div class="set-row">
+        <span class="set-key">当前后端</span>
+        <span x-text="backend === 'kurigram' ? 'Kurigram（内嵌，省内存）' : 'TDLib（Java 容器，稳定）'"></span>
+      </div>
+      <div class="set-row" x-show="healthMessage">
+        <span class="set-key">状态</span>
+        <span class="set-mini" x-text="healthMessage"></span>
+      </div>
+      <div class="set-row" x-show="backend === 'kurigram'">
+        <span class="set-key">索引</span>
+        <span class="set-mini" x-text="backfillText"></span>
+      </div>
+      <div class="set-row">
+        <span class="set-key">切换</span>
+        <span>
+          <button type="button" class="btn sm" :disabled="switching || backend === 'tdlib'"
+                  @click="switchTo('tdlib')">切到 TDLib</button>
+          <button type="button" class="btn sm" :disabled="switching || backend === 'kurigram'"
+                  @click="switchTo('kurigram')">切到 Kurigram</button>
+        </span>
+      </div>
+      <div class="set-row">
+        <span class="set-key">单活说明</span>
+        <span class="set-mini">同一时间只跑一个后端，切换时关闭另一个；选择会保存，重启按选择拉起。</span>
+      </div>
+      <div class="set-row">
+        <span class="set-key">api_id</span>
+        <input class="input num set-num" type="number" x-model.number="apiId" placeholder="Kurigram 用">
+      </div>
+      <div class="set-row">
+        <span class="set-key">api_hash</span>
+        <input class="input" type="password" x-model="apiHash" placeholder="只存本地，不回显" autocomplete="off">
+        <button type="button" class="btn sm" @click="saveCreds()">保存凭据</button>
+      </div>
+      <div class="set-row" x-show="backend === 'kurigram'">
+        <span class="set-key">历史回填</span>
+        <span>
+          <button type="button" class="btn sm" @click="backfill('start')">全量回填</button>
+          <button type="button" class="btn sm" @click="backfill('pause')">暂停</button>
+          <button type="button" class="btn sm" @click="backfill('resume')">继续</button>
+        </span>
+      </div>
+    </div>
+  </div>
+
   <!-- 下载 -->
   <div class="card pad-lg mb-4" style="order:1;">
     <div class="card-head"><h2 class="card-title">下载</h2></div>
@@ -934,6 +986,86 @@
           window.__toast('密码修改失败', 'error', '网络错误');
           return null;
         });
+      }
+    };
+  }
+
+
+  /* Telegram 后端卡：状态/单活切换/api 凭据/回填 */
+  function backendCard() {
+    return {
+      backend: 'tdlib', healthy: false, healthMessage: '', switching: false,
+      apiId: '', apiHash: '', backfillInfo: null,
+      get statusText() {
+        if (this.switching) return '切换中…';
+        return this.healthy ? '运行中' : '未就绪';
+      },
+      get backfillText() {
+        var b = this.backfillInfo || {};
+        return '已索引 ' + (b.indexedFiles || 0) + ' 个文件 · 扫过 ' +
+          (b.scanned || 0) + ' 条消息 · 会话 ' + (b.doneChats || 0) + '/' + (b.chats || 0);
+      },
+      load: function () {
+        var self = this;
+        fetch('/api/backend/status', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d) return;
+            self.backend = d.backend || 'tdlib';
+            self.healthy = !!d.healthy;
+            self.healthMessage = d.healthMessage || '';
+            self.switching = !!d.switching;
+            self.backfillInfo = d.backfill || null;
+          }).catch(function () {});
+      },
+      switchTo: function (target, force) {
+        var self = this;
+        this.switching = true;
+        fetch('/api/backend/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({ backend: target, force: !!force })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          self.switching = false;
+          if (d && d.needConfirm) {
+            if (window.confirm(d.message + '\n\n确定切换吗？')) self.switchTo(target, true);
+            return;
+          }
+          if (d && d.ok) {
+            window.__toast('后端已切换', 'success', d.message || '');
+            (d.warnings || []).forEach(function (w) { window.__toast('注意', 'error', w); });
+            setTimeout(function () { window.location.reload(); }, 800);
+          } else {
+            window.__toast('切换失败', 'error', (d && d.message) || '未知错误');
+            self.load();
+          }
+        }).catch(function (e) {
+          self.switching = false;
+          window.__toast('切换失败', 'error', '网络错误：' + e);
+        });
+      },
+      saveCreds: function () {
+        var self = this;
+        fetch('/api/backend/kurigram/credentials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({ apiId: this.apiId, apiHash: this.apiHash })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d && d.ok) { window.__toast('凭据已保存', 'success', d.message || ''); self.apiHash = ''; self.load(); }
+          else window.__toast('保存失败', 'error', (d && d.message) || '');
+        }).catch(function (e) { window.__toast('保存失败', 'error', '网络错误：' + e); });
+      },
+      backfill: function (action) {
+        var self = this;
+        fetch('/api/backend/kurigram/backfill', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({ action: action, full: true })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          window.__toast(d && d.ok ? '回填指令已执行' : '回填失败',
+            d && d.ok ? 'success' : 'error', (d && d.message) || '');
+          setTimeout(function () { self.load(); }, 1000);
+        }).catch(function (e) { window.__toast('回填失败', 'error', '网络错误：' + e); });
       }
     };
   }
