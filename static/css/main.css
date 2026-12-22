@@ -3702,16 +3702,9 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .quarantine-bar { flex-wrap: wrap; }
   .quarantine-bar .q-count { flex: none; white-space: nowrap; margin-left: 0; }
 
-  /* 文件卡片：手机端两列，缩略图不再整屏高 */
-  .thumb-grid,
-  .browse-main .thumb-grid,
-  .cloud-card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 10px;
-  }
-  .thumb .t-body { padding: 10px; }
-  .thumb .t-name { font-size: 12.5px; }
-  .thumb .t-img .t-badge { top: 6px; right: 6px; }
+  /* 文件卡片：手机端单列大卡片（上方 ≤767px 规则已设单列），
+     操作行允许换行，已归档等按钮组合多时不裁切、不溢出 */
+  .thumb .t-foot, .thumb .card-actions { flex-wrap: wrap; }
 }
 @media (max-width: 640px) {
   .btn { min-height: 38px; }
