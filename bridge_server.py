@@ -158,6 +158,13 @@ async def _startup():
     # → 调度永久挂起，直到下次显式触发 FloodWait 才恢复。这里拿到运行循环后补启动。
     _ensure_flood_wait_timer()
 
+    # 部署备份轮转：app-pre-*.tar.gz 只留最新一份，旧的自动清除（用户要求）。
+    try:
+        from services.backup_service import rotate_deploy_backups
+        rotate_deploy_backups()
+    except Exception as _bre:  # noqa: BLE001
+        log.warning("部署备份轮转失败: %s", _bre)
+
     # 后端启动：kurigram 模式拉起内嵌 Client/恢复下载；tdlib 无动作。
     # 不阻塞启动（连接可能慢），业务调用会等 _ensure_started。
     asyncio.create_task(BACKEND.start())
