@@ -249,9 +249,9 @@ tr.selected {
 <div x-data="{view:'grid'}">
   <!-- Filter + view toggle：htmx 局部刷新 #localFiles；
        来源聊天选项来自真实账号聊天列表（chat_sources），不再硬编码 mock 聊天名 -->
-  <div class="card" style="margin-bottom:var(--space-5);">
-    <div class="row" style="justify-content:space-between;">
-      <form class="row" style="gap:var(--space-3);flex:1;" hx-get="/partials/local-files" hx-target="#localFiles" hx-swap="innerHTML" hx-trigger="change">
+  <div class="card local-filter-card" style="margin-bottom:var(--space-5);">
+    <div class="row local-filter-row" style="justify-content:space-between;">
+      <form class="row local-filter-form" style="gap:var(--space-3);flex:1;" hx-get="/partials/local-files" hx-target="#localFiles" hx-swap="innerHTML" hx-trigger="change">
         <div class="field" style="margin:0;min-width:130px;">
           <label>分类</label>
           <select class="select" name="category" aria-label="归档分类">
@@ -287,7 +287,7 @@ tr.selected {
           </select>
         </div>
       </form>
-      <div class="seg">
+      <div class="seg local-view-seg">
         <button :class="view==='grid'?'active':''" @click="view='grid'" aria-label="网格视图">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-grid"/></svg>网格
         </button>
