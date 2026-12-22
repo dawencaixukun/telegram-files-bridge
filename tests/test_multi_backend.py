@@ -673,3 +673,48 @@ class BrowsePinsWhitelistTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.05)
             self.assertEqual(len(be.index.list_files(777, -100555)), 2)
             await be.close()
+
+
+class ThumbFetchTest(unittest.IsolatedAsyncioTestCase):
+    """缩略图回源限流：同 uid 去重、磁盘缓存、并发上限。"""
+
+    async def test_dedup_and_disk_cache(self):
+        import io
+        calls = []
+
+        class ThumbClient(CacheWhitelistTest.TwoChatClient):
+            async def download_media(self, file_id, in_memory=False):
+                calls.append(file_id)
+                await asyncio.sleep(0.05)
+                return io.BytesIO(b"\xff\xd8fakejpeg")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "backend-kurigram", "sessions"))
+            with open(os.path.join(tmp, "backend-kurigram", "sessions",
+                                   "account-1.session"), "wb") as f:
+                f.write(b"fake")
+            be = KurigramBackend(
+                root_dir=os.path.join(tmp, "backend-kurigram"),
+                client_factory=lambda n, w: ThumbClient(n, w),
+                download_root=os.path.join(tmp, "account"),
+                event_publisher=lambda *a: asyncio.sleep(0),
+                hidden_chat_ids_provider=lambda cid, tg=None: False)
+            await be.start()
+            for _ in range(100):
+                if not be._backfill_task or be._backfill_task.done():
+                    break
+                await asyncio.sleep(0.05)
+            rows = be.index.list_files(777, -100123)
+            uid = rows[0]["thumb_unique_id"]
+            # 10 并发同 uid 只回源一次
+            results = await asyncio.gather(*[
+                be.fetch_file_bytes(777, uid) for _ in range(10)])
+            self.assertTrue(all(r[0] == b"\xff\xd8fakejpeg"
+                                for r in results))
+            self.assertEqual(len(calls), 1)
+            # 清内存缓存后走磁盘，不再回源
+            be._thumb_cache.clear()
+            data, ctype = await be.fetch_file_bytes(777, uid)
+            self.assertEqual(data, b"\xff\xd8fakejpeg")
+            self.assertEqual(len(calls), 1)
+            await be.close()
