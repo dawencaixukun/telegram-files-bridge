@@ -229,6 +229,69 @@ class BackendFlowTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(res["ok"])
 
 
+class DownloadProgressThreadTest(unittest.IsolatedAsyncioTestCase):
+    async def test_progress_callback_from_thread_without_loop(self):
+        """回归：Pyrogram progress 回调在 Handler 线程（无 event loop）
+        里调用，不能抛 'no current event loop'，进度要能发布。"""
+        import threading
+
+        class ThreadProgressClient(FakeClient):
+            async def download_media(self, file_id, file_name="downloads/",
+                                     in_memory=False, progress=None):
+                os.makedirs(os.path.dirname(file_name), exist_ok=True)
+                with open(file_name, "wb") as f:
+                    f.write(b"x" * 1000)
+                errors = []
+
+                def _call_progress():
+                    try:
+                        # 模拟 Handler 线程：确保本线程无当前 event loop
+                        asyncio.set_event_loop(None)
+                        progress(500, 1000)
+                        progress(1000, 1000)
+                    except BaseException as e:  # noqa: BLE001
+                        errors.append(e)
+
+                t = threading.Thread(target=_call_progress,
+                                     name="Handler_0")
+                t.start()
+                t.join()
+                if errors:
+                    raise errors[0]
+                return file_name
+
+        with tempfile.TemporaryDirectory() as tmp:
+            published = []
+
+            async def _publisher(channel, payload):
+                published.append((channel, payload))
+
+            os.makedirs(os.path.join(tmp, "backend-kurigram", "sessions"),
+                        exist_ok=True)
+            with open(os.path.join(tmp, "backend-kurigram", "sessions",
+                                   "account-1.session"), "wb") as f:
+                f.write(b"fake")
+            be = KurigramBackend(
+                root_dir=os.path.join(tmp, "backend-kurigram"),
+                client_factory=lambda n, w: ThreadProgressClient(n, w),
+                download_root=os.path.join(tmp, "account"),
+                event_publisher=_publisher)
+            await be.start()
+            files = await be.list_files(777, -100123)
+            res = await be.start_download(777, {
+                "chatId": -100123, "messageId": 10,
+                "fileId": files[0]["fileId"]})
+            self.assertTrue(res["ok"])
+            await asyncio.sleep(0.3)
+            row = be.index.get_file(files[0]["fileId"])
+            self.assertEqual(row["download_status"], "completed")
+            # 进度事件（50%/100%）经跨线程调度成功发布
+            pcts = [p.get("progress") for _c, p in published
+                    if isinstance(p, dict)]
+            self.assertIn(50, pcts)
+            await be.close()
+
+
 class SwitchStateMachineTest(unittest.IsolatedAsyncioTestCase):
     async def test_switch_and_rollback(self):
         import core.backend as backend_mod
