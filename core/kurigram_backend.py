@@ -25,7 +25,7 @@ import sqlite3
 import threading
 from typing import Any, Callable, Dict, List, Optional
 
-from core.browse_pins import is_chat_hidden
+from core.browse_pins import ensure_migrated, is_chat_hidden
 from core.config import APP_ROOT_DIR
 from core.logging import log, HUB
 
@@ -1146,11 +1146,13 @@ class KurigramBackend:
         _tg, client = self._client_for(tg_id)
         if client is None:
             return
+        dialog_ids = []
         try:
             async for dialog in client.get_dialogs():
                 chat = getattr(dialog, "chat", None)
                 if chat is None or not getattr(chat, "id", None):
                     continue
+                dialog_ids.append(int(chat.id))
                 title = (getattr(chat, "title", "") or
                          " ".join(x for x in [getattr(chat, "first_name", ""),
                                               getattr(chat, "last_name", "")]
@@ -1162,6 +1164,17 @@ class KurigramBackend:
                     username=str(getattr(chat, "username", "") or ""))
         except Exception as e:  # noqa: BLE001
             log.warning("Kurigram 会话列表刷新失败 (%s): %s", tg_id, e)
+            return
+        # 旧黑名单→白名单迁移：dialog 全集 ∪ 索引里全部账号会话元数据
+        # （多账号时单账号 dialog 不是全集，索引元数据补齐其余账号；
+        # 新会话不在白名单 = 默认关，不回填不索引）。
+        if self._is_hidden is is_chat_hidden:
+            universe = list(dialog_ids)
+            for acc in self.index.list_accounts():
+                universe.extend(int(ch["chat_id"]) for ch in
+                                self.index.list_chats(int(acc["telegram_id"])))
+            if ensure_migrated(universe):
+                self._purge_hidden_cache()
 
     def _schedule_backfill(self, full: bool = False,
                            telegram_id: Any = None,

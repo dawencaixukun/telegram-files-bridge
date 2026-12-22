@@ -40,14 +40,16 @@ _BROWSE_SEEN_MAX = 64
 CHAT_SOURCE_CACHE: Dict[str, Any] = {"key": None, "value": None}
 
 # ---------------------------------------------------------------------------
-# 侧栏会话隐藏（黑名单）：状态与落盘在 core/browse_pins.py 单源维护，
-# Kurigram 后端的缓存白名单（开=缓存/关=不缓存）读同一份集合。
+# 侧栏会话开关（白名单）：状态与落盘在 core/browse_pins.py 单源维护，
+# Kurigram 后端的缓存白名单（开=缓存/关=不缓存）读同一份集合；
+# 新会话不在白名单 = 默认关，不显示不缓存。
 # ---------------------------------------------------------------------------
 from core.browse_pins import (  # noqa: E402,F401
     _BROWSE_PINS, _browse_pin_apply, _browse_pins_all,
     _browse_pins_apply_many, _browse_pins_apply_many_ids,
     _browse_pins_clear, _browse_pins_clear_ids,
-    _browse_pins_ensure_loaded, hidden_chat_ids, is_chat_hidden)
+    _browse_pins_ensure_loaded, ensure_migrated, hidden_among,
+    hidden_chat_ids, is_chat_hidden, shown_chat_ids)
 
 
 def _browse_seen_key(tg_id: Any, chat_id: Any, type_: str) -> Tuple[str, str, str]:
@@ -850,11 +852,10 @@ async def chat_sources(force: bool = False) -> List[Dict[str, Any]]:
 async def _browse_tree(force: bool = False, full: bool = False) -> List[Dict[str, Any]]:
     """构建账号→会话树。
 
-    full=False（默认）：应用**黑名单隐藏** —— 用户在「管理会话」里关掉的会话
-    从侧栏消失，其余全部照常显示；集合为空 = 显示全部。收藏永不被隐藏。
-    （历史语义曾是白名单收窄：勾=留。用户实测后明确要求改为"关=隐藏"的
-    直觉模型 —— 关掉谁谁就消失，不需要先勾其它会话。）
-    full=True：返回**完整**列表，不做隐藏。供「管理会话」面板列候选使用。
+    full=False（默认）：应用**白名单开关** —— 只有「管理会话」里显式打开的
+    会话进侧栏，新会话默认关、不显示。收藏永不被隐藏。
+    full=True：返回**完整**列表，不做过滤。供「管理会话」面板列候选使用。
+    全部账号会话列表都拉成功时顺带触发旧黑名单→白名单迁移（全集为准）。
     """
     _browse_pins_ensure_loaded()
     tree: List[Dict[str, Any]] = []
@@ -865,35 +866,46 @@ async def _browse_tree(force: bool = False, full: bool = False) -> List[Dict[str
         return tree
     if not isinstance(telegrams, list):
         return tree
-    # 黑名单隐藏：集合里的是【被隐藏】的会话（收藏不会进集合）。空集 = 全显示。
-    # full=True 时跳过（管理面板要列全部候选）。
-    hidden = _BROWSE_PINS
-    filtering = bool(hidden) and not full
+    universe: List[str] = []
+    complete = bool(telegrams)
+    per_account = []
     for tg in telegrams:
         tg_id = _pick(tg, "telegramId", "telegram_id", "id")
         if tg_id is None:
+            complete = False
             continue
         try:
             chats = await BACKEND.list_chats(tg_id, force=force)
         except Exception as e:  # noqa: BLE001
             log.warning("browse tree: list_chats(%s) 失败: %s", tg_id, e)
             chats = []
+            complete = False
+        if not isinstance(chats, list):
+            chats = []
+            complete = False
+        per_account.append((tg, tg_id, chats))
+        for ch in chats:
+            cid = _pick(ch, "chatId", "chat_id", "id")
+            if cid is not None:
+                universe.append(str(cid))
+    if complete and universe:
+        ensure_migrated(universe)
+    for tg, tg_id, chats in per_account:
         items: List[Dict[str, Any]] = []
-        if isinstance(chats, list):
-            for ch in chats:
-                cid = _pick(ch, "chatId", "chat_id", "id")
-                if cid is None:
-                    continue
-                saved = str(cid) == str(tg_id)
-                # 黑名单：命中即隐藏；收藏是硬性标准项，永不隐藏
-                if filtering and not saved and str(cid) in hidden:
-                    continue
-                title = str(_pick(ch, "title", "name", "channel", "chatName", default="聊天"))
-                items.append({
-                    "chatId": cid,
-                    "title": "收藏 (Saved Messages)" if saved else title,
-                    "saved": saved,
-                })
+        for ch in chats:
+            cid = _pick(ch, "chatId", "chat_id", "id")
+            if cid is None:
+                continue
+            saved = str(cid) == str(tg_id)
+            # 白名单：没显式打开 = 不进侧栏；收藏是硬性标准项，永不隐藏
+            if not full and not saved and is_chat_hidden(cid, tg_id):
+                continue
+            title = str(_pick(ch, "title", "name", "channel", "chatName", default="聊天"))
+            items.append({
+                "chatId": cid,
+                "title": "收藏 (Saved Messages)" if saved else title,
+                "saved": saved,
+            })
         # 排序：收藏恒第 1（硬性标准），其余保持后端返回顺序
         items.sort(key=lambda c: 0 if c["saved"] else 1)
         tree.append({
