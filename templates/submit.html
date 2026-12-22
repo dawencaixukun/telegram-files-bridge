@@ -558,6 +558,7 @@ window.__uploadSaved = function (input) {
   label.textContent = '上传中…';
   var xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload/saved');
+  if (window.__csrfToken) xhr.setRequestHeader('X-CSRF-Token', window.__csrfToken());
   xhr.upload.onprogress = function (e) {
     if (e.lengthComputable) status.textContent = '上传中 ' + Math.round(e.loaded * 100 / e.total) + '%（传到服务器后转存 Telegram）';
   };
