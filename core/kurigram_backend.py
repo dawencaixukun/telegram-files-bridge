@@ -71,7 +71,6 @@ CREATE INDEX IF NOT EXISTS idx_files_thumb_uid ON files(thumb_unique_id);
 CREATE INDEX IF NOT EXISTS idx_files_chat ON files(telegram_id, chat_id, message_id DESC);
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(download_status);
 CREATE INDEX IF NOT EXISTS idx_files_name_size ON files(file_name, size);
-CREATE INDEX IF NOT EXISTS idx_files_sha256 ON files(sha256);
 CREATE TABLE IF NOT EXISTS downloads(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   file_row_id INTEGER NOT NULL UNIQUE,
