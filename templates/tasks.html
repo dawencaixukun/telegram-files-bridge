@@ -41,8 +41,11 @@
   <form class="row" hx-get="/partials/tasks" hx-target="#tasksTable" hx-swap="outerHTML" hx-trigger="change, submit" style="gap:var(--space-3);">
     <div class="field" style="margin:0;flex:1;min-width:150px;">
       <label>日期范围</label>
-      <input class="input" type="date" name="date_from" aria-label="开始日期">
-      <input class="input" type="date" name="date_to" aria-label="结束日期">
+      <div class="date-range">
+        <input class="input" type="date" name="date_from" aria-label="开始日期">
+        <span class="date-sep">至</span>
+        <input class="input" type="date" name="date_to" aria-label="结束日期">
+      </div>
     </div>
     <div class="field" style="margin:0;flex:1;min-width:150px;">
       <label>来源聊天</label>

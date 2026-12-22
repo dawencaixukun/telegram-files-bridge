@@ -3725,3 +3725,42 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 @media (max-width: 640px) {
   body[data-page="settings"] .card .input:not(.set-num):not(.arch-num) { width: 100%; max-width: 100%; }
 }
+
+/* ============================================================
+   电脑端排版审计（1440/1024，2026-12-23）
+   ============================================================ */
+/* 小按钮桌面端抬高：sm 31→34、xs 23→28，芯片类 27→32 */
+@media (min-width: 641px) {
+  .btn.sm { min-height: 34px; }
+  .btn.xs { min-height: 28px; }
+  .type-chip, .cap-btn { min-height: 32px; }
+  .spotlight-tab { min-height: 32px; }
+  .icon-btn.xs { min-width: 32px; min-height: 32px; }
+}
+/* 折叠侧栏（768–1199）：底部连接状态文字挤成竖排，整块隐藏只留状态点 */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .sidebar .session-admin { display: none !important; }
+}
+/* 订阅规则表：1024 下操作列被裁出屏需横滚，收窄列宽一屏放下 */
+@media (min-width: 641px) and (max-width: 1279px) {
+  .sub-rules-table th, .sub-rules-table td { padding-left: 8px; padding-right: 8px; }
+  .sub-rules-table th:nth-child(1) { width: 84px !important; }
+  .sub-rules-table th:nth-child(2) { min-width: 104px !important; }
+  .sub-rules-table th:nth-child(4) { width: 92px !important; }
+  .sub-rules-table th:nth-child(5) { width: 62px !important; }
+  .sub-rules-table th:nth-child(6) { width: 76px !important; }
+  .sub-rules-table th:nth-child(7) { width: 96px !important; }
+  .sub-rules-table th:nth-child(8) { width: 58px !important; }
+  .sub-rules-table th:nth-child(9) { width: 68px !important; }
+  .sub-rules-table td:nth-child(3) .input { min-width: 168px !important; }
+  .sub-rules-table td:nth-child(2) .hint { overflow-wrap: anywhere; }
+}
+/* 设置页后端卡：api_id 输入框太窄截断占位符，api_hash 与保存按钮同行 */
+.api-id-input { flex: none; width: 190px; height: 38px; padding: 4px 10px; }
+.api-hash-input { flex: 1 1 220px; min-width: 0; }
+/* 设置卡片不等高时不再拉伸出大片空白 */
+.set-grid { align-items: start; }
+/* 任务筛选：起止日期并排，不再上下堆叠占两行 */
+.date-range { display: flex; align-items: center; gap: 8px; }
+.date-range .input { flex: 1; min-width: 0; }
+.date-range .date-sep { flex: none; color: var(--text-3); font-size: 12px; }

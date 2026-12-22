@@ -43,11 +43,11 @@
       </div>
       <div class="set-row">
         <span class="set-key">api_id</span>
-        <input class="input num set-num" type="number" x-model.number="apiId" placeholder="Kurigram 用">
+        <input class="input num api-id-input" type="number" x-model.number="apiId" placeholder="Kurigram 用">
       </div>
       <div class="set-row">
         <span class="set-key">api_hash</span>
-        <input class="input" type="password" x-model="apiHash" placeholder="只存本地，不回显" autocomplete="off">
+        <input class="input api-hash-input" type="password" x-model="apiHash" placeholder="只存本地，不回显" autocomplete="off">
         <button type="button" class="btn sm" @click="saveCreds()">保存凭据</button>
       </div>
       <div class="set-row" x-show="backend === 'kurigram'">
