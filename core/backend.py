@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 import httpx
 import websockets
 from core.config import (
-    APP_ROOT_DIR, TG_API_URL, WS_BASE_URL, CACHE_TTL, WS_RECONNECT_DELAY,
+    APP_ROOT_DIR, TG_API_URL, TG_BACKEND, WS_BASE_URL, CACHE_TTL, WS_RECONNECT_DELAY,
     CSRF_WHITELIST, TG_API_METHOD_WHITELIST, _CREDS_FILE,
     TG_READY, TG_CLOSED, TG_CLOSING,
     _pick, _extract_flood_wait_seconds
@@ -32,17 +32,13 @@ _TG_WIZARD_LOCK = asyncio.Lock()
 
 async def telegram_api_call(method: str, params: Optional[Dict[str, Any]],
                             timeout: float = 30.0) -> Any:
-    """发起 /telegram/api/{method} 并等待 WS 上的真实 TDLib 结果。"""
-    resp = await BACKEND.telegram_api(method, params)
-    handle = resp.get("code") if isinstance(resp, dict) else None
-    if not handle or not isinstance(handle, str):
-        return resp
-    fut: asyncio.Future = asyncio.get_running_loop().create_future()
-    _API_PENDING[handle] = fut
-    try:
-        return await asyncio.wait_for(fut, timeout)
-    finally:
-        _API_PENDING.pop(handle, None)
+    """发起 /telegram/api/{method} 并等待 WS 上的真实 TDLib 结果。
+
+    业务层不要直接用这个直通入口，改用 BACKEND 上的具名方法
+    （get_chat_history / get_message / download_file 等）；这里保留
+    仅作内部兼容。
+    """
+    return await BACKEND.api_call(method, params, timeout=timeout)
 
 
 class BackendClient:
@@ -79,6 +75,23 @@ class BackendClient:
     def set_credentials(self, username: str, password: str) -> None:
         self._username = username
         self._password = password
+
+    @property
+    def username(self) -> str:
+        """当前后端管理台账号名（业务层只读，不要摸 _username）。"""
+        return self._username
+
+    def invalidate_cache(self) -> None:
+        """清空接口结果缓存（业务层写操作后调用，替代摸 _cache）。"""
+        self._cache.clear()
+
+    def clear_cookies(self) -> None:
+        """清空后端会话 cookie（改密后会话被吊销时调用）。"""
+        self.client.cookies.clear()
+
+    async def relogin(self) -> bool:
+        """用已保存凭据重新登录后端管理台，成功返回 True。"""
+        return await self._relogin()
 
     async def ping(self, ttl: float = 15.0) -> tuple:
         """轻量后端存活探测，返回 (ok, message)。
@@ -223,11 +236,14 @@ class BackendClient:
         await self.client.aclose()
 
     @staticmethod
-    def _safe_id(value: Any) -> str:
+    def safe_id(value: Any) -> str:
         s = str(value)
         if not re.fullmatch(r"[0-9A-Za-z_-]+", s):
             raise ValueError(f"非法 id: {value!r}")
         return s
+
+    # 内部旧名保留，避免本文件内多处调用点无谓 churn
+    _safe_id = safe_id
 
     async def auth_session(self) -> Dict[str, Any]:
         is_unmocked = self.__dict__.get("_request") is None
@@ -352,13 +368,43 @@ class BackendClient:
         return data if isinstance(data, list) else []
 
     @staticmethod
-    def _unwrap_files(data: Any) -> List[Dict[str, Any]]:
+    def unwrap_files(data: Any) -> List[Dict[str, Any]]:
+        """从后端文件列表响应里剥出 files 数组（dict/list 两种形状都认）。"""
         if isinstance(data, dict):
             files = data.get("files")
             return files if isinstance(files, list) else []
         if isinstance(data, list):
             return data
         return []
+
+    _unwrap_files = unwrap_files
+
+    async def list_chat_files_page(self, telegram_id: Any, chat_id: Any,
+                                   type_: str = "media", limit: int = 30,
+                                   cursor: int = 0) -> Any:
+        """按会话取一页原始文件响应（保留 nextFromMessageId 等分页字段）。
+
+        浏览页补页循环专用：自定义 limit/游标 + 60 秒缓存，与 list_files
+        的固定 500 条语义不同，所以单独一个公开方法，业务层不再自己
+        拼 _cached/_request。
+        """
+        tg = self._safe_id(telegram_id)
+        ch = self._safe_id(chat_id)
+        params: Dict[str, Any] = {"type": type_, "limit": limit}
+        if cursor:
+            params["fromMessageId"] = cursor
+        cache_key = f"browse_files:{tg}:{ch}:{type_}:{limit}:{cursor}"
+        return await self._cached(
+            cache_key,
+            lambda _p=dict(params): self._request(
+                "GET", f"/telegram/{tg}/chat/{ch}/files", params=_p),
+            ttl=60.0,
+        )
+
+    async def list_all_files_page(self, cursor: int) -> Any:
+        """全局文件列表翻页：按 fromMessageId 游标取下一页原始响应。"""
+        return await self._request(
+            "GET", "/files", params={"limit": 500, "fromMessageId": cursor})
 
     async def list_files(
         self,
@@ -502,6 +548,82 @@ class BackendClient:
                 _trigger_flood_wait("default", w_sec, reason=str(data.get("message") or f"FLOOD_WAIT_{w_sec}"))
         return data if isinstance(data, dict) else {}
 
+    async def api_call(self, method: str, params: Optional[Dict[str, Any]] = None,
+                       timeout: float = 30.0) -> Any:
+        """发起 TDLib 方法并等待 WS 上的真实结果（telegram_api 的同步等待版）。"""
+        resp = await self.telegram_api(method, params)
+        handle = resp.get("code") if isinstance(resp, dict) else None
+        if not handle or not isinstance(handle, str):
+            return resp
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        _API_PENDING[handle] = fut
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        finally:
+            _API_PENDING.pop(handle, None)
+
+    # ---- TDLib 直通的具名封装 ----
+    # 业务层只调这些具名方法，不再拼 TDLib 方法名/参数形状；
+    # 换 Kurigram 后端时逐个换实现，调用方不动。
+
+    async def get_chat_history(self, chat_id: Any, from_message_id: int = 0,
+                               offset: int = 0, limit: int = 30,
+                               only_local: bool = False,
+                               timeout: float = 25.0) -> Any:
+        return await self.api_call("GetChatHistory", {
+            "chatId": int(chat_id),
+            "fromMessageId": int(from_message_id or 0),
+            "offset": int(offset or 0),
+            "limit": int(limit),
+            "onlyLocal": bool(only_local),
+        }, timeout=timeout)
+
+    async def get_message(self, chat_id: Any, message_id: Any,
+                          timeout: float = 20.0) -> Any:
+        return await self.api_call("GetMessage", {
+            "chatId": int(chat_id), "messageId": int(message_id),
+        }, timeout=timeout)
+
+    async def get_remote_file(self, remote_file_id: Any,
+                              timeout: float = 20.0) -> Any:
+        return await self.api_call(
+            "GetRemoteFile", {"remoteFileId": remote_file_id}, timeout=timeout)
+
+    async def download_file(self, file_id: Any, priority: int = 16,
+                            offset: int = 0, limit: int = 0,
+                            synchronous: bool = True,
+                            timeout: float = 90.0) -> Any:
+        return await self.api_call("DownloadFile", {
+            "fileId": file_id, "priority": int(priority),
+            "offset": int(offset), "limit": int(limit),
+            "synchronous": bool(synchronous),
+        }, timeout=timeout)
+
+    async def send_text_message(self, chat_id: Any, text: str,
+                                timeout: float = 15.0) -> Any:
+        return await self.api_call("SendMessage", {
+            "chatId": int(chat_id),
+            "inputMessageContent": {
+                "@type": "inputMessageText",
+                "text": {"@type": "formattedText", "text": text},
+            },
+        }, timeout=timeout)
+
+    async def search_chat_messages(self, chat_id: Any, query: str = "t.me",
+                                   offset_message_id: int = 0,
+                                   limit: int = 30,
+                                   timeout: float = 25.0) -> Any:
+        return await self.api_call("SearchChatMessages", {
+            "chatId": int(chat_id),
+            "query": query,
+            "offsetMessageId": int(offset_message_id or 0),
+            "limit": int(limit),
+        }, timeout=timeout)
+
+    async def probe_authorization_state(self) -> Dict[str, Any]:
+        """doctor 健康探针：直查 TDLib 授权状态（不等 WS 结果）。"""
+        return await self.telegram_api("getAuthorizationState")
+
     async def telegram_create(self, proxy_name: Optional[str] = None) -> Dict[str, Any]:
         """POST /telegram/create → 在当前后端会话上创建一个 TDLib 客户端。
 
@@ -519,7 +641,30 @@ class BackendClient:
         return data if isinstance(data, dict) else {}
 
 
-BACKEND = BackendClient(TG_API_URL)
+# TdlibBackend 即现有 BackendClient（Java telegram-files + TDLib）。
+# 长期保留：胜在稳定，只是小内存机器带不动；单活下未选中不运行。
+TdlibBackend = BackendClient
+
+
+def _make_backend() -> BackendClient:
+    """按 TG_BACKEND 选一个后端实例（单活：只实例化选中的那个）。
+
+    kurigram 后端尚未就绪时明确报错，绝不静默回退到 tdlib ——
+    静默回退会让用户以为在跑省内存后端，实际 Java 容器还在吃内存。
+    """
+    if TG_BACKEND == "tdlib":
+        return TdlibBackend(TG_API_URL)
+    if TG_BACKEND == "kurigram":
+        raise RuntimeError(
+            "TG_BACKEND=kurigram 尚未就绪：Kurigram 后端还在实现中"
+            "（见 docs/plan-multi-backend-kurigram-tdlib.md），"
+            "请先用 TG_BACKEND=tdlib，或用 scripts/kurigram_poc.py 做 PoC 验证。"
+        )
+    raise ValueError(
+        f"未知 TG_BACKEND={TG_BACKEND!r}，只支持 tdlib / kurigram")
+
+
+BACKEND = _make_backend()
 
 
 

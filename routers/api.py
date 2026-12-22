@@ -575,7 +575,7 @@ async def api_tg_quick_download(request: Request):
         ]
         await BACKEND.start_download_multiple({"files": backend_files})
         _tasks_cache_invalidate()
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
 
         log.info("直投下载成功提交 %d 个文件 (auto_archive=%s, dir=%s)", len(payload_files), auto_archive, archive_dir)
         resp = {

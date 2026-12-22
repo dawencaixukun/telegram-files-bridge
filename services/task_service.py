@@ -559,7 +559,7 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
     have_all_files = False
     try:
         raw = await BACKEND.list_all_files_page_info(force=force)
-        all_files = BACKEND._unwrap_files(raw)
+        all_files = BACKEND.unwrap_files(raw)
         have_all_files = True
         records: List[Dict[str, Any]] = list(all_files)
         if isinstance(raw, dict):
@@ -572,8 +572,8 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
                 if not nxt or nxt == cursor or len(all_files) < 500:
                     break
                 cursor = nxt
-                raw = await BACKEND._request("GET", "/files", params={"limit": 500, "fromMessageId": cursor})
-                page = BACKEND._unwrap_files(raw)
+                raw = await BACKEND.list_all_files_page(cursor)
+                page = BACKEND.unwrap_files(raw)
                 if not page:
                     break
                 records.extend(page)
@@ -1236,7 +1236,7 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
     _raw_files = []
     try:
         _raw = await BACKEND.list_all_files_page_info(force=False)
-        _raw_files = list(BACKEND._unwrap_files(_raw) or [])
+        _raw_files = list(BACKEND.unwrap_files(_raw) or [])
         for f in _raw_files:
             v = f.get("downloadedSize")
             if not v and str(f.get("downloadStatus") or "") == "completed":
@@ -1764,7 +1764,7 @@ async def _resolve_links_to_files(
                             if reg_dirty2:
                                 _downloaded_registry_save()
                             # 清后端数据缓存，否则 /files 旧数据让新任务不可见（任务表+告警都不触发）
-                            BACKEND._cache.clear()
+                            BACKEND.invalidate_cache()
                     except Exception as e:  # noqa: BLE001
                         log.error("start-download-multiple 失败: %s", e)
                         errors.append(_tg_err_public(e))

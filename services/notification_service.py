@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from core.config import _fmt_size
 from core.state import _NOTIFY_CONFIG
-from core.backend import telegram_api_call
+from core.backend import BACKEND
 from core.logging import log
 from services.openlist_service import _openlist_direct_url
 
@@ -98,13 +98,7 @@ async def _send_via_saved_messages(text: str) -> Tuple[bool, str]:
         if not tg_id:
             return False, "未找到有效的 Telegram 账号"
         plain_text = re.sub(r"<[^>]+>", "", text)
-        await telegram_api_call("SendMessage", {
-            "chatId": int(tg_id),
-            "inputMessageContent": {
-                "@type": "inputMessageText",
-                "text": {"@type": "formattedText", "text": plain_text}
-            }
-        }, timeout=15.0)
+        await BACKEND.send_text_message(tg_id, plain_text, timeout=15.0)
         return True, ""
     except Exception as e:
         log.warning("通过 Saved Messages 发送通知失败: %s", e)

@@ -284,12 +284,12 @@ async def task_cancel(request: Request):
     try:
         if str(rec.get("_download_status") or "") != "completed" or not arch_cancelled:
             await BACKEND.cancel_download(telegram_id, {"fileId": int(file_id)})
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
         return {"ok": True, "message": "已取消任务"}
     except Exception as e:  # noqa: BLE001
         if arch_cancelled:
-            BACKEND._cache.clear()
+            BACKEND.invalidate_cache()
             _tasks_cache_invalidate()
             return {"ok": True, "message": "已取消归档上传任务"}
         log.error("任务取消失败: %s", e)

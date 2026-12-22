@@ -358,7 +358,7 @@ async def library_local_delete(request: Request):
                 log.debug("通知后端删除记录失败: %s", e)
 
     if deleted:
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
 
     if not deleted and errors:

@@ -549,8 +549,7 @@ async def _release_batch(batch: List[Dict[str, Any]]) -> int:
     _throttle_queue_save()
     try:
         from core.backend import BACKEND as _B
-        if hasattr(_B, "_cache") and isinstance(getattr(_B, "_cache", None), dict):
-            _B._cache.clear()
+        _B.invalidate_cache()
     except Exception:  # noqa: BLE001
         pass
     _tasks_cache_invalidate()
