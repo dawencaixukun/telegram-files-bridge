@@ -24,6 +24,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.config import APP_ROOT_DIR
+from core import paths
 from core.rqbit_client import (
     RqbitError,
     magnet_info_hash,
@@ -38,9 +39,9 @@ from core.rqbit_client import (
 
 log = logging.getLogger("bt_service")
 
-DOWNLOADS_DIR = os.path.join(APP_ROOT_DIR, "downloads")
-_BT_TASKS_FILE = os.path.join(APP_ROOT_DIR, ".bt_tasks.json")
-_BT_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".bt_config.json")
+DOWNLOADS_DIR = paths.downloads()
+_BT_TASKS_FILE = paths.state(".bt_tasks.json")
+_BT_CONFIG_FILE = paths.state(".bt_config.json")
 
 _BT_POLL_INTERVAL = 3.0
 _BT_MAX_QUEUE = 50

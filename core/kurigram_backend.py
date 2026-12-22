@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core.browse_pins import ensure_migrated, is_chat_hidden
 from core.config import APP_ROOT_DIR
 from core.logging import log, HUB
+from core import paths
 
 # 设置页平铺键默认值（与 templates/settings.html 的默认值一致）
 _SETTING_DEFAULTS: Dict[str, str] = {
@@ -674,10 +675,10 @@ class KurigramBackend:
                  download_root: Optional[str] = None,
                  event_publisher: Optional[Callable] = None,
                  hidden_chat_ids_provider: Optional[Callable] = None):
-        self.root_dir = root_dir or os.path.join(APP_ROOT_DIR, "backend-kurigram")
+        self.root_dir = root_dir or paths.backends("backend-kurigram")
         self.sessions_dir = os.path.join(self.root_dir, "sessions")
         self.download_root = download_root or os.environ.get(
-            "TG_DOWNLOAD_DIR") or os.path.join(APP_ROOT_DIR, "account")
+            "TG_DOWNLOAD_DIR") or paths.backends("account")
         os.makedirs(self.sessions_dir, exist_ok=True)
         try:
             os.chmod(self.root_dir, 0o700)

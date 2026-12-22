@@ -9,6 +9,7 @@ import time
 import asyncio
 from urllib.parse import urljoin
 from typing import Any, Dict, Optional
+from core import paths
 from core.config import APP_ROOT_DIR, OPENLIST_URL
 from core.state import _RETRIEVE_JOBS
 from core.logging import log
@@ -227,7 +228,7 @@ def _retrieve_parts_cleanup() -> int:
     """清理孤儿 .part 残片：超过 TTL 且无活跃任务在用的删掉。返回删除数。"""
     try:
         import glob
-        roots = [os.path.join(APP_ROOT_DIR, "downloads"), APP_ROOT_DIR]
+        roots = [paths.downloads(), APP_ROOT_DIR]
         alive = {
             str(j.get("target_path") or "") + f".part.{j.get('id')}"
             for j in _RETRIEVE_JOBS.values()

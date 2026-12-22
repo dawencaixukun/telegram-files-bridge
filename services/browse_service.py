@@ -11,6 +11,7 @@ import re
 import time
 import asyncio
 from typing import Any, Dict, List, Tuple
+from core import paths
 from core.config import (_pick, _pick_id, _fmt_size, _fmt_time, _human_name, _sanitize_note_filename,
                           _infer_rec_ext, _is_video_rec)
 from core import config as _config
@@ -388,7 +389,7 @@ def _link_resolve_put(key: str, value: Dict[str, Any]) -> None:
 # 列表页据此在卡片上直接标「已归档」，hide_archived 时整条链接不再列出；
 # 解析弹窗据此把已归档候选默认不勾选。
 # ---------------------------------------------------------------------------
-_LINK_INDEX_FILE = os.path.join(_config.APP_ROOT_DIR, ".link_files.json")
+_LINK_INDEX_FILE = paths.state(".link_files.json")
 _LINK_INDEX: Dict[str, Dict[str, Any]] = {}
 _LINK_INDEX_LOADED = False
 _LINK_INDEX_MAX = 4000

@@ -33,6 +33,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from core.config import APP_ROOT_DIR
+from core import paths
 
 log = logging.getLogger("bridge.derivatives")
 
@@ -47,7 +48,7 @@ STATE_READY = "ready"
 STATE_FAILED = "failed"
 STATE_SKIPPED = "not_required"   # 本地文件 / 非媒体，天生不需要衍生品
 
-_FILE = os.path.join(APP_ROOT_DIR, "derivatives.json")
+_FILE = paths.cache("derivatives.json")
 _DEFAULT_ATTEMPTS = 3
 _DEFAULT_TIMEOUT = 60.0
 _SAVE_THROTTLE = 2.0

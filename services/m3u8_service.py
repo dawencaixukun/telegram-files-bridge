@@ -24,14 +24,15 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from core.config import APP_ROOT_DIR, BASE_DIR
+from core import paths
 
 log = logging.getLogger("m3u8_service")
 
 # ---------------------------------------------------------------------
 # 常量与路径配置
 # ---------------------------------------------------------------------
-DOWNLOADS_DIR = os.path.join(APP_ROOT_DIR, "downloads")
-_M3U8_TASKS_FILE = os.path.join(APP_ROOT_DIR, ".m3u8_tasks.json")
+DOWNLOADS_DIR = paths.downloads()
+_M3U8_TASKS_FILE = paths.state(".m3u8_tasks.json")
 
 _M3U8_MAX_CONCURRENT_DOWNLOADS = 3
 _M3U8_MAX_QUEUE = 50
@@ -62,7 +63,7 @@ def _ext_token_path() -> str:
     base_token = os.path.join(BASE_DIR, ".ext_token")
     if os.path.exists(base_token):
         return base_token
-    app_data_token = os.path.join(APP_ROOT_DIR, ".ext_token")
+    app_data_token = paths.secrets(".ext_token")
     if os.path.exists(app_data_token):
         return app_data_token
     return base_token
@@ -87,7 +88,7 @@ def get_or_create_ext_token() -> str:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(token + "\n")
         # 兼容 app-data 目录
-        alt_path = os.path.join(APP_ROOT_DIR, ".ext_token")
+        alt_path = paths.secrets(".ext_token")
         if alt_path != path:
             try:
                 fd_alt = os.open(alt_path, flags, 0o600)

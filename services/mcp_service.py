@@ -25,6 +25,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from core.config import APP_ROOT_DIR
+from core import paths
 
 log = logging.getLogger("bridge.mcp")
 
@@ -36,7 +37,7 @@ __all__ = [
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "tg-bridge-vault", "version": "1.0.0"}
 
-_TOKEN_FILE = os.path.join(APP_ROOT_DIR, ".mcp_token")
+_TOKEN_FILE = paths.secrets(".mcp_token")
 
 
 # ----------------------------------------------------------------

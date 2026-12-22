@@ -21,6 +21,7 @@ from core.config import (
 )
 from core.state import _trigger_flood_wait
 from core.logging import log, HUB, LOG_STORE, _log_line_from_event
+from core import paths
 
 _API_PENDING: Dict[str, asyncio.Future] = {}
 
@@ -674,7 +675,7 @@ class BackendClient:
 # 长期保留：胜在稳定，只是小内存机器带不动；单活下未选中不运行。
 TdlibBackend = BackendClient
 
-_BACKEND_SELECTION_FILE = os.path.join(APP_ROOT_DIR, ".backend_selection.json")
+_BACKEND_SELECTION_FILE = paths.state(".backend_selection.json")
 _TDLIB_CONTAINER = os.environ.get("TG_TDLIB_CONTAINER", "tg-files-api")
 
 
