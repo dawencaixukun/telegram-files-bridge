@@ -254,17 +254,20 @@ async def tg_login_step2(request: Request):
 @router.post("/tg-login/step3")
 async def tg_login_step3(request: Request):
     """步骤3：两步验证密码 → CheckAuthenticationPassword → 等 READY。"""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    password = str((body or {}).get("password", ""))
+    if not password:
+        return {"ok": False, "state": "WAIT_PASSWORD",
+                "message": "请输入两步验证密码"}
     if BACKEND.name == "kurigram":
         try:
             return await BACKEND.wizard_check_password(password)
         except Exception as e:  # noqa: BLE001
             log.warning("Kurigram TG step3 失败: %s", e)
             return {"ok": False, "message": _tg_err_public(e)}
-    try:
-        body = await request.json()
-    except Exception:  # noqa: BLE001
-        body = {}
-    password = str((body or {}).get("password", ""))
     try:
         created = await _tg_ensure_client()
         telegram_id = created.get("id")
