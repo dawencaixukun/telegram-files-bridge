@@ -79,12 +79,12 @@ async def _doctor_probe_tdlib() -> Dict[str, Any]:
         acc_count = 1
         td_err_msg = ""
 
-        # 主探针：telegram_api("getAuthorizationState")
+        # 主探针：probe_authorization_state()
         # 与兜底探针共享同一时间预算，避免 2.5s + 1.0s 串行叠加击穿 3.0s SLA。
         td_deadline = time.perf_counter() + _DOCTOR_PROBE_BUDGET
         try:
             td_budget = max(0.05, td_deadline - time.perf_counter())
-            td_res = await asyncio.wait_for(BACKEND.telegram_api("getAuthorizationState"), timeout=td_budget)
+            td_res = await asyncio.wait_for(BACKEND.probe_authorization_state(), timeout=td_budget)
             if isinstance(td_res, dict):
                 state_type = str(td_res.get("@type") or td_res.get("constructor") or "")
                 if state_type in ("authorizationStateReady", "READY", "-1834871737"):

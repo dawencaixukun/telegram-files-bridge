@@ -256,7 +256,7 @@ async def _notify_backend_remove_uid(uid: str) -> None:
     except Exception as e:
         log.debug("_notify_backend_remove_uid 失败: %s", e)
     finally:
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
 
 

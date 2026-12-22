@@ -10,7 +10,7 @@ import os
 import time
 import asyncio
 from typing import Any, Dict, List, Optional, Set
-from core.backend import telegram_api_call
+from core.backend import BACKEND
 from core.config import APP_ROOT_DIR
 from core.logging import log
 from services.throttle_service import throttle_thumb_allow as _throttle_thumb_allow
@@ -130,11 +130,7 @@ async def _heal_thumbnail(unique_id: str, chat_id: Any = None, message_id: Any =
             target: Optional[Dict[str, Any]] = None
             if chat_id is not None and message_id is not None:
                 try:
-                    msg = await telegram_api_call(
-                        "GetMessage",
-                        {"chatId": int(chat_id), "messageId": int(message_id)},
-                        timeout=20.0,
-                    )
+                    msg = await BACKEND.get_message(chat_id, message_id, timeout=20.0)
                     nodes: List[Dict[str, Any]] = []
                     _collect_file_nodes(msg, nodes)
                     for n in nodes:
@@ -160,7 +156,7 @@ async def _heal_thumbnail(unique_id: str, chat_id: Any = None, message_id: Any =
                 except Exception as e:  # noqa: BLE001
                     log.info("thumb heal: GetMessage 失败: %s", str(e)[:120])
             if target is None:
-                remote = await telegram_api_call("GetRemoteFile", {"remoteFileId": unique_id}, 20.0)
+                remote = await BACKEND.get_remote_file(unique_id, timeout=20.0)
                 remote = remote if isinstance(remote, dict) else {}
                 if remote.get("id"):
                     target = {"id": remote["id"], "uniqueId": unique_id}
@@ -168,11 +164,7 @@ async def _heal_thumbnail(unique_id: str, chat_id: Any = None, message_id: Any =
                 _thumb_heal_failed[unique_id] = time.monotonic()
                 log.info("thumb heal: 消息对象里没有可用的缩略图 File")
                 return None
-            dl = await telegram_api_call(
-                "DownloadFile",
-                {"fileId": target["id"], "priority": 16, "offset": 0, "limit": 0, "synchronous": True},
-                timeout=90.0,
-            )
+            dl = await BACKEND.download_file(target["id"], timeout=90.0)
             local = (dl if isinstance(dl, dict) else {}).get("local") or {}
             if local.get("isDownloadingCompleted") and local.get("path"):
                 log.info("thumb heal: 补图成功 %s -> %s", unique_id[:24], (target["uniqueId"] or "?")[:24])

@@ -1,0 +1,4 @@
+# Kurigram 后端可选依赖（Phase 0 PoC / 未来内嵌后端）
+# 不进主 requirements.txt：选 tdlib 后端时不安装、不加载，省内存。
+# PyPI 包名 kurigram，import 名仍为 pyrogram（Pyrogram 的活跃 fork）。
+kurigram==2.2.28

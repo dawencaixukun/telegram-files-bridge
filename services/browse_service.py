@@ -382,7 +382,6 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
     """
     if not tg_id or not chat_id:
         return [], 0, 0, {"collapsed": 0, "loaded": 0}
-    from core.backend import telegram_api_call
     try:
         ch = int(chat_id)
     except (TypeError, ValueError):
@@ -401,13 +400,8 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
     prev_len = -1
     for _round in range(12):
         try:
-            res = await telegram_api_call("GetChatHistory", {
-                "chatId": ch,
-                "fromMessageId": cur,
-                "offset": 0,
-                "limit": raw_limit,
-                "onlyLocal": False,
-            }, timeout=25.0)
+            res = await BACKEND.get_chat_history(
+                ch, from_message_id=cur, limit=raw_limit, timeout=25.0)
         except Exception as e:  # noqa: BLE001
             log.warning("browse links(%s,%s) 拉取历史失败: %s", tg_id, chat_id, e)
             break
@@ -1124,9 +1118,6 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
         return await _browse_links(tg_id, chat_id, cursor, limit, hide_archived)
     # 一次性归档索引：补页循环里逐文件查归档表（hide_archived 时）
     _ai = _archive_index_snapshot()
-    params: Dict[str, Any] = {"type": type_, "limit": limit}
-    if cursor:
-        params["fromMessageId"] = cursor
     state = _browse_seen_state(_browse_seen_key(tg_id, chat_id, type_))
     # 过滤规则（用户要求，两次迭代）：
     # 1. 图片在浏览页全站屏蔽（包括「全部」分类，收藏里只见视频）；
@@ -1144,22 +1135,13 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
     next_cursor = 0
     min_fill = max(1, int(limit * 0.6))
     for _round in range(8):
-        params: Dict[str, Any] = {"type": type_, "limit": limit}
-        if cur:
-            params["fromMessageId"] = cur
         try:
-            tg = BACKEND._safe_id(tg_id)
-            ch = BACKEND._safe_id(chat_id)
-            cache_key = f"browse_files:{tg}:{ch}:{type_}:{limit}:{cur}"
-            raw = await BACKEND._cached(
-                cache_key,
-                lambda _p=dict(params): BACKEND._request("GET", f"/telegram/{tg}/chat/{ch}/files", params=_p),
-                ttl=60.0,
-            )
+            raw = await BACKEND.list_chat_files_page(
+                tg_id, chat_id, type_=type_, limit=limit, cursor=cur)
         except Exception as e:  # noqa: BLE001
             log.warning("browse files(%s,%s) 失败: %s", tg_id, chat_id, e)
             break
-        page = BACKEND._unwrap_files(raw)
+        page = BACKEND.unwrap_files(raw)
         if not page and _round == 0:
             return [], 0, 0, {"collapsed": 0, "loaded": 0}
         if isinstance(raw, dict):

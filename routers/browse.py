@@ -723,7 +723,7 @@ async def browse_download(request: Request):
         _tasks_cache_invalidate()  # 任务页/角标立即可见新任务
         # 关键：/files 在 BackendClient._cached 还有独立 TTL 缓存，不清的话
         # 任务重建拿到的是提交前的旧数据 —— 新任务既进不了任务列表，也触发不了告警
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         extra = {}
         if plan is not None:
             # 分批下发：告知用户总量与排队数（前端 toast 用 message）

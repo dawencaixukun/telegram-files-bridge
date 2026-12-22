@@ -579,7 +579,7 @@ async def _raw_files_refresh() -> None:
     global _RAW_FILES_TS, _RAW_FILES_INFLIGHT
     try:
         _r = await BACKEND.list_all_files_page_info(force=False)
-        rows = list(BACKEND._unwrap_files(_r) or [])
+        rows = list(BACKEND.unwrap_files(_r) or [])
         fresh: Dict[str, Dict[str, Any]] = {}
         for f in rows:
             u = str(f.get("uniqueId") or "")

@@ -29,3 +29,8 @@ htmlcov/
 .design/
 # 本地 pytest 回归套件：只在本机运行，不入库
 /tests/
+
+# Kurigram PoC / 后端 session 产物（等同账号凭据，绝不入库）
+*.session
+*.session-journal
+kurigram_poc.session*
