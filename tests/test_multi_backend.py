@@ -718,3 +718,106 @@ class ThumbFetchTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data, b"\xff\xd8fakejpeg")
             self.assertEqual(len(calls), 1)
             await be.close()
+
+
+class PauseResumeHashUploadTest(unittest.IsolatedAsyncioTestCase):
+    def _backend(self, client):
+        tmp = tempfile.mkdtemp(prefix="tgb-pr-")
+        be = KurigramBackend(
+            root_dir=os.path.join(tmp, "root"),
+            download_root=os.path.join(tmp, "dl"),
+            client_factory=lambda name, workdir: client,
+            event_publisher=lambda *a, **k: asyncio.sleep(0),
+            hidden_chat_ids_provider=lambda cid, tg=None: False)
+        be._started = True
+        be._clients[777] = client
+        return be, tmp
+
+    async def test_pause_resume_stream_and_hash(self):
+        data = b"x" * (1024 * 1024 + 500)
+        gate = asyncio.Event()
+
+        class StreamClient(FakeClient):
+            async def stream_media(self, file_id, offset=0):
+                chunks = [data[:1024 * 1024], data[1024 * 1024:]]
+                for i, c in enumerate(chunks):
+                    if i < offset:
+                        continue
+                    if i == 1 and not gate.is_set():
+                        await gate.wait()
+                    yield c
+
+        client = StreamClient("s", "")
+        be, _tmp = self._backend(client)
+        row_id = be._index_message(777, fake_message(
+            10, uid="pause1", name="p.mp4", size=len(data)), force=True)
+        row = be.index.get_file(row_id)
+        await be.start_download(777, {"fileId": row_id})
+        await asyncio.sleep(0.2)
+        res = await be.pause_download(777, {"fileId": row_id})
+        self.assertTrue(res["ok"])
+        gate.set()
+        await asyncio.sleep(0.3)
+        row = be.index.get_file(row_id)
+        self.assertEqual(row["download_status"], "paused")
+        part = row["local_path"] + ".part"
+        self.assertTrue(os.path.exists(part))
+        self.assertGreaterEqual(os.path.getsize(part), 1024 * 1024)
+        res = await be.resume_download(777, {"fileId": row_id})
+        self.assertTrue(res["ok"])
+        for _ in range(50):
+            await asyncio.sleep(0.1)
+            row = be.index.get_file(row_id)
+            if row["download_status"] == "completed":
+                break
+        self.assertEqual(row["download_status"], "completed")
+        self.assertEqual(os.path.getsize(row["local_path"]), len(data))
+        import hashlib as _h
+        self.assertEqual(row["sha256"], _h.sha256(data).hexdigest())
+
+    async def test_hash_dedup_layer(self):
+        from services.archive_service import _check_file_dedup
+        tasks = [{"_unique_id": "old1", "filename": "old.mp4",
+                  "_size_bytes": 1000, "_sha256": "a" * 64,
+                  "_download_status": "completed",
+                  "local_path": __file__, "status": "downloaded"}]
+        # 换频道重传：uid/文件名都变，哈希相同 → 命中
+        r = await _check_file_dedup("new9", "renamed.mp4", 1000,
+                                    tasks_list=tasks, sha256="a" * 64)
+        self.assertTrue(r["duplicate"])
+        self.assertEqual(r["matchedBy"], "sha256")
+        # 同名同大小但哈希不同 → 误杀消除
+        r = await _check_file_dedup("new9", "old.mp4", 1000,
+                                    tasks_list=tasks, sha256="b" * 64)
+        self.assertFalse(r["duplicate"])
+        # 哈希未知同大小 → 疑似提示不拦截
+        r = await _check_file_dedup("new9", "other.mp4", 1000,
+                                    tasks_list=tasks)
+        self.assertFalse(r["duplicate"])
+        self.assertTrue(r.get("suspected"))
+
+    async def test_upload_dispatch_and_index(self):
+        sent = {}
+
+        class UpClient(FakeClient):
+            async def send_video(self, chat, path, file_name=None, **kw):
+                sent["kind"] = "video"
+                return fake_message(99, chat_id=777, uid="up1",
+                                    name=file_name, size=4)
+
+            async def send_document(self, chat, path, file_name=None, **kw):
+                sent["kind"] = "document"
+                return fake_message(100, chat_id=777, uid="up2",
+                                    name=file_name, size=4)
+
+        be, tmp = self._backend(UpClient("s", ""))
+        fpath = os.path.join(tmp, "v.mp4")
+        with open(fpath, "wb") as f:
+            f.write(b"data")
+        res = await be.upload_to_saved(777, fpath, filename="v.mp4")
+        self.assertTrue(res["ok"])
+        self.assertEqual(sent["kind"], "video")
+        row = be.index.find_file(unique_id="up1")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["chat_id"], 777)
+        self.assertTrue(row["sha256"])

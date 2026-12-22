@@ -326,6 +326,8 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
             status = "pending"
     elif dl_status == "downloading":
         status = "download"
+    elif dl_status == "paused":
+        status = "paused"
     elif dl_status == "error":
         status = "failed"
     else:
@@ -430,6 +432,7 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
         "_archived_at_formatted": _fmt_time(rec.get("completionDate")),
         "_date_ts": date_ts,
         "_size_bytes": size if isinstance(size, (int, float)) else None,
+        "_sha256": str(rec.get("sha256") or ""),
         "_dl_bytes": dl_bytes,
         "_dl_sampled_at": time.time(),
         "_ul_bytes": ul_bytes,

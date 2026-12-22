@@ -64,13 +64,14 @@ CREATE TABLE IF NOT EXISTS files(
   date INTEGER DEFAULT 0, duration INTEGER DEFAULT 0,
   download_status TEXT DEFAULT 'idle', downloaded_size INTEGER DEFAULT 0,
   local_path TEXT DEFAULT '', completion_date INTEGER DEFAULT 0,
-  extra TEXT DEFAULT '{}',
+  sha256 TEXT DEFAULT '', extra TEXT DEFAULT '{}',
   UNIQUE(telegram_id, chat_id, message_id));
 CREATE INDEX IF NOT EXISTS idx_files_uid ON files(unique_id);
 CREATE INDEX IF NOT EXISTS idx_files_thumb_uid ON files(thumb_unique_id);
 CREATE INDEX IF NOT EXISTS idx_files_chat ON files(telegram_id, chat_id, message_id DESC);
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(download_status);
 CREATE INDEX IF NOT EXISTS idx_files_name_size ON files(file_name, size);
+CREATE INDEX IF NOT EXISTS idx_files_sha256 ON files(sha256);
 CREATE TABLE IF NOT EXISTS downloads(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   file_row_id INTEGER NOT NULL UNIQUE,
@@ -143,6 +144,12 @@ class KurigramIndex:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(_SCHEMA)
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(files)")}
+            if "sha256" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE files ADD COLUMN sha256 TEXT DEFAULT ''")
+                self._conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_files_sha256 ON files(sha256)")
             self._conn.commit()
         try:
             os.chmod(db_path, 0o600)
@@ -252,7 +259,7 @@ class KurigramIndex:
         backfill_state 一并清，重新打开开关时从头回填。
         会话元数据（chats 表）保留，管理会话面板还要列全部。
         """
-        keep = "download_status IN ('completed','downloading')"
+        keep = "download_status IN ('completed','downloading','paused')"
         cond = "chat_id=?"
         args: List[Any] = [int(chat_id)]
         if telegram_id is not None:
@@ -373,6 +380,32 @@ class KurigramIndex:
             args.append(int(completion_date))
         args.append(int(row_id))
         self._execute(f"UPDATE files SET {','.join(sets)} WHERE id=?", tuple(args))
+
+    def set_file_sha256(self, row_id: int, sha256: str) -> None:
+        self._execute("UPDATE files SET sha256=? WHERE id=?",
+                      (str(sha256 or ""), int(row_id)))
+
+    def find_by_sha256(self, sha256: str, exclude_row_id: int = 0):
+        if not sha256:
+            return None
+        return self._query_one(
+            "SELECT * FROM files WHERE sha256=? AND id!=? "
+            "AND download_status='completed' ORDER BY completion_date LIMIT 1",
+            (str(sha256), int(exclude_row_id or 0)))
+
+    def files_missing_sha256(self, limit: int = 20):
+        return self._query(
+            "SELECT * FROM files WHERE download_status='completed' "
+            "AND (sha256 IS NULL OR sha256='') AND local_path!='' "
+            "ORDER BY completion_date LIMIT ?", (int(limit),))
+
+    def sha256_stats(self):
+        row = self._query_one(
+            "SELECT COUNT(*) AS total, "
+            "SUM(CASE WHEN sha256!='' THEN 1 ELSE 0 END) AS hashed "
+            "FROM files WHERE download_status='completed'") or {}
+        return {"total": int(row.get("total") or 0),
+                "hashed": int(row.get("hashed") or 0)}
 
     # -- 下载任务 ---------------------------------------------------------
     def upsert_download(self, file_row: Dict[str, Any], state: str = "queued") -> int:
@@ -577,6 +610,7 @@ def file_row_to_rec(row: Dict[str, Any]) -> Dict[str, Any]:
         "date": int(row.get("date") or 0),
         "downloadStatus": str(row.get("download_status") or "idle"),
         "downloadedSize": int(row.get("downloaded_size") or 0),
+        "sha256": str(row.get("sha256") or ""),
         "localPath": str(row.get("local_path") or ""),
         "transferStatus": "idle",
         "completionDate": int(row.get("completion_date") or 0) * 1000,
@@ -659,6 +693,9 @@ class KurigramBackend:
         self._started = False
         self._start_lock = asyncio.Lock()
         self._download_tasks: Dict[int, asyncio.Task] = {}
+        self._pause_requested: set = set()
+        self._hash_backfill_task: Optional[asyncio.Task] = None
+        self._hash_backfill_done = 0
         self._semaphores: Dict[int, asyncio.Semaphore] = {}
         self._semaphore_limits: Dict[int, int] = {}
         # 缓存白名单判据：默认读「管理会话」隐藏集合（core/browse_pins
@@ -936,6 +973,7 @@ class KurigramBackend:
                                 session_name, e)
             self._chmod_sessions()
             await self._resume_downloads()
+            self._schedule_hash_backfill()
             if self._clients:
                 self._schedule_backfill(full=False)
 
@@ -1006,6 +1044,11 @@ class KurigramBackend:
             "backfill": self.index.backfill_summary(),
             "backfillRunning": bool(self._backfill_task
                                     and not self._backfill_task.done()),
+            "sha256": {**self.index.sha256_stats(),
+                       "backfillRunning": bool(
+                           self._hash_backfill_task
+                           and not self._hash_backfill_task.done()),
+                       "backfilledThisRun": self._hash_backfill_done},
         }
 
     async def active_download_count(self) -> int:
@@ -1513,6 +1556,67 @@ class KurigramBackend:
         self._download_tasks[row_id] = asyncio.create_task(
             self._run_download(row_id))
 
+    @staticmethod
+    def _sha256_file(path: str) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    async def _hash_and_mark(self, row_id: int, path: str) -> str:
+        """下载完成算 SHA-256 存索引；与已有完成记录同哈希则标记重复。"""
+        try:
+            digest = await asyncio.to_thread(self._sha256_file, path)
+        except Exception as e:  # noqa: BLE001
+            log.warning("SHA-256 计算失败 %s: %s", path, e)
+            return ""
+        self.index.set_file_sha256(row_id, digest)
+        dup = self.index.find_by_sha256(digest, exclude_row_id=row_id)
+        if dup:
+            row = self.index.get_file(row_id) or {}
+            try:
+                extra = json.loads(row.get("extra") or "{}")
+            except Exception:
+                extra = {}
+            extra["duplicateOf"] = {
+                "uniqueId": dup.get("unique_id"),
+                "filename": dup.get("file_name"),
+                "localPath": dup.get("local_path")}
+            self.index._execute(
+                "UPDATE files SET extra=? WHERE id=?",
+                (json.dumps(extra, ensure_ascii=False), int(row_id)))
+            log.info("内容哈希重复: %s 与已有 %s 同哈希，已标记",
+                     path, dup.get("local_path"))
+        return digest
+
+    def _schedule_hash_backfill(self) -> None:
+        if self._hash_backfill_task and not self._hash_backfill_task.done():
+            return
+        self._hash_backfill_task = asyncio.create_task(self._hash_backfill())
+
+    async def _hash_backfill(self) -> None:
+        """存量已下载文件后台补算哈希：逐个算、间隔让行，不扫爆 IO。"""
+        while self._started:
+            rows = self.index.files_missing_sha256(limit=5)
+            if not rows:
+                return
+            progressed = False
+            for row in rows:
+                if not self._started:
+                    return
+                path = str(row.get("local_path") or "")
+                if path and os.path.exists(path):
+                    await self._hash_and_mark(int(row["id"]), path)
+                    self._hash_backfill_done += 1
+                    progressed = True
+                else:
+                    # 本地已删（归档后清理）：标 '-' 避免每轮重试
+                    self.index.set_file_sha256(int(row["id"]), "-")
+                await asyncio.sleep(0.5)
+            if not progressed:
+                await asyncio.sleep(5)
+
     async def _run_download(self, row_id: int) -> None:
         row = self.index.get_file(row_id)
         if row is None:
@@ -1520,6 +1624,10 @@ class KurigramBackend:
         tg_id = int(row["telegram_id"])
         async with self._semaphore(tg_id):
             row = self.index.get_file(row_id) or row
+            if str(row.get("download_status") or "") == "paused" and \
+                    row_id not in self._pause_requested:
+                # 排队期间被暂停：不跑，释放并发槽
+                return
             _tg, client = self._client_for(tg_id)
             if client is None:
                 self.index.set_download_task(
@@ -1531,62 +1639,113 @@ class KurigramBackend:
                 str(row.get("file_name") or ""),
                 f"{row.get('unique_id') or row_id}.bin")
             dest = os.path.join(dest_dir, filename)
-            # 同名不同文件：加 message_id 后缀防覆盖
             if os.path.exists(dest) and \
                     os.path.getsize(dest) != int(row.get("size") or 0) and \
                     str(row.get("local_path") or "") != dest:
                 stem, ext = os.path.splitext(filename)
                 dest = os.path.join(
                     dest_dir, f"{stem}_{row['message_id']}{ext}")
-            self.index.set_download_task(row_id, state="downloading",
-                                         progress=0, local_path=dest)
-            self.index.set_download_state(row_id, "downloading",
-                                          downloaded_size=0, local_path=dest)
-            await self._publish_task({**row, "local_path": dest}, "download", 0)
-            last_pct = [-1]
-            # Kurigram/Pyrogram 的 progress 回调跑在 Handler 线程，
-            # 该线程没有当前 event loop（Python 3.13 get_event_loop
-            # 直接抛错）。先在主 loop 里捕获 loop，回调里跨线程调度。
-            loop = asyncio.get_running_loop()
-
-            def _progress(current: int, total: int) -> None:
-                pct = int(current * 100 / total) if total else 0
-                if pct != last_pct[0]:
-                    last_pct[0] = pct
-                    self.index.set_download_task(
-                        row_id, progress=pct, downloaded_size=int(current))
-                    self.index.set_download_state(
-                        row_id, "downloading", downloaded_size=int(current))
-                    asyncio.run_coroutine_threadsafe(
-                        self._publish_task({**row, "local_path": dest},
-                                           "download", pct), loop)
-
+            part = dest + ".part"
+            total = int(row.get("size") or 0)
+            done_bytes = os.path.getsize(part) if os.path.exists(part) else 0
+            if total and done_bytes > total:
+                os.remove(part)
+                done_bytes = 0
+            # 断点以 1MiB chunk 对齐：stream_media offset 按 chunk 跳
+            chunk = 1024 * 1024
+            offset_chunks = done_bytes // chunk
+            if done_bytes % chunk:
+                with open(part, "r+b") as f:
+                    f.truncate(offset_chunks * chunk)
+                done_bytes = offset_chunks * chunk
+            pct0 = int(done_bytes * 100 / total) if total else 0
+            self.index.set_download_task(
+                row_id, state="downloading", progress=pct0,
+                downloaded_size=done_bytes, local_path=dest)
+            self.index.set_download_state(
+                row_id, "downloading", downloaded_size=done_bytes,
+                local_path=dest)
+            await self._publish_task({**row, "local_path": dest},
+                                     "download", pct0)
+            last_pct = [pct0]
             try:
-                result = await client.download_media(
-                    str(row.get("file_id") or ""), file_name=dest,
-                    progress=_progress)
-                final = str(result or dest)
-                size = os.path.getsize(final) if os.path.exists(final) else \
-                    int(row.get("size") or 0)
+                if hasattr(client, "stream_media"):
+                    with open(part, "ab") as f:
+                        async for data in client.stream_media(
+                                str(row.get("file_id") or ""),
+                                offset=offset_chunks):
+                            if row_id in self._pause_requested:
+                                self._pause_requested.discard(row_id)
+                                self.index.set_download_task(
+                                    row_id, state="paused",
+                                    progress=last_pct[0],
+                                    downloaded_size=done_bytes,
+                                    local_path=dest)
+                                self.index.set_download_state(
+                                    row_id, "paused",
+                                    downloaded_size=done_bytes,
+                                    local_path=dest)
+                                await self._publish_task(
+                                    {**row, "local_path": dest},
+                                    "paused", last_pct[0])
+                                log.info("Kurigram 下载已暂停: %s (%s/%s)",
+                                         filename, done_bytes, total)
+                                return
+                            f.write(data)
+                            done_bytes += len(data)
+                            pct = int(done_bytes * 100 / total) if total else 0
+                            if pct != last_pct[0]:
+                                last_pct[0] = pct
+                                self.index.set_download_task(
+                                    row_id, progress=pct,
+                                    downloaded_size=done_bytes)
+                                self.index.set_download_state(
+                                    row_id, "downloading",
+                                    downloaded_size=done_bytes)
+                                await self._publish_task(
+                                    {**row, "local_path": dest},
+                                    "download", pct)
+                else:
+                    loop = asyncio.get_running_loop()
+
+                    def _progress(current: int, total_: int) -> None:
+                        pct = int(current * 100 / total_) if total_ else 0
+                        if pct != last_pct[0]:
+                            last_pct[0] = pct
+                            asyncio.run_coroutine_threadsafe(
+                                self._publish_task(
+                                    {**row, "local_path": dest},
+                                    "download", pct), loop)
+                    await client.download_media(
+                        str(row.get("file_id") or ""), file_name=part,
+                        progress=_progress)
+                    done_bytes = os.path.getsize(part) \
+                        if os.path.exists(part) else total
+                if total and done_bytes != total:
+                    raise RuntimeError(
+                        f"下载不完整: {done_bytes}/{total} 字节")
+                os.replace(part, dest)
+                size = os.path.getsize(dest)
                 self.index.set_download_task(
                     row_id, state="completed", progress=100,
-                    downloaded_size=size, local_path=final, error="")
+                    downloaded_size=size, local_path=dest, error="")
                 self.index.set_download_state(
                     row_id, "completed", downloaded_size=size,
-                    local_path=final, completion_date=int(_now()))
+                    local_path=dest, completion_date=int(_now()))
                 await self._publish_task(
-                    {**row, "local_path": final}, "downloaded", 100)
-                log.info("Kurigram 下载完成: %s", final)
+                    {**row, "local_path": dest}, "downloaded", 100)
+                await self._hash_and_mark(row_id, dest)
+                log.info("Kurigram 下载完成: %s", dest)
             except asyncio.CancelledError:
+                self._pause_requested.discard(row_id)
                 self.index.set_download_task(row_id, state="cancelled",
                                              error="用户取消")
                 self.index.set_download_state(row_id, "idle",
                                               downloaded_size=0)
-                for part in (dest, dest + ".part"):
+                for pth in (part,):
                     try:
-                        if os.path.exists(part) and \
-                                os.path.getsize(part) != int(row.get("size") or 0):
-                            os.remove(part)
+                        if os.path.exists(pth):
+                            os.remove(pth)
                     except OSError:
                         pass
                 await self._publish_task(row, "pending", 0)
@@ -1620,6 +1779,7 @@ class KurigramBackend:
                 (payload or {}).get("messageId"))
         if row is None:
             raise RuntimeError("文件不在 Kurigram 索引中，请先浏览该会话或回填")
+        self._pause_requested.discard(int(row["id"]))
         self.index.upsert_download(row)
         self.index.set_download_state(int(row["id"]), "downloading",
                                       downloaded_size=0)
@@ -1656,6 +1816,73 @@ class KurigramBackend:
                                          error="用户取消")
             self.index.set_download_state(row_id, "idle", downloaded_size=0)
         return {"ok": True}
+
+    async def pause_download(self, telegram_id: Any,
+                             payload: Dict[str, Any]) -> Dict[str, Any]:
+        row = self._resolve_payload_row(telegram_id, payload or {})
+        if row is None:
+            return {"ok": False, "message": "任务不存在"}
+        row_id = int(row["id"])
+        task = self._download_tasks.get(row_id)
+        if task and not task.done():
+            self._pause_requested.add(row_id)
+            return {"ok": True, "message": "正在暂停…"}
+        self.index.upsert_download(row, state="paused")
+        self.index.set_download_state(
+            row_id, "paused",
+            downloaded_size=int(row.get("downloaded_size") or 0))
+        return {"ok": True, "message": "已暂停"}
+
+    async def resume_download(self, telegram_id: Any,
+                              payload: Dict[str, Any]) -> Dict[str, Any]:
+        await self._ensure_started()
+        row = self._resolve_payload_row(telegram_id, payload or {})
+        if row is None:
+            return {"ok": False, "message": "任务不存在"}
+        row_id = int(row["id"])
+        self._pause_requested.discard(row_id)
+        self.index.upsert_download(row, state="queued")
+        self.index.set_download_state(
+            row_id, "downloading",
+            downloaded_size=int(row.get("downloaded_size") or 0))
+        self._spawn_download(self.index.get_file(row_id) or row)
+        return {"ok": True, "message": "已继续下载"}
+
+    async def upload_to_saved(self, telegram_id: Any, file_path: str,
+                              filename: str = "",
+                              progress: Any = None) -> Dict[str, Any]:
+        """本地文件上传到收藏（Saved Messages），按类型分派并进索引。"""
+        await self._ensure_started()
+        tg, client = self._client_for(telegram_id)
+        if client is None:
+            return {"ok": False, "message": "Telegram 账号未连接"}
+        size = os.path.getsize(file_path)
+        if size > 2 * 1024 * 1024 * 1024:
+            return {"ok": False,
+                    "message": "文件超过 2GB，普通账号无法上传（Premium 上限 4GB）"}
+        name = _safe_filename(filename or os.path.basename(file_path),
+                              "upload.bin")
+        ext = os.path.splitext(name)[1].lower()
+        kwargs: Dict[str, Any] = {}
+        if progress is not None:
+            kwargs["progress"] = progress
+        if ext in (".mp4", ".mov", ".mkv", ".webm", ".avi"):
+            msg = await client.send_video("me", file_path, file_name=name,
+                                          **kwargs)
+        elif ext in (".jpg", ".jpeg", ".png", ".webp"):
+            msg = await client.send_photo("me", file_path, **kwargs)
+        elif ext in (".mp3", ".m4a", ".ogg", ".flac", ".wav"):
+            msg = await client.send_audio("me", file_path, file_name=name,
+                                          **kwargs)
+        else:
+            msg = await client.send_document("me", file_path, file_name=name,
+                                             **kwargs)
+        row_id = self._index_message(tg, msg, force=True)
+        if row_id:
+            digest = await asyncio.to_thread(self._sha256_file, file_path)
+            self.index.set_file_sha256(row_id, digest)
+        return {"ok": True, "messageId": int(getattr(msg, "id", 0) or 0),
+                "filename": name, "size": size}
 
     async def remove_file(self, telegram_id: Any,
                           payload: Dict[str, Any]) -> Dict[str, Any]:

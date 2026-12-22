@@ -995,15 +995,18 @@
   function backendCard() {
     return {
       backend: 'tdlib', healthy: false, healthMessage: '', switching: false,
-      apiId: '', apiHash: '', backfillInfo: null,
+      apiId: '', apiHash: '', backfillInfo: null, shaInfo: null,
       get statusText() {
         if (this.switching) return '切换中…';
         return this.healthy ? '运行中' : '未就绪';
       },
       get backfillText() {
         var b = this.backfillInfo || {};
-        return '已索引 ' + (b.indexedFiles || 0) + ' 个文件 · 扫过 ' +
+        var t = '已索引 ' + (b.indexedFiles || 0) + ' 个文件 · 扫过 ' +
           (b.scanned || 0) + ' 条消息 · 会话 ' + (b.doneChats || 0) + '/' + (b.chats || 0);
+        if (this.shaInfo) t += ' · 内容哈希 ' + (this.shaInfo.hashed || 0) + '/' +
+          (this.shaInfo.total || 0) + (this.shaInfo.backfillRunning ? '（补算中）' : '');
+        return t;
       },
       load: function () {
         var self = this;
@@ -1015,7 +1018,7 @@
             self.healthy = !!d.healthy;
             self.healthMessage = d.healthMessage || '';
             self.switching = !!d.switching;
-            self.backfillInfo = d.backfill || null;
+            self.backfillInfo = d.backfill || null; self.shaInfo = d.sha256 || null;
           }).catch(function () {});
       },
       switchTo: function (target, force) {

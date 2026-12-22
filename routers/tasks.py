@@ -325,3 +325,77 @@ async def partial_tasks(request: Request, status: str = "", source: str = "",
     }
     tpl = "partials/_tasks_rows.html" if rows_only else "partials/_tasks_table.html"
     return templates.TemplateResponse(tpl, ctx)
+
+
+async def _task_pause_resume(request: Request, action: str):
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "message": "请求体不是合法 JSON"}
+    unique_id = str((body or {}).get("uniqueId") or "")
+    if not unique_id:
+        return {"ok": False, "message": "缺少 uniqueId"}
+    rec = _find_task_by_uid(await tasks_all(force=True), unique_id)
+    if rec is None:
+        return {"ok": False, "message": "任务不存在或已被移除"}
+    telegram_id, file_id = rec.get("_telegram_id"), rec.get("_file_id")
+    if telegram_id is None or file_id is None:
+        return {"ok": False, "message": "任务记录缺少 fileId，无法操作"}
+    fn = BACKEND.pause_download if action == "pause" else BACKEND.resume_download
+    try:
+        res = await fn(telegram_id, {"fileId": int(file_id),
+                                     "uniqueId": unique_id})
+        _tasks_cache_invalidate()
+        return res if isinstance(res, dict) else {"ok": True}
+    except Exception as e:  # noqa: BLE001
+        log.error("任务%s失败: %s", action, e)
+        return {"ok": False, "message": "操作失败：" + _tg_err_public(e)}
+
+
+@router.post("/task/pause")
+async def task_pause(request: Request):
+    return await _task_pause_resume(request, "pause")
+
+
+@router.post("/task/resume")
+async def task_resume(request: Request):
+    return await _task_pause_resume(request, "resume")
+
+
+@router.post("/api/upload/saved")
+async def upload_saved(request: Request):
+    """本地文件上传到收藏（Saved Messages）。multipart，字段 file，可多文件。"""
+    import os as _os
+    import tempfile as _tf
+    form = await request.form()
+    uploads = form.getlist("file")
+    if not uploads:
+        return JSONResponse({"ok": False, "message": "没有收到文件"},
+                            status_code=400)
+    results = []
+    for up in uploads:
+        name = str(getattr(up, "filename", "") or "upload.bin")
+        tmp = None
+        try:
+            fd, tmp = _tf.mkstemp(prefix="tgb-upload-")
+            size = 0
+            with _os.fdopen(fd, "wb") as f:
+                while True:
+                    chunk = await up.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > 2 * 1024 * 1024 * 1024:
+                        raise ValueError("文件超过 2GB，普通账号无法上传")
+                    f.write(chunk)
+            res = await BACKEND.upload_to_saved(None, tmp, filename=name)
+            results.append({"filename": name, **(res or {})})
+        except Exception as e:  # noqa: BLE001
+            results.append({"filename": name, "ok": False,
+                            "message": _tg_err_public(e)})
+        finally:
+            if tmp and _os.path.exists(tmp):
+                _os.remove(tmp)
+    ok = sum(1 for r in results if r.get("ok"))
+    return {"ok": ok > 0, "count": ok, "results": results,
+            "message": f"已上传 {ok}/{len(results)} 个文件到收藏"}
