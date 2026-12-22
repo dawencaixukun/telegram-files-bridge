@@ -671,6 +671,11 @@ class KurigramBackend:
         self._wizard: Optional[Dict[str, Any]] = None
         self._username = ""
         self._thumb_cache: Dict[str, tuple] = {}
+        # 缩略图回源限流：浏览页一屏几十张图并发打 upload.GetFile 会触发
+        # FloodWait 风暴（pyrogram 内部排队重试），连关机都卡住。限 4 并发
+        # + 同 uid 去重 + 磁盘缓存（重启不重拉）+ 超时兜底。
+        self._thumb_sem = asyncio.Semaphore(4)
+        self._thumb_inflight: Dict[str, asyncio.Task] = {}
         self._seed_admin_from_saved_credentials()
 
     # ------------------------------------------------------------------
@@ -1697,12 +1702,43 @@ class KurigramBackend:
     # ------------------------------------------------------------------
     # 缩略图 / 链接解析
     # ------------------------------------------------------------------
+    def _thumb_disk_path(self, uid: str) -> str:
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", uid)
+        return os.path.join(self.root_dir, "thumbs", safe + ".jpg")
+
     async def fetch_file_bytes(self, telegram_id: Any, unique_id: Any) -> tuple:
         await self._ensure_started()
         uid = str(unique_id)
         cached = self._thumb_cache.get(uid)
         if cached and cached[0] > time.monotonic():
             return cached[1], cached[2]
+        # 磁盘缓存：缩略图不可变，重启后不重打 GetFile
+        disk = self._thumb_disk_path(uid)
+        try:
+            with open(disk, "rb") as f:
+                content = f.read()
+            if content:
+                self._cache_thumb(uid, content)
+                return content, "image/jpeg"
+        except OSError:
+            pass
+        task = self._thumb_inflight.get(uid)
+        if task is None:
+            task = asyncio.create_task(self._fetch_thumb_remote(uid, disk))
+            self._thumb_inflight[uid] = task
+            task.add_done_callback(
+                lambda _t, u=uid: self._thumb_inflight.pop(u, None))
+        return await asyncio.shield(task)
+
+    def _cache_thumb(self, uid: str, content: bytes) -> None:
+        if len(content) > 512 * 1024:
+            return
+        if len(self._thumb_cache) >= 160:
+            self._thumb_cache.pop(next(iter(self._thumb_cache)), None)
+        self._thumb_cache[uid] = (time.monotonic() + 3600, content,
+                                  "image/jpeg")
+
+    async def _fetch_thumb_remote(self, uid: str, disk: str) -> tuple:
         row = self.index.find_file(unique_id=uid)
         if row is None:
             raise RuntimeError("缩略图不在 Kurigram 索引中")
@@ -1714,16 +1750,23 @@ class KurigramBackend:
                       else row.get("file_id") or "")
         if not file_id:
             file_id = str(row.get("file_id") or "")
-        buf = await client.download_media(file_id, in_memory=True)
+        async with self._thumb_sem:
+            buf = await asyncio.wait_for(
+                client.download_media(file_id, in_memory=True), timeout=25)
         if buf is None:
             raise RuntimeError("缩略图下载失败")
         content = buf.getvalue() if hasattr(buf, "getvalue") else bytes(buf)
-        ctype = "image/jpeg"
+        self._cache_thumb(uid, content)
         if len(content) <= 512 * 1024:
-            if len(self._thumb_cache) >= 160:
-                self._thumb_cache.pop(next(iter(self._thumb_cache)), None)
-            self._thumb_cache[uid] = (time.monotonic() + 600, content, ctype)
-        return content, ctype
+            try:
+                os.makedirs(os.path.dirname(disk), exist_ok=True)
+                tmp = disk + f".tmp{os.getpid()}"
+                with open(tmp, "wb") as f:
+                    f.write(content)
+                os.replace(tmp, disk)
+            except OSError:
+                pass
+        return content, "image/jpeg"
 
     async def resolve_link(self, telegram_id: Any, link: str,
                            timeout: float = 90.0) -> List[Dict[str, Any]]:
