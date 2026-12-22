@@ -302,5 +302,45 @@ class SwitchStateMachineTest(unittest.IsolatedAsyncioTestCase):
             backend_mod._save_backend_choice = orig_save
 
 
+class TgLoginStep3Test(unittest.IsolatedAsyncioTestCase):
+    """回归：Kurigram 模式 step3 曾在解析 body 前引用 password 致 NameError。"""
+
+    async def test_kurigram_step3_passes_password(self):
+        from routers import system as system_router
+
+        captured = {}
+
+        class FakeBackend:
+            name = "kurigram"
+
+            async def wizard_check_password(self, password):
+                captured["password"] = password
+                return {"ok": True, "state": "READY", "done": True}
+
+        class FakeRequest:
+            async def json(self):
+                return {"password": "s3cret-2fa"}
+
+        orig_backend = system_router.BACKEND
+        system_router.BACKEND = FakeBackend()
+        try:
+            r = await system_router.tg_login_step3(FakeRequest())
+        finally:
+            system_router.BACKEND = orig_backend
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(captured["password"], "s3cret-2fa")
+
+    async def test_step3_empty_password_message(self):
+        from routers import system as system_router
+
+        class FakeRequest:
+            async def json(self):
+                return {"password": ""}
+
+        r = await system_router.tg_login_step3(FakeRequest())
+        self.assertFalse(r["ok"])
+        self.assertIn("两步验证密码", r["message"])
+
+
 if __name__ == "__main__":
     unittest.main()
