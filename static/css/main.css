@@ -1030,6 +1030,39 @@ td .mono { font-family: var(--font-mono); font-size: 12px; }
 .modal-head h2 { margin: 0; font-size: 18px; }
 .modal-foot { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-5); }
 
+/* 磁盘占用明细弹窗：工具栏可换行，路径 chip 不被挤成竖排 */
+.disk-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: var(--space-3); }
+.disk-path-chip {
+  flex: 1 1 160px; min-width: 0; font-size: 12px; padding: 6px 10px;
+  border-radius: var(--radius-sm); background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.disk-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.disk-table td { padding: 7px 12px; }
+.disk-table .disk-icon { white-space: nowrap; }
+.disk-table .disk-name { padding-left: 4px; padding-right: 4px; min-width: 120px; overflow-wrap: anywhere; }
+.disk-table .disk-bar { width: 26%; padding-left: 8px; padding-right: 8px; }
+.disk-table .disk-size { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.disk-table .disk-pct { text-align: right; white-space: nowrap; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* 抽屉/详情键值行：标签不被长值挤压，窄屏上下排 */
+.kv-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.kv-row > span:first-child { flex: none; }
+.kv-row > span:last-child { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+
+@media (max-width: 640px) {
+  .modal-backdrop { padding: var(--space-3); }
+  .modal { padding: var(--space-4); max-height: calc(100dvh - var(--space-6)); overflow-y: auto; }
+  .disk-toolbar .disk-refresh-btn { margin-left: auto; }
+  .disk-path-chip { order: 4; flex-basis: 100%; }
+  .disk-table .disk-bar { display: none; }
+  .disk-table td { padding: 7px 8px; }
+  .disk-table .disk-name { min-width: 0; padding-left: 2px; }
+  .disk-table .disk-icon { padding-right: 2px; }
+  .kv-row { flex-direction: column; gap: 2px; }
+  .kv-row > span:last-child { text-align: left; }
+}
+
 /* ---------- Toast ---------- */
 .toast-stack {
   position: fixed;

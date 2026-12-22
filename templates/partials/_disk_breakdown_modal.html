@@ -16,19 +16,19 @@
       </button>
     </div>
 
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:var(--space-3);">
+    <div class="disk-toolbar">
       <div class="seg" id="diskScopeSeg" role="group" aria-label="占用统计范围" style="flex:none;">
         <button type="button" id="diskScopeProject" class="active" onclick="window.__diskScope('project')"
                 title="只统计 Telegram 归档系统自己的数据目录（任务库 / 下载落地 / 日志）">项目目录</button>
         <button type="button" id="diskScopePartition" onclick="window.__diskScope('partition')"
                 title="统计整个分区：磁盘水位熔断按分区使用率触发，排查空间告急看这里">整个分区</button>
       </div>
-      <button type="button" class="btn sm ghost" id="diskUpBtn" onclick="window.__diskUp()" style="display:none;">
+      <button type="button" class="btn sm ghost disk-up-btn" id="diskUpBtn" onclick="window.__diskUp()" style="display:none;">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-chevron"/></svg>
         上一级
       </button>
-      <code id="diskPathChip" style="flex:1;font-size:12px;padding:6px 10px;border-radius:var(--radius-sm);background:var(--surface-2);word-break:break-all;">/</code>
-      <button type="button" class="btn sm ghost" onclick="window.__diskRefresh()" title="重新扫描（忽略缓存）">刷新</button>
+      <code id="diskPathChip" class="disk-path-chip">/</code>
+      <button type="button" class="btn sm ghost disk-refresh-btn" onclick="window.__diskRefresh()" title="重新扫描（忽略缓存）">刷新</button>
     </div>
 
     <div id="diskSummary" style="display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:12px;color:var(--text-2);margin-bottom:var(--space-3);"></div>

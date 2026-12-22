@@ -3418,7 +3418,7 @@ window.openlistCard = function openlistCard() {
         try { lkTarget = window.__browseOpenListUrl(cloudPath, openlistUrl) || openlistUrl; } catch (e) { lkTarget = openlistUrl; }
       }
       var lkRow = function (key, val, extra) {
-        return '<div style="display:flex;justify-content:space-between;padding:4px 0;gap:12px;">' +
+        return '<div class="kv-row">' +
           '<span style="color:var(--text-3);white-space:nowrap;">' + key + '</span>' +
           '<span style="' + (extra || '') + 'word-break:break-all;text-align:right;">' + val + '</span></div>';
       };
@@ -3479,10 +3479,10 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">目标网盘</span><span style="font-weight:600;">' + (cloudDrive || '默认网盘') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + cloudPath + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">归档时间</span><span>' + (archivedDate || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">目标网盘</span><span style="font-weight:600;">' + (cloudDrive || '默认网盘') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + cloudPath + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">归档时间</span><span>' + (archivedDate || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = openlistUrl ? 'inline-flex' : 'none';
@@ -3512,9 +3512,9 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘就绪</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">本地文件路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (localPath || '中转目录') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘就绪</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">本地文件路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (localPath || '中转目录') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = 'inline-flex';
@@ -3574,9 +3574,9 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘盘符</span><span style="font-weight:600;">' + (asset.drive || '默认网盘') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.cloudPath || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">归档时间</span><span>' + (asset.archivedDate || '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">网盘盘符</span><span style="font-weight:600;">' + (asset.drive || '默认网盘') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.cloudPath || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">归档时间</span><span>' + (asset.archivedDate || '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = asset.openlistUrl ? 'inline-flex' : 'none';
@@ -3608,10 +3608,10 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML =
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">下载时间</span><span>' + (asset.archivedDate || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件大小</span><span>' + (asset.sizeHuman || '—') + '</span></div>' +
-          (asset.cloudPath ? '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + asset.cloudPath + '</span></div>' : '');
+          '<div class="kv-row"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">下载时间</span><span>' + (asset.archivedDate || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">文件大小</span><span>' + (asset.sizeHuman || '—') + '</span></div>' +
+          (asset.cloudPath ? '<div class="kv-row"><span style="color:var(--text-3);">网盘路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + asset.cloudPath + '</span></div>' : '');
       }
       if (btnPrimary) {
         var histUrl = asset.openlistUrl || '';
@@ -3643,9 +3643,9 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML =
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">队列状态</span><span style="color:var(--warn);font-weight:600;">' + (asset.status || '下载中') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">进度</span><span>' + (asset.progress != null ? asset.progress + '%' : '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">队列状态</span><span style="color:var(--warn);font-weight:600;">' + (asset.status || '下载中') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">进度</span><span>' + (asset.progress != null ? asset.progress + '%' : '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = 'inline-flex';
@@ -3668,8 +3668,8 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘在存</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">本地路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.localPath || '中转目录') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘在存</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">本地路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.localPath || '中转目录') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = 'inline-flex';
@@ -4173,23 +4173,23 @@ window.openlistCard = function openlistCard() {
     }
     var maxPct = 0;
     rows.forEach(function (r) { if ((r.pct || 0) > maxPct) maxPct = r.pct; });
-    var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+    var html = '<table class="disk-table">';
     rows.forEach(function (r) {
       var barW = maxPct > 0 ? Math.max(1, Math.round((r.pct || 0) / maxPct * 100)) : 0;
       var clickable = !!r.dir;
       html += '<tr' + (clickable ? ' class="disk-row" style="cursor:pointer;" onclick="window.__diskEnter(this)" data-path="' + window.__escHtml(r.path || '') + '"' : ' style="cursor:default;"') + '>'
-        + '<td style="padding:7px 12px;white-space:nowrap;">' + (r.dir ? '📁' : '📄') + '</td>'
-        + '<td style="padding:7px 4px;word-break:break-all;">'
+        + '<td class="disk-icon">' + (r.dir ? '📁' : '📄') + '</td>'
+        + '<td class="disk-name">'
         +   '<span' + (clickable ? ' style="color:var(--brand);font-weight:600;"' : '') + '>' + window.__escHtml(r.name || '') + '</span>'
         +   (r.note ? '<div style="font-size:11px;color:var(--text-3);">' + window.__escHtml(r.note) + '</div>' : '')
         + '</td>'
-        + '<td style="padding:7px 8px;width:26%;">'
+        + '<td class="disk-bar">'
         +   '<div style="height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden;">'
         +     '<div style="height:100%;width:' + barW + '%;background:' + (r.dir ? 'var(--brand)' : 'var(--text-3)') + ';"></div>'
         +   '</div>'
         + '</td>'
-        + '<td style="padding:7px 12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;"><b>' + _diskFmt(r.bytes) + '</b></td>'
-        + '<td style="padding:7px 12px;text-align:right;white-space:nowrap;color:var(--text-3);font-variant-numeric:tabular-nums;">' + (r.pct || 0) + '%</td>'
+        + '<td class="disk-size"><b>' + _diskFmt(r.bytes) + '</b></td>'
+        + '<td class="disk-pct">' + (r.pct || 0) + '%</td>'
         + '</tr>';
     });
     if (d.truncated > 0) {
