@@ -1,0 +1,306 @@
+# -*- coding: utf-8 -*-
+"""多后端单元测试：索引/下载队列/切换状态机/别名映射（fake client）。"""
+import os
+import sys
+import asyncio
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("TG_DATA_DIR", tempfile.mkdtemp(prefix="tgb-test-"))
+
+from core.kurigram_backend import (  # noqa: E402
+    KurigramBackend, KurigramIndex, file_row_to_rec, message_to_file_rec)
+
+
+def fake_message(mid=10, chat_id=-100123, uid="kuid1", name="a.mp4",
+                 size=1000, text="", caption=""):
+    media = SimpleNamespace(
+        file_unique_id=uid, file_id="fid-" + uid, file_name=name,
+        file_size=size, mime_type="video/mp4", duration=60,
+        width=640, height=360,
+        thumbs=[SimpleNamespace(file_unique_id="thumb-" + uid,
+                                file_id="tfid-" + uid)])
+    return SimpleNamespace(
+        id=mid, chat=SimpleNamespace(id=chat_id, title="频道",
+                                     type=SimpleNamespace(name="CHANNEL"),
+                                     username="chan"),
+        date=datetime(2026, 12, 22, tzinfo=timezone.utc),
+        video=media, photo=None, document=None, audio=None, animation=None,
+        voice=None, video_note=None, sticker=None,
+        text=text, caption=caption, media_group_id=None,
+        forward_date=None, reply_to_message_id=None)
+
+
+class FakeClient:
+    def __init__(self, session_name, workdir):
+        self.session_name = session_name
+        self.started = False
+        self.messages = [fake_message(10), fake_message(9, uid="kuid2",
+                                                         name="b.mp4")]
+        self.sent = []
+
+    async def start(self):
+        self.started = True
+
+    async def stop(self):
+        self.started = False
+
+    async def disconnect(self):
+        self.started = False
+
+    async def initialize(self):
+        pass
+
+    async def get_me(self):
+        return SimpleNamespace(id=777, first_name="Test", last_name="",
+                               username="tester", phone_number="+86000")
+
+    async def get_dialogs(self):
+        yield SimpleNamespace(chat=SimpleNamespace(
+            id=-100123, title="频道", type=SimpleNamespace(name="CHANNEL"),
+            username="chan", first_name=""))
+
+    async def get_chat_history(self, chat_id, limit=0, offset_id=0):
+        for m in self.messages:
+            if offset_id and m.id >= offset_id:
+                continue
+            yield m
+
+    async def get_messages(self, chat_id, message_id):
+        for m in self.messages:
+            if m.id == message_id:
+                return m
+        return None
+
+    async def get_media_group(self, chat_id, message_id):
+        return [m for m in self.messages if m.id == message_id]
+
+    async def download_media(self, file_id, file_name="downloads/",
+                             in_memory=False, progress=None):
+        if in_memory:
+            import io
+            return io.BytesIO(b"\xff\xd8jpeg")
+        os.makedirs(os.path.dirname(file_name), exist_ok=True)
+        with open(file_name, "wb") as f:
+            f.write(b"x" * 1000)
+        if progress:
+            progress(500, 1000)
+            progress(1000, 1000)
+        return file_name
+
+    async def send_message(self, chat_id, text):
+        self.sent.append((chat_id, text))
+        return SimpleNamespace(id=99)
+
+    async def search_messages(self, chat_id, query="", limit=0, offset_id=0):
+        yield fake_message(8, uid="kuid3", text="看 https://t.me/chan/10")
+
+    async def connect(self):
+        self.started = True
+
+    async def send_code(self, phone):
+        return SimpleNamespace(phone_code_hash="hash123")
+
+    async def sign_in(self, phone, phone_code_hash, code):
+        assert code == "12345"
+        return await self.get_me()
+
+    async def check_password(self, password):
+        return await self.get_me()
+
+
+def make_backend(tmp):
+    os.makedirs(os.path.join(tmp, "backend-kurigram", "sessions"),
+                exist_ok=True)
+    with open(os.path.join(tmp, "backend-kurigram", "sessions",
+                           "account-1.session"), "wb") as f:
+        f.write(b"fake")
+    return KurigramBackend(
+        root_dir=os.path.join(tmp, "backend-kurigram"),
+        client_factory=lambda name, workdir: FakeClient(name, workdir),
+        download_root=os.path.join(tmp, "account"),
+        event_publisher=lambda *a: asyncio.sleep(0))
+
+
+class IndexTest(unittest.TestCase):
+    def test_upsert_and_query(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = KurigramIndex(os.path.join(tmp, "index.db"))
+            rec = message_to_file_rec(777, fake_message())
+            row_id = idx.upsert_file(rec)
+            self.assertGreater(row_id, 0)
+            # 重复 upsert 不覆盖下载态
+            idx.set_download_state(row_id, "completed", local_path="/tmp/a.mp4")
+            idx.upsert_file(rec)
+            row = idx.get_file(row_id)
+            self.assertEqual(row["download_status"], "completed")
+            self.assertEqual(file_row_to_rec(row)["uniqueId"], "kuid1")
+            self.assertEqual(len(idx.list_files(777, -100123)), 1)
+            self.assertEqual(len(idx.search_files("a.mp4")), 1)
+            idx.close()
+
+    def test_alias_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = KurigramIndex(os.path.join(tmp, "index.db"))
+            row_id = idx.upsert_file(message_to_file_rec(777, fake_message()))
+            idx.put_alias("kuid1", "tdlib-uid-1", chat_id=-100123,
+                          message_id=10, file_name="a.mp4", size=1000,
+                          source="chat_message")
+            self.assertEqual(idx.find_file(unique_id="tdlib-uid-1")["id"],
+                             row_id)
+            self.assertEqual(
+                idx.alias_for_kurigram("kuid1")["tdlib_uid"], "tdlib-uid-1")
+            idx.close()
+
+
+class BackendFlowTest(unittest.IsolatedAsyncioTestCase):
+    async def test_full_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            be = make_backend(tmp)
+            await be.start()
+            accounts = await be.list_telegrams()
+            self.assertEqual(accounts[0]["id"], 777)
+            self.assertTrue(accounts[0]["authorized"])
+            chats = await be.list_chats(777)
+            self.assertEqual(chats[0]["chatId"], -100123)
+            files = await be.list_files(777, -100123)
+            self.assertEqual(len(files), 2)
+            self.assertEqual(files[0]["uniqueId"], "kuid1")
+            # 下载
+            res = await be.start_download(777, {
+                "chatId": -100123, "messageId": 10,
+                "fileId": files[0]["fileId"]})
+            self.assertTrue(res["ok"])
+            await asyncio.sleep(0.2)
+            row = be.index.get_file(files[0]["fileId"])
+            self.assertEqual(row["download_status"], "completed")
+            self.assertTrue(os.path.exists(row["local_path"]))
+            self.assertEqual(await be.active_download_count(), 0)
+            # 缩略图
+            content, ctype = await be.fetch_file_bytes(777, "thumb-kuid1")
+            self.assertEqual(ctype, "image/jpeg")
+            self.assertTrue(content)
+            # 具名方法形状
+            hist = await be.get_chat_history(-100123, limit=10)
+            self.assertEqual(hist["messages"][0]["content"]["video"]
+                             ["video"]["remote"]["uniqueId"], "kuid1")
+            search = await be.search_chat_messages(-100123, query="t.me")
+            self.assertEqual(len(search["messages"]), 1)
+            # 设置本地存储
+            await be.create_setting({"autoDownloadLimit": "3"})
+            settings = await be.get_setting("autoDownloadLimit,uniqueOnly")
+            self.assertEqual(settings["autoDownloadLimit"], "3")
+            self.assertEqual(be._auto_download_limit(), 3)
+            # 删除
+            await be.remove_file(777, {"fileId": files[0]["fileId"]})
+            self.assertFalse(os.path.exists(row["local_path"]))
+            await be.close()
+
+    async def test_wizard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            be = KurigramBackend(
+                root_dir=os.path.join(tmp, "backend-kurigram"),
+                client_factory=lambda n, w: FakeClient(n, w),
+                download_root=os.path.join(tmp, "account"),
+                event_publisher=lambda *a: asyncio.sleep(0))
+            r1 = await be.wizard_send_code("+8613800000000")
+            self.assertEqual(r1["state"], "WAIT_CODE")
+            r2 = await be.wizard_sign_in("12345")
+            self.assertTrue(r2["done"])
+            self.assertIn(777, be._clients)
+            await be.close()
+
+    async def test_admin_auth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            be = KurigramBackend(
+                root_dir=os.path.join(tmp, "backend-kurigram"),
+                client_factory=lambda n, w: FakeClient(n, w),
+                download_root=os.path.join(tmp, "account"),
+                event_publisher=lambda *a: asyncio.sleep(0))
+            status = await be.bootstrap_status()
+            if status["required"]:
+                await be.auth_bootstrap("", "admin", "password123456")
+            res = await be.auth_login(be.username or "admin",
+                                      "password123456") \
+                if status["required"] else {"ok": True}
+            self.assertTrue(res["ok"])
+
+
+class SwitchStateMachineTest(unittest.IsolatedAsyncioTestCase):
+    async def test_switch_and_rollback(self):
+        import core.backend as backend_mod
+
+        class FakeImpl:
+            def __init__(self, name, fail_start=False, active=0):
+                self.name = name
+                self.fail_start = fail_start
+                self.active = active
+                self.closed = False
+
+            async def start(self):
+                if self.fail_start:
+                    raise RuntimeError("start boom")
+
+            async def close(self):
+                self.closed = True
+
+            async def ping(self, ttl=0):
+                return True, ""
+
+            async def active_download_count(self):
+                return self.active
+
+            def backend_status(self):
+                return {"backend": self.name}
+
+        made = {}
+
+        def fake_make(name):
+            impl = FakeImpl(name, fail_start=(name == "kurigram"
+                                              and made.get("fail")))
+            made[name] = impl
+            return impl
+
+        orig_make = backend_mod._make_backend_impl
+        orig_save = backend_mod._save_backend_choice
+        backend_mod._make_backend_impl = fake_make
+        backend_mod._save_backend_choice = lambda name: made.__setitem__(
+            "saved", name)
+        try:
+            facade = backend_mod.BackendFacade.__new__(
+                backend_mod.BackendFacade)
+            facade._impl = FakeImpl("tdlib", active=2)
+            facade._switching = False
+            facade._switch_lock = asyncio.Lock()
+            facade._last_switch = {}
+            # 有活跃下载且未确认 → 拦下
+            r = await facade.switch_to("kurigram")
+            self.assertTrue(r["needConfirm"])
+            self.assertEqual(facade.name, "tdlib")
+            # 确认后切换成功并落盘
+            r = await facade.switch_to("kurigram", force=True)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(facade.name, "kurigram")
+            self.assertEqual(made["saved"], "kurigram")
+            # 切回 tdlib 时新后端启动失败 → 回滚到 kurigram
+            made["fail"] = False
+            orig_fake_make = fake_make
+
+            def failing_make(name):
+                if name == "tdlib":
+                    return FakeImpl(name, fail_start=True)
+                return orig_fake_make(name)
+            backend_mod._make_backend_impl = failing_make
+            r = await facade.switch_to("tdlib", force=True)
+            self.assertFalse(r["ok"])
+            self.assertEqual(facade.name, "kurigram")
+        finally:
+            backend_mod._make_backend_impl = orig_make
+            backend_mod._save_backend_choice = orig_save
+
+
+if __name__ == "__main__":
+    unittest.main()

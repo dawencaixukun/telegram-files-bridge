@@ -44,6 +44,25 @@ async def telegram_api_call(method: str, params: Optional[Dict[str, Any]],
 class BackendClient:
     """封装对真实后端的所有 HTTP 调用，自动处理鉴权头与缓存。"""
 
+    name = "tdlib"
+
+    async def start(self) -> None:
+        """TDLib 后端是外部容器，无进程内启动动作。"""
+        return None
+
+    def backend_status(self) -> Dict[str, Any]:
+        return {"backend": self.name, "apiUrl": TG_API_URL}
+
+    async def active_download_count(self) -> int:
+        try:
+            raw = await self.list_all_files_page_info(force=True)
+            files = self.unwrap_files(raw)
+            return sum(1 for f in files if isinstance(f, dict) and
+                       str(f.get("downloadStatus") or "").lower()
+                       in ("downloading", "paused"))
+        except Exception:
+            return 0
+
     def __init__(self, base_url: str, ttl: float = CACHE_TTL):
         # trust_env=False：后端是 http://127.0.0.1:8123/api 的回环地址，
         # 绝不能被环境变量里的 ALL_PROXY 劫走（本机 .bashrc 的 clashctl
@@ -645,41 +664,29 @@ class BackendClient:
 # 长期保留：胜在稳定，只是小内存机器带不动；单活下未选中不运行。
 TdlibBackend = BackendClient
 
-
-def _make_backend() -> BackendClient:
-    """按 TG_BACKEND 选一个后端实例（单活：只实例化选中的那个）。
-
-    kurigram 后端尚未就绪时明确报错，绝不静默回退到 tdlib ——
-    静默回退会让用户以为在跑省内存后端，实际 Java 容器还在吃内存。
-    """
-    if TG_BACKEND == "tdlib":
-        return TdlibBackend(TG_API_URL)
-    if TG_BACKEND == "kurigram":
-        raise RuntimeError(
-            "TG_BACKEND=kurigram 尚未就绪：Kurigram 后端还在实现中"
-            "（见 docs/plan-multi-backend-kurigram-tdlib.md），"
-            "请先用 TG_BACKEND=tdlib，或用 scripts/kurigram_poc.py 做 PoC 验证。"
-        )
-    raise ValueError(
-        f"未知 TG_BACKEND={TG_BACKEND!r}，只支持 tdlib / kurigram")
+_BACKEND_SELECTION_FILE = os.path.join(APP_ROOT_DIR, ".backend_selection.json")
+_TDLIB_CONTAINER = os.environ.get("TG_TDLIB_CONTAINER", "tg-files-api")
 
 
-BACKEND = _make_backend()
-
-
-
-def _save_backend_credentials(username: str, password: str) -> None:
+def _persisted_backend_choice() -> Optional[str]:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"username": username, "password": password}).encode("utf-8")
-        fd = os.open(_CREDS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        log.info("后端凭据已持久化（.backend_creds, 0600）")
-    except Exception as e:  # noqa: BLE001
-        log.warning("后端凭据持久化失败: %s", e)
+        with open(_BACKEND_SELECTION_FILE, "rb") as f:
+            data = json.loads(f.read().decode("utf-8"))
+        choice = str(data.get("backend") or "").strip().lower()
+        return choice if choice in ("tdlib", "kurigram") else None
+    except Exception:
+        return None
+
+
+def _save_backend_choice(name: str) -> None:
+    os.makedirs(APP_ROOT_DIR, exist_ok=True)
+    fd = os.open(_BACKEND_SELECTION_FILE,
+                 os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(
+            {"backend": name, "updated_at": time.time()}).encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def _read_backend_credentials() -> Optional[tuple]:
@@ -695,6 +702,233 @@ def _read_backend_credentials() -> Optional[tuple]:
     except Exception as e:  # noqa: BLE001
         log.warning("后端凭据读取失败: %s", e)
     return None
+
+
+def _make_backend_impl(name: str) -> Any:
+    """实例化一个后端实现（只实例化选中的那个，单活）。"""
+    if name == "tdlib":
+        impl = TdlibBackend(TG_API_URL)
+        creds = _read_backend_credentials()
+        if creds:
+            impl.set_credentials(creds[0], creds[1])
+        return impl
+    if name == "kurigram":
+        from core.kurigram_backend import KurigramBackend  # 懒加载
+        return KurigramBackend()
+    raise ValueError(f"未知后端 {name!r}，只支持 tdlib / kurigram")
+
+
+class BackendSwitchingError(RuntimeError):
+    """后端切换进行中，业务调用暂时拒绝（明确状态，不静默排队）。"""
+
+
+class BackendFacade:
+    """BACKEND 门面单例：业务层调用不变，切换时只换内芯。
+
+    单活保证：任意时刻只有一个实现实例存活；switch_to 先关旧、
+    再启新、健康检查通过才落盘选择，失败自动回滚旧后端。
+    不做自动故障切换：后端挂了明确报错。
+    """
+
+    def __init__(self, initial: str):
+        if initial not in ("tdlib", "kurigram"):
+            raise ValueError(
+                f"未知 TG_BACKEND={initial!r}，只支持 tdlib / kurigram")
+        self._impl = _make_backend_impl(initial)
+        self._switching = False
+        self._switch_lock = asyncio.Lock()
+        self._last_switch: Dict[str, Any] = {}
+
+    @property
+    def name(self) -> str:
+        return str(getattr(self._impl, "name", "tdlib"))
+
+    @property
+    def switching(self) -> bool:
+        return self._switching
+
+    def __getattr__(self, item: str) -> Any:
+        if item.startswith("_"):
+            raise AttributeError(item)
+        if self._switching and item not in (
+                "backend_status", "ping", "name", "switching"):
+            raise BackendSwitchingError("后端切换中，请稍后再试")
+        return getattr(self._impl, item)
+
+    async def start(self) -> None:
+        start = getattr(self._impl, "start", None)
+        if start is not None:
+            await start()
+
+    async def close(self) -> None:
+        await self._impl.close()
+
+    def backend_status(self) -> Dict[str, Any]:
+        status: Dict[str, Any] = {}
+        impl_status = getattr(self._impl, "backend_status", None)
+        if impl_status is not None:
+            try:
+                status = dict(impl_status() or {})
+            except Exception:
+                status = {}
+        status.update({
+            "backend": self.name,
+            "switching": self._switching,
+            "available": ["tdlib", "kurigram"],
+            "lastSwitch": self._last_switch,
+        })
+        return status
+
+    async def _docker_container(self, action: str) -> tuple:
+        """docker stop/start tg-files-api；无 docker/无权限返回 (False, 原因)。"""
+        import shutil
+        docker = shutil.which("docker")
+        if not docker:
+            return False, "未找到 docker 命令"
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                docker, action, _TDLIB_CONTAINER,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE)
+            _out, err = await asyncio.wait_for(proc.communicate(), 60)
+            if proc.returncode == 0:
+                return True, ""
+            return False, (err or b"").decode("utf-8", "replace").strip()[:200]
+        except Exception as e:  # noqa: BLE001
+            return False, str(e)
+
+    async def switch_to(self, target: str, force: bool = False) -> Dict[str, Any]:
+        """单活切换：查活跃下载 → 关旧 → 启新 → 健康检查 → 落盘。
+
+        失败自动回滚旧后端（重新实例化+启动，tdlib 时尝试 docker start）。
+        force=True 表示用户已确认带着活跃下载切换（任务状态各自落盘，
+        切回来可恢复）。
+        """
+        target = str(target or "").strip().lower()
+        if target not in ("tdlib", "kurigram"):
+            return {"ok": False, "message": f"未知后端 {target!r}"}
+        if target == self.name and not self._switching:
+            return {"ok": True, "backend": target, "message": "已是当前后端"}
+        async with self._switch_lock:
+            if target == self.name:
+                return {"ok": True, "backend": target,
+                        "message": "已是当前后端"}
+            old_name = self.name
+            active = 0
+            counter = getattr(self._impl, "active_download_count", None)
+            if counter is not None:
+                try:
+                    active = int(await counter())
+                except Exception:
+                    active = 0
+            if active and not force:
+                return {"ok": False, "needConfirm": True,
+                        "activeDownloads": active,
+                        "message": f"当前后端有 {active} 个活跃下载任务，"
+                                   "确认后切换（任务状态保留，切回可恢复）"}
+            self._switching = True
+            warnings: List[str] = []
+            try:
+                # 1) 优雅关旧
+                try:
+                    await self._impl.close()
+                except Exception as e:  # noqa: BLE001
+                    warnings.append(f"关闭旧后端时出错: {e}")
+                if old_name == "tdlib":
+                    ok, why = await self._docker_container("stop")
+                    if ok:
+                        log.info("已停止 tg-files-api 容器（单活切换）")
+                    else:
+                        warnings.append(
+                            "未能自动停止 tg-files-api 容器（%s），"
+                            "请手动 docker stop %s 以释放内存"
+                            % (why, _TDLIB_CONTAINER))
+                # 2) 启新
+                if target == "tdlib":
+                    ok, why = await self._docker_container("start")
+                    if not ok:
+                        warnings.append(
+                            "未能自动启动 tg-files-api 容器（%s），"
+                            "若容器未运行请手动 docker start %s"
+                            % (why, _TDLIB_CONTAINER))
+                new_impl = _make_backend_impl(target)
+                start = getattr(new_impl, "start", None)
+                if start is not None:
+                    await start()
+                # 3) 健康检查：kurigram 未登录/未配凭据也算启动成功
+                #    （用户还要去登录页/设置页完成配置），只认异常为失败；
+                #    tdlib 必须 ping 通才算成功。
+                if target == "tdlib":
+                    ok = False
+                    for _ in range(15):
+                        ok, _msg = await new_impl.ping(ttl=0)
+                        if ok:
+                            break
+                        await asyncio.sleep(2)
+                    if not ok:
+                        raise RuntimeError(
+                            "TDLib 后端健康检查未通过（容器可能未启动）")
+                # 4) 落盘选择，换内芯
+                self._impl = new_impl
+                _save_backend_choice(target)
+                self._last_switch = {"from": old_name, "to": target,
+                                     "at": time.time(), "ok": True}
+                if target == "kurigram":
+                    builder = getattr(new_impl, "build_aliases_from_ledger",
+                                      None)
+                    if builder is not None:
+                        try:
+                            builder()
+                        except Exception as e:  # noqa: BLE001
+                            warnings.append(f"别名映射构建失败: {e}")
+                log.info("后端已切换: %s -> %s", old_name, target)
+                return {"ok": True, "backend": target, "from": old_name,
+                        "warnings": warnings,
+                        "message": f"已切换到 {target} 后端"}
+            except Exception as e:  # noqa: BLE001
+                log.error("后端切换 %s->%s 失败，回滚: %s", old_name, target, e)
+                # 回滚：重新拉起旧后端
+                try:
+                    if old_name == "tdlib":
+                        await self._docker_container("start")
+                    old_impl = _make_backend_impl(old_name)
+                    start = getattr(old_impl, "start", None)
+                    if start is not None:
+                        await start()
+                    self._impl = old_impl
+                    self._last_switch = {"from": old_name, "to": target,
+                                         "at": time.time(), "ok": False,
+                                         "error": str(e)}
+                    return {"ok": False, "backend": old_name,
+                            "message": f"切换失败已回滚到 {old_name}: {e}",
+                            "warnings": warnings}
+                except Exception as e2:  # noqa: BLE001
+                    self._last_switch = {"from": old_name, "to": target,
+                                         "at": time.time(), "ok": False,
+                                         "error": str(e)}
+                    return {"ok": False, "backend": self.name,
+                            "message": f"切换失败且回滚失败: {e}; 回滚错误: {e2}",
+                            "warnings": warnings}
+            finally:
+                self._switching = False
+
+
+# 初始后端：设置页落盘选择优先，环境变量 TG_BACKEND 作初始默认值
+BACKEND = BackendFacade(_persisted_backend_choice() or TG_BACKEND)
+
+
+def _save_backend_credentials(username: str, password: str) -> None:
+    try:
+        os.makedirs(APP_ROOT_DIR, exist_ok=True)
+        payload = json.dumps({"username": username, "password": password}).encode("utf-8")
+        fd = os.open(_CREDS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, payload)
+        finally:
+            os.close(fd)
+        log.info("后端凭据已持久化（.backend_creds, 0600）")
+    except Exception as e:  # noqa: BLE001
+        log.warning("后端凭据持久化失败: %s", e)
 
 
 def new_backend_session() -> "BackendClient":
@@ -861,16 +1095,32 @@ async def _ws_reconnect_loop(telegram_id: Any) -> None:
 
 
 async def ws_relay_loop():
+    """WS 中继监督者：tdlib 模式连容器 WS；kurigram 模式事件走内部
+    HUB（下载引擎直接 publish），这里只待命，切换回 tdlib 自动恢复。"""
     delay = WS_RECONNECT_DELAY
     while True:
         try:
+            if BACKEND.name != "tdlib" or BACKEND.switching:
+                await asyncio.sleep(2)
+                continue
             tg_ids = await _pick_ws_telegram_ids()
             if not tg_ids:
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
                 continue
             delay = WS_RECONNECT_DELAY
-            await asyncio.gather(*[_ws_reconnect_loop(t) for t in tg_ids])
+            relay = asyncio.ensure_future(
+                asyncio.gather(*[_ws_reconnect_loop(t) for t in tg_ids]))
+            try:
+                while not relay.done():
+                    if BACKEND.name != "tdlib" or BACKEND.switching:
+                        relay.cancel()
+                        break
+                    await asyncio.sleep(2)
+                await relay
+            except asyncio.CancelledError:
+                relay.cancel()
+                raise
         except asyncio.CancelledError:
             log.info("WS 中继停止")
             return

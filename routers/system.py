@@ -154,7 +154,10 @@ async def tg_login_reset():
 
     用途 = 「添加账号」：不使用它时，向导会复用上一次未完成的客户端。
     """
-    await _tg_wizard_close()
+    if BACKEND.name == "kurigram":
+        await BACKEND.wizard_reset()
+    else:
+        await _tg_wizard_close()
     return {"ok": True}
 
 
@@ -173,6 +176,12 @@ async def tg_login_step1(request: Request):
         # 「添加账号」：先丢弃上一次的向导会话，确保建新客户端而不是复用旧号
         await _tg_wizard_close()
     full_phone = phone if phone.startswith("+") else f"{country}{phone}"
+    if BACKEND.name == "kurigram":
+        try:
+            return await BACKEND.wizard_send_code(full_phone)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Kurigram TG step1 失败: %s", e)
+            return {"ok": False, "message": _tg_err_public(e)}
     try:
         created = await _tg_ensure_client()
         telegram_id = created.get("id")
@@ -213,6 +222,12 @@ async def tg_login_step2(request: Request):
     code = str((body or {}).get("code", "")).strip()
     if not code:
         return {"ok": False, "message": "请输入验证码"}
+    if BACKEND.name == "kurigram":
+        try:
+            return await BACKEND.wizard_sign_in(code)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Kurigram TG step2 失败: %s", e)
+            return {"ok": False, "message": _tg_err_public(e)}
     try:
         created = await _tg_ensure_client()
         telegram_id = created.get("id")
@@ -239,6 +254,12 @@ async def tg_login_step2(request: Request):
 @router.post("/tg-login/step3")
 async def tg_login_step3(request: Request):
     """步骤3：两步验证密码 → CheckAuthenticationPassword → 等 READY。"""
+    if BACKEND.name == "kurigram":
+        try:
+            return await BACKEND.wizard_check_password(password)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Kurigram TG step3 失败: %s", e)
+            return {"ok": False, "message": _tg_err_public(e)}
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
@@ -397,6 +418,85 @@ async def openlist_relogin_reset():
         "message": "已恢复自动重登，且登录验证通过" if ok else
                    ("已恢复自动重登，但登录仍失败：" + str(st.get("message") or "未知原因")),
     }
+
+
+@router.get("/api/backend/status")
+async def backend_status():
+    """当前后端与切换状态（设置页后端卡片）。"""
+    try:
+        status = BACKEND.backend_status()
+        ok, msg = await BACKEND.ping()
+        status["healthy"] = bool(ok)
+        status["healthMessage"] = msg
+        return {"ok": True, **status}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "backend": BACKEND.name,
+                "message": _tg_err_public(e)}
+
+
+@router.post("/api/backend/switch")
+async def backend_switch(request: Request):
+    """单活切换后端：关旧启新、健康检查、落盘、失败回滚（见门面）。"""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    target = str((body or {}).get("backend") or "").strip().lower()
+    force = bool((body or {}).get("force"))
+    if target not in ("tdlib", "kurigram"):
+        return {"ok": False, "message": "未知后端，只支持 tdlib / kurigram"}
+    result = await BACKEND.switch_to(target, force=force)
+    if result.get("ok"):
+        _tasks_cache_invalidate()
+        try:
+            BACKEND.invalidate_cache()
+        except Exception:
+            pass
+    return result
+
+
+@router.post("/api/backend/kurigram/credentials")
+async def backend_kurigram_credentials(request: Request):
+    """保存 Kurigram 的 api_id/api_hash 到本地 600 配置（不回显 hash）。"""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    api_id = (body or {}).get("apiId")
+    api_hash = str((body or {}).get("apiHash") or "").strip()
+    try:
+        api_id = int(api_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "message": "api_id 必须是数字"}
+    if not api_hash:
+        return {"ok": False, "message": "请填写 api_hash"}
+    # 不管当前是不是 kurigram 模式都允许预先填写：切过去前先配好
+    from core.kurigram_backend import KurigramBackend
+    if BACKEND.name == "kurigram":
+        BACKEND.save_api_credentials(api_id, api_hash)
+    else:
+        KurigramBackend().save_api_credentials(api_id, api_hash)
+    return {"ok": True, "message": "api_id/api_hash 已保存到本地配置"}
+
+
+@router.post("/api/backend/kurigram/backfill")
+async def backend_kurigram_backfill(request: Request):
+    """手动触发 Kurigram 历史回填（full=全量；pause/resume 控制）。"""
+    if BACKEND.name != "kurigram":
+        return {"ok": False, "message": "当前不是 Kurigram 后端"}
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    action = str((body or {}).get("action") or "start")
+    if action == "pause":
+        return BACKEND.pause_backfill()
+    if action == "resume":
+        return BACKEND.resume_backfill()
+    return await BACKEND.start_backfill(
+        full=bool((body or {}).get("full", True)),
+        telegram_id=(body or {}).get("telegramId"),
+        chat_id=(body or {}).get("chatId"))
 
 
 @router.get("/settings", response_class=HTMLResponse)
