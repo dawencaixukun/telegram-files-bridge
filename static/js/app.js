@@ -1634,6 +1634,23 @@ window.__csrfToken = csrfToken;
         });
     });
   };
+  function pauseResume(kind) {
+    return function (a, b) {
+      var args = resolveTaskArgs(a, b);
+      var meta = metaFromEl(args.el) || (args.id != null ? { uniqueId: String(args.id) } : null);
+      if (!meta || !meta.uniqueId) { window.__toast('该记录缺少 uniqueId，无法操作', 'error'); return; }
+      withBtn(args.el, function () {
+        return postJSON('/task/' + kind, { uniqueId: String(meta.uniqueId) })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            if (d && d.ok) { window.__toast(d.message || '已生效', 'success'); setTimeout(refreshTasksTableInPlace, 600); }
+            else window.__toast('操作失败', 'error', (d && d.message) || '后端返回错误');
+            return null;
+          }).catch(function () { window.__toast('操作失败', 'error', '网络错误'); return null; });
+      });
+    };
+  }
+  window.__pauseTask = pauseResume('pause');
+  window.__resumeTask = pauseResume('resume');
   window.__cancelTask = function (a, b) {
     var args = resolveTaskArgs(a, b);
     var meta = metaFromEl(args.el) || (args.id != null ? { uniqueId: String(args.id), telegramId: null } : null);

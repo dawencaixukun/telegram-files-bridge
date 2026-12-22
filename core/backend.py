@@ -511,6 +511,16 @@ class BackendClient:
         data = await self._request("POST", f"/{tg}/file/remove", json=payload)
         return data if isinstance(data, dict) else {}
 
+    async def pause_download(self, telegram_id: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return {"ok": False, "message": "TDLib 后端不支持暂停下载，请切到 Kurigram 后端"}
+
+    async def resume_download(self, telegram_id: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return {"ok": False, "message": "TDLib 后端不支持继续下载，请切到 Kurigram 后端"}
+
+    async def upload_to_saved(self, telegram_id: Any, file_path: str,
+                              filename: str = "", progress: Any = None) -> Dict[str, Any]:
+        return {"ok": False, "message": "TDLib 后端不支持上传到收藏，请切到 Kurigram 后端"}
+
     async def auth_password(self, old_password: str, new_password: str) -> Dict[str, Any]:
         body = {"currentPassword": old_password, "newPassword": new_password}
         async with self._login_lock:
