@@ -1334,6 +1334,10 @@ class KurigramBackend:
                                           downloaded_size=0, local_path=dest)
             await self._publish_task({**row, "local_path": dest}, "download", 0)
             last_pct = [-1]
+            # Kurigram/Pyrogram 的 progress 回调跑在 Handler 线程，
+            # 该线程没有当前 event loop（Python 3.13 get_event_loop
+            # 直接抛错）。先在主 loop 里捕获 loop，回调里跨线程调度。
+            loop = asyncio.get_running_loop()
 
             def _progress(current: int, total: int) -> None:
                 pct = int(current * 100 / total) if total else 0
@@ -1343,9 +1347,9 @@ class KurigramBackend:
                         row_id, progress=pct, downloaded_size=int(current))
                     self.index.set_download_state(
                         row_id, "downloading", downloaded_size=int(current))
-                    asyncio.get_event_loop().create_task(
+                    asyncio.run_coroutine_threadsafe(
                         self._publish_task({**row, "local_path": dest},
-                                           "download", pct))
+                                           "download", pct), loop)
 
             try:
                 result = await client.download_media(
