@@ -17,6 +17,7 @@ from core.config import (
     APP_ROOT_DIR, OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _DOWNLOADED_REGISTRY_FILE, _mask_token, _same_file_name, _keyword_dirs_clean
 )
 from core.logging import log
+from core import paths
 
 # ---------------------------------------------------------------------
 # 1. 登录与风控状态
@@ -69,7 +70,7 @@ _QUICK_ARCHIVE_REGISTRY: Dict[str, Dict[str, Any]] = {}
 _DOWNLOADED_REGISTRY: Dict[str, Dict[str, Any]] = {}
 _DOWNLOADED_REGISTRY_MAX = 20000
 
-_ARCHIVE_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".archive_config.json")
+_ARCHIVE_CONFIG_FILE = paths.state(".archive_config.json")
 _ARCHIVE_CONFIG: Dict[str, Any] = {
     "autoArchive": True,
     "defaultDir": "",
@@ -101,7 +102,7 @@ _ARCHIVE_CONFIG: Dict[str, Any] = {
 }
 
 _RETRIEVE_JOBS: Dict[str, Dict[str, Any]] = {}
-_RETRIEVE_FILE = os.path.join(APP_ROOT_DIR, ".retrieve_jobs.json")
+_RETRIEVE_FILE = paths.state(".retrieve_jobs.json")
 _RETRIEVE_JOBS_MAX = 500
 
 # ---------------------------------------------------------------------
@@ -113,7 +114,7 @@ _SUB_RULES: Dict[str, Dict[str, Any]] = {}
 # ---------------------------------------------------------------------
 # 5. 通知配置
 # ---------------------------------------------------------------------
-_NOTIFY_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".notify_config.json")
+_NOTIFY_CONFIG_FILE = paths.state(".notify_config.json")
 _NOTIFY_CONFIG: Dict[str, Any] = {
     "enabled": False,
     "channel": "both",  # "bot", "saved_messages", "both"
@@ -314,7 +315,7 @@ def _reset_flood_wait(account: str = "default") -> None:
 # 按「上传下载对等」记账规则，同时计入累计下载与累计上传两张 KPI
 # （VPS 视角：网盘 → VPS 是下载，VPS → 浏览器是上传，天然对等）。
 # 持久化到 .stream_stats.json，bridge 重启不清零。
-_STREAM_STATS_FILE = os.path.join(APP_ROOT_DIR, ".stream_stats.json")
+_STREAM_STATS_FILE = paths.state(".stream_stats.json")
 _STREAM_STATS: Dict[str, Any] = {"total_bytes": 0, "updated_at": 0.0}
 
 
@@ -365,9 +366,9 @@ def _stream_stats_load() -> None:
 #      同样计入预算，超预算时直接跳过补图而不是阻塞页面。
 # 配置/预算/队列三者分别落盘（.throttle_config / .throttle_state /
 # .throttle_queue），与 waiting_disk 队列同一套"重启不丢"语义。
-_THROTTLE_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".throttle_config.json")
-_THROTTLE_STATE_FILE = os.path.join(APP_ROOT_DIR, ".throttle_state.json")
-_THROTTLE_QUEUE_FILE = os.path.join(APP_ROOT_DIR, ".throttle_queue.json")
+_THROTTLE_CONFIG_FILE = paths.state(".throttle_config.json")
+_THROTTLE_STATE_FILE = paths.state(".throttle_state.json")
+_THROTTLE_QUEUE_FILE = paths.state(".throttle_queue.json")
 
 # 四档预设。用户拍板：默认用「平衡档」（并发 2~4、间隔 6~25 秒、日预算 200）。
 # budget=0 表示不设上限（「只加随机间隔」档）。
@@ -716,7 +717,7 @@ def _format_waiting_disk_task(w: Dict[str, Any]) -> Dict[str, Any]:
 def _archive_load() -> None:
     """启动时恢复归档日志；仍在 queued/uploading 的标记 failed 可重试。"""
     candidates = [_ARCHIVE_FILE]
-    alt_file = os.path.join(APP_ROOT_DIR, "archive_jobs.json")
+    alt_file = paths.state("archive_jobs.json")
     if alt_file != _ARCHIVE_FILE and os.path.exists(alt_file):
         candidates.append(alt_file)
 
@@ -935,7 +936,7 @@ def _subs_save() -> None:
 # 只存 uniqueId 列表（不存文件对象），并有条数上限 —— 否则上百个会话的
 # 历史消息会把状态文件撑爆。
 # ---------------------------------------------------------------------
-_WATCH_SEEN_FILE = os.path.join(APP_ROOT_DIR, ".watch_seen.json")
+_WATCH_SEEN_FILE = paths.state(".watch_seen.json")
 _WATCH_SEEN: Dict[str, List[str]] = {}
 _WATCH_SEEN_MAX = 500
 
@@ -1061,7 +1062,7 @@ def _openlist_update_base_url(url: str) -> str:
 def _openlist_load() -> None:
     try:
         candidates = [_OPENLIST_FILE]
-        alt_file = os.path.join(APP_ROOT_DIR, "openlist.json")
+        alt_file = paths.secrets("openlist.json")
         if alt_file != _OPENLIST_FILE and os.path.exists(alt_file):
             candidates.append(alt_file)
         for cf in candidates:

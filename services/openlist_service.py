@@ -21,6 +21,7 @@ from core.state import (
     _OPENLIST, _openlist_client, _openlist_upload_client, _openlist_save, _archive_save, _ARCHIVE_CONFIG
 )
 from core.logging import log
+from core import paths
 
 _UPLOAD_CHUNK = 4 << 20  # 4MB 分块
 # 历史值 1MB：流式写盘对每个分块做一次 await asyncio.to_thread(fh.write, chunk)，
@@ -106,7 +107,7 @@ async def _openlist_verify_token(token: str) -> bool:
 #     等人在设置页把密码改对再手动登一次。
 _OPENLIST_RELOGIN_MAX_FAILS = 3
 _OPENLIST_RELOGIN_BACKOFF = (30.0, 120.0)
-_OPENLIST_RELOGIN_STATE_FILE = os.path.join(APP_ROOT_DIR, ".openlist_relogin_state.json")
+_OPENLIST_RELOGIN_STATE_FILE = paths.state(".openlist_relogin_state.json")
 
 _OPENLIST_RELOGIN: Dict[str, Any] = {
     "fails": 0,        # 连续失败次数（成功后清零）
@@ -121,7 +122,7 @@ _OPENLIST_RELOGIN_LOADED = False
 # 「OpenList 坏了」。密码错了和配额用完的恢复动作完全不同 —— 前者要改密码，
 # 后者等重置。前端拿 retryAt 就能直接显示「还有 3 小时 12 分」。
 from core.cooldown import CooldownRegistry as _CooldownRegistry
-_OL_COOLDOWN = _CooldownRegistry(os.path.join(APP_ROOT_DIR, ".openlist_cooldown.json"))
+_OL_COOLDOWN = _CooldownRegistry(paths.state(".openlist_cooldown.json"))
 
 
 def _openlist_relogin_load_once() -> None:

@@ -11,6 +11,7 @@ import posixpath
 import secrets
 from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional
+from core import paths
 
 # ---------------------------------------------------------------------
 # 目录与环境配置
@@ -97,6 +98,8 @@ if "unittest" in _sys.modules:
         os.environ["TG_DATA_DIR"] = _test_data_dir
         APP_ROOT_DIR = _test_data_dir
 
+paths.migrate(APP_ROOT_DIR)
+
 OPENLIST_URL = os.environ.get("OPENLIST_URL", "http://127.0.0.1:5244").rstrip("/")
 
 # ---------------------------------------------------------------------
@@ -109,8 +112,8 @@ CSRF_HEADER = "X-CSRF-Token"
 # /browse（不带参数）都回到这个会话，而不是每次都跳回默认的收藏（用户 m03983）。
 BROWSE_LAST_COOKIE = "tf_browse_last"
 
-_SECRET_FILE = os.path.join(APP_ROOT_DIR, ".bridge_secret")
-_INIT_FLAG_FILE = os.path.join(APP_ROOT_DIR, ".bridge_initialized")
+_SECRET_FILE = paths.secrets(".bridge_secret")
+_INIT_FLAG_FILE = paths.state(".bridge_initialized")
 PORTAL_TTL = 7 * 24 * 3600  # 7 天
 
 # /m/ 是「自带 HMAC 签名的媒体出口」（缩略图/预览/下载），URL 本身即授权，
@@ -187,16 +190,16 @@ _LOG_STORE_LEVELS = ("INFO", "WARN", "ERROR")
 # ---------------------------------------------------------------------
 # 持久化文件与水位参数
 # ---------------------------------------------------------------------
-_CREDS_FILE = os.path.join(APP_ROOT_DIR, ".backend_creds")
+_CREDS_FILE = paths.secrets(".backend_creds")
 
-_WAITING_DISK_FILE = os.path.join(APP_ROOT_DIR, ".waiting_disk.json")
+_WAITING_DISK_FILE = paths.state(".waiting_disk.json")
 # 注意：磁盘水位阈值不在此处定义。真实生效值来自运行时可变配置
 # _ARCHIVE_CONFIG["diskHighWatermarkPercent" / "diskLowWatermarkPercent"]
 # （core/state.py，可在设置页调整并持久化到 .archive_config.json）。
 # 曾在此处放置名为 _DISK_HIGH/LOW_WATERMARK_PERCENT 的常量，但它们从未被引用，
 # 且默认值与真实值不一致，容易让运维误以为改这里能调水位 —— 已移除。
 
-_ARCHIVE_FILE = os.path.join(APP_ROOT_DIR, ".archive_jobs.json")
+_ARCHIVE_FILE = paths.state(".archive_jobs.json")
 # _ARCHIVE_CONFIG_FILE 的真实定义在 core/state.py —— 此处曾重复一份，从未被引用，已移除。
 # 归档任务上限与并发信号量的真实定义在 core/state.py（_ARCHIVE_MAX_JOBS=5000、
 # asyncio.Semaphore(2)），曾在此重复定义 _ARCHIVE_JOBS_MAX=1000 与
@@ -205,8 +208,8 @@ _ARCHIVE_FILE = os.path.join(APP_ROOT_DIR, ".archive_jobs.json")
 # _RETRIEVE_FILE 与 _RETRIEVE_SEMAPHORE_LIMIT 的真实定义分别在 core/state.py 与
 # services/retrieve_service.py；此处曾各重复定义一份且从未被引用，已移除。
 
-_SUBS_FILE = os.path.join(APP_ROOT_DIR, ".subscriptions.json")
-_CUSTOM_NOTES_FILE = os.path.join(APP_ROOT_DIR, ".custom_file_notes.json")
+_SUBS_FILE = paths.state(".subscriptions.json")
+_CUSTOM_NOTES_FILE = paths.state(".custom_file_notes.json")
 _CUSTOM_FILE_NOTES: Dict[str, str] = {}
 
 # 已下载台账（uniqueId → 文件名/大小/本地路径/时间）。
@@ -214,10 +217,10 @@ _CUSTOM_FILE_NOTES: Dict[str, str] = {}
 # 与 data.db 的 downloadStatus/localPath。归档删本地后后端会把记录重置成
 # idle + local_path=null，_ARCHIVE_JOBS 又只保留最近 5000 条，两边都查不到时
 # 同一条链接就能被无限重复下载（用户 m02614）。台账是第三块、也是唯一持久的来源。
-_DOWNLOADED_REGISTRY_FILE = os.path.join(APP_ROOT_DIR, ".downloaded_registry.json")
+_DOWNLOADED_REGISTRY_FILE = paths.state(".downloaded_registry.json")
 
 # _NOTIFY_CONFIG_FILE 的真实定义在 core/state.py —— 已移除重复定义。
-_OPENLIST_FILE = os.path.join(APP_ROOT_DIR, ".openlist_auth")
+_OPENLIST_FILE = paths.secrets(".openlist_auth")
 
 _SESSION_BACKUP_REMOTE_DIR = "/TG-Backups"
 _SESSION_BACKUP_MAX_KEEP = 7
@@ -227,7 +230,7 @@ _SESSION_BACKUP_CONTAINER = os.environ.get("TG_BACKUP_CONTAINER", "tg-files-api"
 # 还原动作默认是否先自动生成一份「还原前回滚快照」
 _SESSION_BACKUP_PRERESTORE = os.environ.get("TG_BACKUP_PRERESTORE", "1") not in ("0", "false", "False")
 
-_FLOOD_WAIT_FILE = os.path.join(APP_ROOT_DIR, ".flood_wait_state.json")
+_FLOOD_WAIT_FILE = paths.state(".flood_wait_state.json")
 
 _PROTECTED_MEDIA_EXTENSIONS = (
     ".py", ".json", ".jsonl", ".db", ".sqlite", ".sh", ".env", ".key",

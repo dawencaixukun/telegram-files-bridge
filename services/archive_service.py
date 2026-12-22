@@ -36,6 +36,7 @@ from services.openlist_service import (
 )
 from services.notification_service import notify_archive_success, notify_archive_failed
 from services.bot_command_service import remember_archive_error as _remember_archive_error
+from core import paths
 
 _ARCHIVE_TASKS: Dict[str, Any] = {}
 _SWEEP_LOCK = asyncio.Lock()
@@ -1894,7 +1895,7 @@ def _account_local_index() -> Dict[str, Any]:
         return cache
     by_name: Dict[str, str] = {}
     by_size: Dict[int, List[str]] = {}
-    root = os.path.join(APP_ROOT_DIR, "account")
+    root = paths.backends("account")
     try:
         accounts = os.listdir(root)
     except Exception:  # noqa: BLE001

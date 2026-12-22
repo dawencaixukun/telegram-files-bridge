@@ -27,6 +27,7 @@ import time
 from typing import Any, Dict, List, Optional, Protocol
 
 from core.config import APP_ROOT_DIR
+from core import paths
 
 log = logging.getLogger("bridge.storage")
 
@@ -35,7 +36,7 @@ __all__ = [
     "OpenListProvider", "get_provider", "providers",
 ]
 
-_INDEX_FILE = os.path.join(APP_ROOT_DIR, "storage_index.json")
+_INDEX_FILE = paths.cache("storage_index.json")
 _INDEX_SAVE_INTERVAL = 5.0   # 秒；索引是热路径，写盘要节流
 
 

@@ -56,7 +56,13 @@ def normalize_chat_id(chat_id: Any) -> str:
 
 def _browse_pin_path() -> str:
     # 每次按当前 APP_ROOT_DIR 解析：测试会切 TG_DATA_DIR，不能模块加载时固化。
-    return os.path.join(_config.APP_ROOT_DIR, _BROWSE_PIN_FILE)
+    from core import paths
+    new = paths.state(_BROWSE_PIN_FILE)
+    old = os.path.join(_config.APP_ROOT_DIR, _BROWSE_PIN_FILE)
+    if not os.path.exists(new) and os.path.isfile(old) \
+            and not os.path.islink(old):
+        paths.migrate(_config.APP_ROOT_DIR)
+    return new
 
 
 def _browse_pins_ensure_loaded() -> None:

@@ -12,6 +12,7 @@ import threading
 import asyncio
 from collections import deque
 from typing import Any, Dict, List, Optional, Set
+from core import paths
 from core.config import (
     APP_ROOT_DIR, _LOG_TIME_FMT, _LOG_STORE_LEVELS, TG_STATE_NAMES,
     _fmt_time, _fmt_size
@@ -118,7 +119,7 @@ class LogStore:
             return self._seq
 
 
-LOG_STORE = LogStore(os.path.join(APP_ROOT_DIR, "logs.jsonl"))
+LOG_STORE = LogStore(paths.logs("logs.jsonl"))
 
 
 class _LogStoreHandler(logging.Handler):

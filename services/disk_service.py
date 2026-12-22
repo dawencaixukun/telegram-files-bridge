@@ -239,7 +239,11 @@ def _disk_known_note(path: str) -> str:
     data_root = os.path.abspath(APP_ROOT_DIR)
     notes = {
         data_root: "应用数据根（任务库 / 归档日志 / TDLib 登录态）",
-        os.path.join(data_root, "account"): "TDLib 账号缓存（db.sqlite + 媒体文件）",
+        os.path.join(data_root, "backends", "account"): "TDLib 账号缓存（db.sqlite + 媒体文件）",
+        os.path.join(data_root, "state"): "状态与台账",
+        os.path.join(data_root, "secrets"): "密钥与令牌",
+        os.path.join(data_root, "cache"): "可再生缓存",
+        os.path.join(data_root, "backends"): "后端数据（TDLib/Kurigram/rqbit）",
         os.path.join(data_root, "downloads"): "本系统下载落地目录",
         os.path.join(data_root, "logs"): "运行日志",
         os.path.join(os.path.dirname(data_root), "session-backups"): "Session 冷备包",

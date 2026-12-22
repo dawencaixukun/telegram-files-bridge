@@ -23,9 +23,10 @@ from typing import Dict, Optional
 
 from core.config import APP_ROOT_DIR
 from core.logging import log
+from core import paths
 
 # 缓存目录放在数据目录下（与 downloads/ 同级），不污染代码目录。
-_LOCAL_THUMB_DIR = os.path.join(APP_ROOT_DIR, ".local_thumbs")
+_LOCAL_THUMB_DIR = paths.cache(".local_thumbs")
 # 缓存条数上限：单张 320px 级 JPEG 约 20~60 KB，800 条约 30 MB 封顶。
 _LOCAL_THUMB_MAX = 800
 _LOCAL_THUMB_TIMEOUT = 30.0

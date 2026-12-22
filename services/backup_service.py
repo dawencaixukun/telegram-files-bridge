@@ -22,6 +22,7 @@ try:
 except ImportError:
     AESGCM = None
 
+from core import paths
 from core.config import (
     APP_ROOT_DIR, _SESSION_BACKUP_REMOTE_DIR, _SESSION_BACKUP_MAX_KEEP,
     _SESSION_BACKUP_CONTAINER, _SESSION_BACKUP_PRERESTORE, _archive_norm_dir
@@ -489,12 +490,12 @@ def _fmt_size(n: int) -> str:
 
 def _session_backup_status_file() -> str:
     """状态文件路径：随当前 APP_ROOT_DIR 动态解析，避免单测/迁移时写错位置。"""
-    return os.path.join(APP_ROOT_DIR, ".session_backup_status.json")
+    return paths.state(".session_backup_status.json")
 
 
 def _session_backup_key_file() -> str:
     """主密钥文件路径：同上动态解析。"""
-    return os.path.join(APP_ROOT_DIR, ".session_backup_key")
+    return paths.secrets(".session_backup_key")
 
 
 def _resolve_local_backup_dir() -> Tuple[str, str]:
@@ -520,7 +521,7 @@ def _resolve_local_backup_dir() -> Tuple[str, str]:
     parent = os.path.join(os.path.dirname(APP_ROOT_DIR), "session-backups")
     if os.path.isdir(parent):
         return parent, "默认（与 app 平级）"
-    return os.path.join(APP_ROOT_DIR, "session-backups"), "默认（数据目录内）"
+    return paths.state("session-backups"), "默认（数据目录内）"
 
 
 def session_backup_local_dir() -> str:

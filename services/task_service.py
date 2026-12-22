@@ -34,6 +34,7 @@ from core.backend import BACKEND
 from services.browse_service import chat_sources
 from services.throttle_service import throttle_plan_submit, throttle_pending_rows
 from core.logging import log, LOG_STORE
+from core import paths
 
 # 后端 downloadStatus 里「算作任务」的状态。历史值只有 4 个，漏掉了 idle ——
 # 而 Java 后端在**归档成功后删除本地文件**时会把 downloadStatus 重置为 'idle'
@@ -109,7 +110,7 @@ def _local_stock_exists(task: Dict[str, Any]) -> bool:
 # FileRecord，只按任务记录聚合就永远读不到它们 —— 页面看不到、下不了、
 # 删不了，只能占着磁盘（用户 m03675）。按磁盘扫描补成同构行。
 # ---------------------------------------------------------------------
-_DOWNLOADS_DIR = os.path.join(APP_ROOT_DIR, "downloads")
+_DOWNLOADS_DIR = paths.downloads()
 _DOWNLOADS_UID_PREFIX = "local:"
 _DOWNLOADS_SCAN_TTL = 5.0
 _DOWNLOADS_SCAN: Dict[str, Any] = {"ts": 0.0, "items": []}
@@ -1033,7 +1034,7 @@ async def _disk_usage_async() -> Dict[str, Any]:
     return await asyncio.to_thread(_disk_usage)
 
 
-_DISK_HISTORY_FILE = os.path.join(APP_ROOT_DIR, ".disk_usage_history.json")
+_DISK_HISTORY_FILE = paths.state(".disk_usage_history.json")
 
 
 def _record_disk_sample(used_gb: float) -> None:

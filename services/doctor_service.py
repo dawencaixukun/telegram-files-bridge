@@ -231,7 +231,8 @@ async def _doctor_probe_local_storage() -> Dict[str, Any]:
     start = time.perf_counter()
     try:
         os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        test_file = os.path.join(APP_ROOT_DIR, ".doctor_probe.tmp")
+        from core import paths
+        test_file = paths.cache(".doctor_probe.tmp")
         with open(test_file, "wb") as f:
             f.write(b"DOCTOR_OK")
         if os.path.exists(test_file):
