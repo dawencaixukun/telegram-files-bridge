@@ -113,13 +113,13 @@
     </div>
     <div style="padding:12px 20px 4px;">
       <p style="font-size:13px;color:var(--text-2);margin:0 0 10px;line-height:1.5;">
-        开关打开 = 在左侧显示，关闭 = 立即从侧栏隐藏（免刷新）。收藏始终显示且置顶，不可隐藏。
+        开关打开 = 在左侧显示并缓存，关闭 = 立即从侧栏隐藏且不缓存（免刷新）。新关注的频道/新会话默认不开启，手动打开才显示。收藏始终显示且置顶，不可隐藏。
       </p>
       <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="btn xs ghost" onclick="window.__browseBulk('filtered', true)">全选（当前筛选）</button>
         <button type="button" class="btn xs ghost" onclick="window.__browseBulk('filtered', false)">取消全选</button>
         <button type="button" class="btn xs danger" onclick="window.__browseClearPins()"
-                title="清空全部已选，侧栏立即恢复显示所有会话">一键清空</button>
+                title="打开全部会话，侧栏立即显示所有会话（之后新会话仍默认关）">全部打开</button>
         <span class="sub" style="font-size:12px;color:var(--text-3);" id="browseManageCount"></span>
       </div>
       <input class="input" type="search" id="browseManageSearch" placeholder="筛选会话…" autocomplete="off"
@@ -257,7 +257,7 @@
     }).then(function (r) { return r.json(); });
   };
 
-  /* 显示全部会话 = 清空置顶收窄，走 /browse/pins/clear 一次完成，
+  /* 显示全部会话 = 把当前全集全部打开，走 /browse/pins/clear 一次完成，
      并无感恢复侧栏（不 reload）。弹窗开着时同步重渲染勾选态。 */
   window.__browseShowAll = function () {
     fetch('/browse/pins/clear', {
@@ -273,7 +273,7 @@
         return;
       }
       if (!d.removed) {
-        if (window.__toast) window.__toast('当前没有隐藏任何会话', 'info');
+        if (window.__toast) window.__toast('全部会话已打开', 'info');
         return;
       }
       window.__BROWSE_MANAGE.hidden = {};
@@ -423,9 +423,9 @@
     ]).then(function (results) {
       var d = results[0];
       if (!d || !d.ok) throw new Error((d && d.message) || '加载失败');
-      // hidden = 被隐藏的会话集合（黑名单）。开关 checked = 显示（不在集合里）。
+      // hidden = 全集里关着的会话集合（白名单模型，新会话默认关）。开关 checked = 已打开。
       var hidden = {};
-      (d.hidden || d.pins || []).forEach(function (c) { hidden[String(c)] = true; });
+      (d.hidden || []).forEach(function (c) { hidden[String(c)] = true; });
       window.__BROWSE_MANAGE.tree = d.tree || [];
       window.__BROWSE_MANAGE.hidden = hidden;
       window.__browseRenderManage();
@@ -536,12 +536,12 @@
     });
   };
 
-  /* 一键清空黑名单：全部被隐藏的会话立即恢复显示（单次清空 + 单次落盘 + 无感）。
+  /* 全部打开：当前全集全部打开恢复显示（单次提交 + 单次落盘 + 无感）。
      不弹确认 —— 操作完全可逆（再关掉即可）。 */
   window.__browseClearPins = function () {
     var n = Object.keys(window.__BROWSE_MANAGE.hidden || {}).length;
     if (!n) {
-      if (window.__toast) window.__toast('当前没有隐藏任何会话', 'info');
+      if (window.__toast) window.__toast('全部会话已打开', 'info');
       return;
     }
     fetch('/browse/pins/clear', {
@@ -564,7 +564,7 @@
         window.__browseRenderManage();
         window.__browseManageCount();
         touched.forEach(function (o) { window.__browseSyncSidebar(o.chat, true, o.title); });
-        if (window.__toast) window.__toast('已取消全部隐藏（' + (d.removed || 0) + ' 个恢复显示）', 'success');
+        if (window.__toast) window.__toast('已打开全部会话（' + (d.removed || 0) + ' 个恢复显示）', 'success');
       } else {
         if (window.__toast) window.__toast('操作失败', 'error', (d && d.message) || '请重试');
       }
@@ -578,7 +578,7 @@
     var el = document.getElementById('browseManageCount');
     if (!el) return;
     var n = Object.keys(window.__BROWSE_MANAGE.hidden || {}).length;
-    el.textContent = n ? ('已隐藏 ' + n + ' 个') : '未隐藏任何会话（侧栏显示全部）';
+    el.textContent = n ? ('已关闭 ' + n + ' 个') : '全部会话已打开';
   };
 
   /* ---------------- 无感隐藏：开关一拨，侧栏立即变 ----------------
@@ -628,7 +628,7 @@
       btn.appendChild(span);
       grp.appendChild(btn);
     } else {
-      // 隐藏：无条件移除该行（黑名单语义 —— 关掉谁谁就消失）
+      // 隐藏：无条件移除该行（白名单语义 —— 没打开就不在侧栏）
       if (row) {
         var grp2 = row.closest('.acc-group');
         row.remove();

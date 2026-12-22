@@ -556,3 +556,120 @@ class CacheWhitelistTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrowsePinsWhitelistTest(unittest.IsolatedAsyncioTestCase):
+    """新会话默认关：黑名单→白名单迁移保留开启集合，手动打开才缓存。"""
+
+    def setUp(self):
+        from core import browse_pins, config
+        self.bp = browse_pins
+        self.config = config
+        self.tmp = tempfile.mkdtemp(prefix="tgb-pins-")
+        self.old_root = config.APP_ROOT_DIR
+        config.APP_ROOT_DIR = self.tmp
+        self._reset()
+
+    def tearDown(self):
+        self.config.APP_ROOT_DIR = self.old_root
+        self._reset()
+
+    def _reset(self):
+        bp = self.bp
+        bp._BROWSE_PINS.clear()
+        bp._LEGACY_HIDDEN.clear()
+        bp._PENDING_SHOWN.clear()
+        bp._MIGRATED = False
+        bp._BROWSE_PINS_LOADED = False
+
+    def _write_legacy(self, pins):
+        import json
+        with open(os.path.join(self.tmp, ".browse_pins.json"), "w") as f:
+            json.dump({"pins": pins}, f)
+
+    def test_migration_preserves_shown_new_chat_default_off(self):
+        import json
+        self._write_legacy(["-100999"])
+        # 迁移前旧语义：不在黑名单 = 显示
+        self.assertFalse(self.bp.is_chat_hidden(-100123, 777))
+        self.assertTrue(self.bp.is_chat_hidden(-100999, 777))
+        # 完整全集触发迁移：开启集合原样保留
+        self.assertTrue(self.bp.ensure_migrated([-100123, -100999, 777]))
+        self.assertFalse(self.bp.is_chat_hidden(-100123, 777))
+        self.assertTrue(self.bp.is_chat_hidden(-100999, 777))
+        # 新会话默认关；收藏始终显示
+        self.assertTrue(self.bp.is_chat_hidden(-100555, 777))
+        self.assertFalse(self.bp.is_chat_hidden(777, 777))
+        # 幂等：再拿更大全集也不重跑，新会话仍关
+        self.assertFalse(self.bp.ensure_migrated(
+            [-100123, -100999, -100555, 777]))
+        self.assertTrue(self.bp.is_chat_hidden(-100555, 777))
+        with open(os.path.join(self.tmp, ".browse_pins.json")) as f:
+            data = json.load(f)
+        self.assertEqual(data["version"], 2)
+        self.assertIn("-100123", data["shown"])
+        self.assertNotIn("-100999", data["shown"])
+
+    def test_manual_open_and_show_all(self):
+        self._write_legacy(["-100999"])
+        self.bp.ensure_migrated([-100123, -100999, 777])
+        # 手动打开新会话
+        self.assertTrue(self.bp._browse_pin_apply(-100555, True))
+        self.assertFalse(self.bp.is_chat_hidden(-100555, 777))
+        # 批量关已关的无变更；显示全部以全集为准
+        self.assertEqual(
+            self.bp._browse_pins_apply_many_ids([-100999], False), [])
+        changed = self.bp._browse_pins_clear_ids([-100123, -100999])
+        self.assertEqual(changed, ["-100999"])
+        self.assertFalse(self.bp.is_chat_hidden(-100999, 777))
+        # 之后新会话仍默认关
+        self.assertTrue(self.bp.is_chat_hidden(-100777, 777))
+
+    async def test_new_chat_not_indexed_until_opened(self):
+        self._write_legacy(["-100999"])
+        self.bp.ensure_migrated([-100123, -100999, 777])
+
+        class ThreeChatClient(CacheWhitelistTest.TwoChatClient):
+            async def get_dialogs(self):
+                for cid, title in ((-100123, "显示频道"),
+                                   (-100999, "隐藏频道"),
+                                   (-100555, "新频道")):
+                    yield SimpleNamespace(chat=SimpleNamespace(
+                        id=cid, title=title,
+                        type=SimpleNamespace(name="CHANNEL"),
+                        username="", first_name=""))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "backend-kurigram", "sessions"))
+            with open(os.path.join(tmp, "backend-kurigram", "sessions",
+                                   "account-1.session"), "wb") as f:
+                f.write(b"fake")
+            be = KurigramBackend(
+                root_dir=os.path.join(tmp, "backend-kurigram"),
+                client_factory=lambda n, w: ThreeChatClient(n, w),
+                download_root=os.path.join(tmp, "account"),
+                event_publisher=lambda *a: asyncio.sleep(0))
+            await be.start()
+            for _ in range(100):
+                if not be._backfill_task or be._backfill_task.done():
+                    break
+                await asyncio.sleep(0.05)
+            # 只回填开启的；新频道/隐藏频道不索引，元数据在面板可见
+            self.assertEqual(len(be.index.list_files(777, -100123)), 2)
+            self.assertEqual(len(be.index.list_files(777, -100555)), 0)
+            self.assertEqual(len(be.index.list_files(777, -100999)), 0)
+            self.assertEqual(len(be.index.list_chats(777)), 3)
+            # 增量消息：新频道不索引，收藏始终索引
+            self.assertIsNone(be._index_message(
+                777, fake_message(20, chat_id=-100555, uid="new1")))
+            self.assertIsNotNone(be._index_message(
+                777, fake_message(20, chat_id=777, uid="saved1")))
+            # 手动打开新频道 → 触发回填
+            self.bp._browse_pin_apply(-100555, True)
+            await be.on_chat_visibility_changed([-100555], shown=True)
+            for _ in range(100):
+                if not be._backfill_task or be._backfill_task.done():
+                    break
+                await asyncio.sleep(0.05)
+            self.assertEqual(len(be.index.list_files(777, -100555)), 2)
+            await be.close()

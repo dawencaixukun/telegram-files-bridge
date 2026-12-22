@@ -96,7 +96,7 @@ async def browse_page(request: Request, tg: str = "", chat: str = "", type: str 
         # OpenList 外部访问域名：卡片上的「OpenList」直达按钮要用它拼公网地址
         # （内网 127.0.0.1 在用户浏览器里打不开）。
         "openlist_public_base": str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
-        # 侧栏黑名单：模板据此显示「已隐藏 N 个会话 / 全部显示」提示条
+        # 侧栏白名单（显式打开的会话）
         "browse_pins": _browse_pins_all(),
     })
     resp = templates.TemplateResponse("browse.html", ctx)
@@ -113,19 +113,23 @@ async def browse_page(request: Request, tg: str = "", chat: str = "", type: str 
 
 @router.get("/browse/account-tree", response_class=JSONResponse)
 async def browse_account_tree(tg: str = ""):
-    """返回**完整**会话树（不做黑名单隐藏），供浏览页「管理会话」面板列出候选。
+    """返回**完整**会话树（不做白名单过滤），供浏览页「管理会话」面板列出候选。
 
-    必须用 full=True：面板要能列出全部会话。hidden 字段 = 当前被隐藏的 chatId 列表
-    （同时保留 pins 旧字段名兼容）。
+    必须用 full=True：面板要能列出全部会话。hidden 字段 = 全集里当前关着的
+    chatId 列表（新会话默认关，也在里面）；shown = 显式打开的白名单。
     """
     tree = await _browse_tree(full=True)
-    hidden = _browse_pins_all()
-    return JSONResponse({"ok": True, "tree": tree, "hidden": hidden, "pins": hidden})
+    universe = [str(c.get("chatId")) for acc in tree
+                for c in (acc.get("chats") or [])]
+    tg_ids = [acc.get("telegramId") for acc in tree]
+    hidden = hidden_among(universe, tg_ids)
+    return JSONResponse({"ok": True, "tree": tree, "hidden": hidden,
+                         "shown": _browse_pins_all()})
 
 
 @router.post("/browse/pins")
 async def browse_set_pins(request: Request):
-    """设置单个会话的显示态（黑名单模型：关 = 隐藏）。
+    """设置单个会话的显示态（白名单模型：开 = 显示+缓存，关 = 隐藏）。
 
     体：{"tg": "<telegramId>", "chat": "<chatId>", "pinned": true|false}
     pinned=True  => 在侧栏显示；pinned=False => 从侧栏隐藏。
@@ -147,14 +151,14 @@ async def browse_set_pins(request: Request):
     if hook is not None:
         await hook([chat], now_shown)
     return JSONResponse({"ok": True, "chat": chat, "pinned": pinned,
-                         "shown": now_shown, "hidden": _browse_pins_all()})
+                         "shown": now_shown})
 
 
 @router.post("/browse/pins/bulk")
 async def browse_set_pins_bulk(request: Request):
     """批量设置显示态。体：{"chats": [...], "pinned": true|false}
 
-    pinned=True => 显示；pinned=False => 隐藏（黑名单）。
+    pinned=True => 显示；pinned=False => 隐藏（白名单）。
     一次请求、一次落盘：前端「全选/取消全选」一次提交几十上百个 chatId。
     """
     try:
@@ -172,15 +176,16 @@ async def browse_set_pins_bulk(request: Request):
     if hook is not None and changed_ids:
         await hook(changed_ids, shown)
     return JSONResponse({"ok": True, "changed": len(changed_ids),
-                         "pins": _browse_pins_all()})
+                         "shown": _browse_pins_all()})
 
 
 @router.post("/browse/pins/clear")
 async def browse_clear_pins(request: Request):
-    """一键清空黑名单：全部隐藏的会话立即恢复显示。
+    """显示全部会话：把当前全集全部打开（白名单模型下「全部」以全集为准；
+    之后新关注的会话仍默认关）。
 
-    能一次做完就一次做完 —— 逐个 POST /browse/pins 取消会有 N 次磁盘写入与 N 次
-    网络往返，且中途失败会留下「关了一半」的状态。
+    能一次做完就一次做完 —— 逐个 POST /browse/pins 会有 N 次磁盘写入与 N 次
+    网络往返，且中途失败会留下「开了一半」的状态。
     """
     try:
         body = await request.json()
@@ -188,12 +193,15 @@ async def browse_clear_pins(request: Request):
         body = {}
     if not isinstance(body, dict):
         body = {}
-    removed_ids = _browse_pins_clear_ids()
+    tree = await _browse_tree(full=True)
+    universe = [str(c.get("chatId")) for acc in tree
+                for c in (acc.get("chats") or []) if not c.get("saved")]
+    removed_ids = _browse_pins_clear_ids(universe)
     hook = getattr(BACKEND, "on_chat_visibility_changed", None)
     if hook is not None and removed_ids:
         await hook(None, True)  # 全部恢复显示：排一轮可见会话回填
     return JSONResponse({"ok": True, "removed": len(removed_ids),
-                         "pins": _browse_pins_all()})
+                         "shown": _browse_pins_all()})
 
 
 @router.get("/browse/watch-rules")
