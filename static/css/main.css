@@ -3478,22 +3478,35 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .set-key-auto { margin-left: 0; }
 }
 
-/* ---------- 设置页：两列卡片网格 ----------
-   用户 m06504：容器原锁死 840px，右侧大片留白。放宽到 1180px 并居中，
-   短卡按可用宽度自动并排，长卡用 .set-span-2 整宽跨列。
-   视觉顺序由卡片上的 inline style="order:N" 决定，DOM 顺序保持原样
-   （Session / 归档 / Doctor 三张大卡必须整宽，不能被拆到半列）。 */
+/* ---------- 设置页：瀑布流卡片 ----------
+   原两列 grid 行高按同行最高卡定，短卡下方留大片空白、参差不齐
+   （2026-12-23 用户截图）。改 CSS columns 瀑布流：卡片在列内自然
+   贴合，列间只差 16px；归档 / Doctor 大卡 column-span 整宽。
+   两列仅在容器够宽时启用（≥1220px 视口，单列卡约 570px）；
+   以下单列大卡片，手机端习惯不变。DOM 顺序即视觉顺序。 */
 .settings-wrap { max-width: 1180px; margin-left: auto; margin-right: auto; }
-.set-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
-  gap: 16px;
-  align-items: stretch;
+.set-grid { columns: 1; column-gap: 16px; }
+.set-grid > .card {
+  margin: 0 0 16px;
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
 }
-.set-grid > .card { margin-bottom: 0; }
-.set-grid > .set-span-2 { grid-column: 1 / -1; }
-@media (max-width: 720px) {
-  .set-grid { grid-template-columns: minmax(0, 1fr); }
+.set-grid > .set-span-2 { column-span: all; }
+@media (min-width: 1220px) {
+  .set-grid { columns: 2; }
+}
+/* 卡头与内容间距全卡统一（个别卡曾叠 u-mt12 多出 12px） */
+.set-grid .card-head { margin-bottom: 14px; }
+/* 保存栏静态置于网格之后，不再 sticky 悬浮遮挡卡片 */
+.set-save-bar { justify-content: flex-end; margin-top: 2px; padding-bottom: 8px; }
+/* 节流卡：开关与预算进度顶对齐，进度条/计数与开关文字不重叠 */
+.throttle-head { align-items: flex-start; gap: 12px; flex-wrap: nowrap; }
+.throttle-head .set-switch { flex: none; padding-top: 2px; }
+.throttle-budget { flex: 1; min-width: 0; }
+.throttle-budget .progress { margin-top: 7px; }
+@media (max-width: 640px) {
+  .throttle-head { flex-wrap: wrap; }
+  .throttle-budget { flex: 1 1 100%; }
 }
 /* ---------- 提交页：种子（BT）任务列表 ----------
    一行一条任务：左侧名称/进度，右侧暂停·继续·删除。 */
@@ -3751,8 +3764,7 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 /* 设置页后端卡：api_id 输入框太窄截断占位符，api_hash 与保存按钮同行 */
 .api-id-input { flex: none; width: 190px; height: 38px; padding: 4px 10px; }
 .api-hash-input { flex: 1 1 220px; min-width: 0; }
-/* 设置卡片不等高时不再拉伸出大片空白 */
-.set-grid { align-items: start; }
+/* 设置卡片瀑布流贴合（见上方 .set-grid 定义），不再有行间空白 */
 /* 任务筛选：起止日期并排，不再上下堆叠占两行 */
 .date-range { display: flex; align-items: center; gap: 8px; }
 .date-range .input { flex: 1; min-width: 0; }
