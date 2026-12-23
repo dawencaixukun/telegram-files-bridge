@@ -18,7 +18,6 @@ from core.config import (
     _archive_unique_name, _archive_name_suffix,
     _keyword_dir_match,
     _CUSTOM_FILE_NOTES, _is_meaningless_filename,
-    APP_ROOT_DIR,
 )
 from core.state import (
     _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _DELETED_LOCAL_UIDS, _QUICK_ARCHIVE_REGISTRY, _SUB_RULES, _archive_save, _archive_config_save, _archive_sem, _archive_registry_lookup, _archive_public, _archive_state_of, _archive_latest_raw_of,
@@ -35,7 +34,6 @@ from services.openlist_service import (
     STAT_OK, STAT_MISSING, STAT_UNKNOWN,
 )
 from services.notification_service import notify_archive_success, notify_archive_failed
-from services.bot_command_service import remember_archive_error as _remember_archive_error
 from core import paths
 
 _ARCHIVE_TASKS: Dict[str, Any] = {}
@@ -366,7 +364,6 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             job["updated_at"] = time.time()
             _archive_save()
             log.warning("归档失败（%s → %s）: %s", job["filename"], job["remote_path"], e)
-            _remember_archive_error(job)
             notify_archive_failed(job)
         except Exception as e:  # noqa: BLE001
             job["state"] = "failed"
@@ -374,7 +371,6 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             job["updated_at"] = time.time()
             _archive_save()
             log.error("归档异常（%s）: %s", job["filename"], e)
-            _remember_archive_error(job)
             notify_archive_failed(job)
         finally:
             _ARCHIVE_TASKS.pop(job.get("id"), None)

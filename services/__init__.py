@@ -2,7 +2,7 @@
 """
 services — 系统业务领域服务层
 ==============================
-包含 OpenList 网盘、磁盘水位保护、消息通知、Session 备份、健康检查探针、
+包含 OpenList 网盘、磁盘水位保护、消息通知、健康检查探针、
 云端取回、归档引擎、订阅规则、流媒体与任务聚合服务。
 保证所有业务方法与内部辅助函数 100% 导出兼容。
 """
@@ -24,7 +24,6 @@ _SUBMODULES = [
     "services.local_thumb_service",
     "services.thumb_frame_service",
     "services.browse_service",
-    "services.bot_command_service",
     "services.watch_service",
     "services.m3u8_service",
     "services.bt_service",

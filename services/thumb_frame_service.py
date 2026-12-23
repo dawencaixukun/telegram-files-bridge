@@ -20,16 +20,16 @@ services/thumb_frame_service.py — 白图/黑图缩略图检测与抽帧替换
 import asyncio
 import hashlib
 import io
-import json
 import math
 import os
-import shutil
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import paths
+from services.thumb_common import VIDEO_EXTS, ffmpeg_bin, grab_frame
 from core.logging import log
+from core.state_io import load_json, save_json
 
 # ---- 判定阈值（保守）----
 # 灰度 0..255。纯白帧 mean≈255 std≈0；纯黑 mean≈0 std≈0；纯色片头
@@ -49,8 +49,7 @@ _SEM = asyncio.Semaphore(4)
 _inflight: Dict[str, asyncio.Task] = {}
 _verdicts: Dict[str, bool] = {}
 _verdicts_loaded = False
-_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".flv", ".avi",
-               ".ts", ".wmv", ".mpg", ".mpeg", ".rmvb"}
+_VIDEO_EXTS = VIDEO_EXTS
 
 
 def _cache_dir() -> str:
@@ -63,11 +62,7 @@ def _cache_path(uid: str) -> str:
 
 
 def _ffmpeg_bin() -> str:
-    cand = str(os.environ.get("FFMPEG_BIN") or "").strip()
-    if cand and os.path.exists(cand):
-        return cand
-    return shutil.which("ffmpeg") or ("/usr/bin/ffmpeg"
-                                       if os.path.exists("/usr/bin/ffmpeg") else "")
+    return ffmpeg_bin()
 
 
 # ---------------- 图像统计与废图判定 ----------------
@@ -141,8 +136,7 @@ def _load_verdicts() -> None:
         return
     _verdicts_loaded = True
     try:
-        with open(_verdicts_file(), "r", encoding="utf-8") as fh:
-            raw = json.load(fh)
+        raw = load_json(_verdicts_file())
         if isinstance(raw, dict):
             _verdicts.update({str(k): bool(v) for k, v in raw.items()})
     except Exception:
@@ -151,11 +145,7 @@ def _load_verdicts() -> None:
 
 def _save_verdicts() -> None:
     try:
-        os.makedirs(_cache_dir(), exist_ok=True)
-        tmp = _verdicts_file() + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(_verdicts, fh)
-        os.replace(tmp, _verdicts_file())
+        save_json(_verdicts_file(), _verdicts)
     except Exception:
         pass
 
@@ -192,28 +182,7 @@ def seek_points(duration: Any) -> List[float]:
 async def _grab_one(bin_path: str, src: str, seek: float,
                     dst: str, timeout: float) -> bool:
     """-ss 在 -i 前：本地快速定位；HTTP 直链走 Range 分段，不整下。"""
-    args = [bin_path, "-hide_banner", "-loglevel", "error", "-y",
-            "-ss", str(seek), "-i", src, "-frames:v", "1",
-            "-vf", "scale=640:-2:force_original_aspect_ratio=decrease",
-            "-q:v", "4", dst]
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *args, stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL)
-    except Exception:
-        return False
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-        return False
-    try:
-        return proc.returncode == 0 and os.path.getsize(dst) > 0
-    except OSError:
-        return False
+    return await grab_frame(bin_path, src, dst, seek, timeout)
 
 
 async def extract_best_frame(src: str, duration: Any = 0,

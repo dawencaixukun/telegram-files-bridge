@@ -23,8 +23,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from core.config import APP_ROOT_DIR, BASE_DIR
+from core.config import BASE_DIR
 from core import paths
+from core.state_io import load_json, save_json
 
 log = logging.getLogger("m3u8_service")
 
@@ -312,16 +313,15 @@ def _m3u8_tasks_load() -> None:
         _M3U8_TASKS = {}
         return
     try:
-        with open(_M3U8_TASKS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, list):
-                _M3U8_TASKS = {t["id"]: t for t in data if isinstance(t, dict) and "id" in t}
-            elif isinstance(data, dict):
-                items = data.get("tasks", data)
-                if isinstance(items, list):
-                    _M3U8_TASKS = {t["id"]: t for t in items if isinstance(t, dict) and "id" in t}
-                elif isinstance(items, dict):
-                    _M3U8_TASKS = items
+        data = load_json(_M3U8_TASKS_FILE)
+        if isinstance(data, list):
+            _M3U8_TASKS = {t["id"]: t for t in data if isinstance(t, dict) and "id" in t}
+        elif isinstance(data, dict):
+            items = data.get("tasks", data)
+            if isinstance(items, list):
+                _M3U8_TASKS = {t["id"]: t for t in items if isinstance(t, dict) and "id" in t}
+            elif isinstance(items, dict):
+                _M3U8_TASKS = items
         # 重启后将未完成任务标记为中断
         changed = False
         for t in _M3U8_TASKS.values():
@@ -339,11 +339,7 @@ def _m3u8_tasks_load() -> None:
 
 def _m3u8_tasks_save() -> None:
     try:
-        os.makedirs(os.path.dirname(_M3U8_TASKS_FILE), exist_ok=True)
-        tmp = f"{_M3U8_TASKS_FILE}.tmp.{os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"tasks": list(_M3U8_TASKS.values())}, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, _M3U8_TASKS_FILE)
+        save_json(_M3U8_TASKS_FILE, {"tasks": list(_M3U8_TASKS.values())}, indent=2)
     except Exception as e:
         log.warning("保存 .m3u8_tasks.json 失败: %s", e)
 

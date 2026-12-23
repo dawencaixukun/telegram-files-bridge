@@ -14,7 +14,7 @@ from collections import deque
 from typing import Any, Dict, List, Optional, Set
 from core import paths
 from core.config import (
-    APP_ROOT_DIR, _LOG_TIME_FMT, _LOG_STORE_LEVELS, TG_STATE_NAMES,
+    _LOG_TIME_FMT, _LOG_STORE_LEVELS, TG_STATE_NAMES,
     _fmt_time, _fmt_size
 )
 

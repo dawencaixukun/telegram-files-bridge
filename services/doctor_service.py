@@ -10,7 +10,7 @@ import shutil
 import asyncio
 import httpx
 from typing import Any, Dict
-from core.config import APP_ROOT_DIR, BASE_DIR, _mask_secret, _fmt_size
+from core.config import BASE_DIR, _mask_secret, _fmt_size
 from core.state import _OPENLIST, _is_flood_wait_active
 from core.backend import BACKEND
 from services.openlist_service import _openlist_ready, openlist_dirs
@@ -230,14 +230,13 @@ async def _doctor_probe_openlist() -> Dict[str, Any]:
 async def _doctor_probe_local_storage() -> Dict[str, Any]:
     start = time.perf_counter()
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        from core import paths
         test_file = paths.cache(".doctor_probe.tmp")
+        os.makedirs(os.path.dirname(test_file), exist_ok=True)
         with open(test_file, "wb") as f:
             f.write(b"DOCTOR_OK")
         if os.path.exists(test_file):
             os.remove(test_file)
-        usage = shutil.disk_usage(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        usage = shutil.disk_usage(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
         total = usage.total
         free = usage.free
         used = usage.used

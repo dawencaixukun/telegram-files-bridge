@@ -87,7 +87,7 @@
                   <div><div class="plabel">本地路径</div><span class="pvalue" style="font-family:var(--font-mono);font-size:12px;word-break:break-all;">{{ t.local_path }}</span></div>
                   <div><div class="plabel">来源链接</div>{% if t.source_url %}<a class="link" href="{{ t.source_url }}" target="_blank" rel="noopener noreferrer" style="font-family:var(--font-mono);font-size:12px;word-break:break-all;">{{ t.source_url }}</a>{% else %}<span class="pvalue">—</span>{% endif %}</div>
                 </div>
-                <div class="timeline" style="margin-top:16px;">
+                <div class="timeline u-mt16">
                   {% for st in t.stages %}
                   <div class="tl-item {% if st.state == 'idle' or (st.state is not defined and st.done == 'no') %}ghost{% endif %}{% if st.state == 'active' %} active{% endif %}">
                     <div class="tl-title">{{ st.name }}</div>

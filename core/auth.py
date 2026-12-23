@@ -15,7 +15,7 @@ from typing import Dict, List
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from core.config import (
-    APP_ROOT_DIR, PORTAL_COOKIE, CSRF_COOKIE, CSRF_HEADER,
+    PORTAL_COOKIE, CSRF_COOKIE, CSRF_HEADER,
     _SECRET_FILE, _INIT_FLAG_FILE, PORTAL_TTL, PUBLIC_PATHS,
     PUBLIC_PREFIXES, SECURE_COOKIE, TRUSTED_PROXIES,
     LOGIN_RATE_LIMIT, LOGIN_RATE_WINDOW, _LOGIN_FAILURE_MAX
@@ -43,7 +43,7 @@ _LOGIN_FAILURE_MAX_PER_IP = 100
 
 def _portal_secret() -> bytes:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(_SECRET_FILE), exist_ok=True)
         if os.path.exists(_SECRET_FILE):
             with open(_SECRET_FILE, "rb") as f:
                 data = f.read()
@@ -92,7 +92,7 @@ def _is_initialized() -> bool:
 
 def _mark_initialized() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(_INIT_FLAG_FILE), exist_ok=True)
         with open(_INIT_FLAG_FILE, "wb") as f:
             f.write(str(int(time.time())).encode())
     except Exception as e:  # noqa: BLE001

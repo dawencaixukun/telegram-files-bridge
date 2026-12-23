@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 
 """
-routers/system.py — 表现层路由模块：系统设置、日志中心、OpenList控制、TG向导、Doctor探针、Session冷备与磁盘保护
+routers/system.py — 表现层路由模块：系统设置、日志中心、OpenList控制、TG向导、Doctor探针、磁盘保护
 """
 from core import *
+from core import paths
 from services import *
 import os
 import time
@@ -720,11 +721,6 @@ async def api_notify_save_config(request: Request):
 
     _notify_config_save()
     log.info("Telegram 通知配置已更新并落盘")
-    if _NOTIFY_CONFIG.get("botToken"):
-        asyncio.create_task(ensure_bot_commands_registered(
-            str(_NOTIFY_CONFIG.get("botToken") or ""),
-            str(_NOTIFY_CONFIG.get("chatId") or ""),
-        ))
     return {"ok": True, "message": "通知配置已保存", "config": _get_notify_config_public()}
 
 
@@ -787,220 +783,6 @@ async def openlist_direct_url(path: str = ""):
     return {"ok": True, "url": url}
 
 
-@router.post("/api/session/backup")
-async def api_session_backup(request: Request):
-    """触发 TDLib Session 加密快照并上传至 OpenList 异地冷备目录。
-
-    请求体可选 {"localOnly": true}：只生成本地快照、跳过 OpenList 上传。
-    适用于未配置网盘、或只想把冷备落到自备磁盘/挂载卷的场景。
-    """
-    try:
-        body = await request.json()
-    except Exception:  # noqa: BLE001
-        body = {}
-    local_only = bool((body or {}).get("localOnly"))
-    try:
-        res = await create_session_backup(local_only=local_only)
-        return JSONResponse(res)
-    except Exception as e:
-        log.error("Session 异地冷备执行失败: %s", e)
-        return JSONResponse({"ok": False, "message": f"冷备失败: {e}"}, status_code=500)
-
-
-@router.get("/api/session/backup/status")
-async def api_session_backup_status(request: Request):
-    """获取最近 Session 异地冷备时间、大小与健康指示灯数据。"""
-    try:
-        st = await _get_session_backup_status()
-        return JSONResponse(st)
-    except Exception as e:
-        log.error("获取 Session 冷备状态失败: %s", e)
-        return JSONResponse({"ok": False, "status": "err", "dotClass": "err", "label": "冷备异常", "message": str(e)}, status_code=500)
-
-
-@router.post("/api/session/backup/enabled")
-async def api_session_backup_enabled(request: Request):
-    """Session 备份总开关：是否启用备份。
-
-    关闭后不再生成任何快照 —— 手动「立即备份」被拒，
-    还原前的回滚快照也一并跳过（还原直接覆盖，失去回滚能力，前端会二次提示）。
-    单独成一个接口，和 /api/session/backup/dir 同样刻意不复用 /archive/config：
-    那个接口会把未提交的字段重置为默认值。
-    """
-    try:
-        body = await request.json()
-    except Exception:  # noqa: BLE001
-        body = {}
-    if not isinstance(body, dict) or "enabled" not in body:
-        return JSONResponse({"ok": False, "message": "缺少 enabled 字段"}, status_code=400)
-    enabled = bool(body.get("enabled"))
-
-    _ARCHIVE_CONFIG["sessionBackupEnabled"] = enabled
-    _archive_config_save()
-    log.info("Session 备份总开关已%s", "开启" if enabled else "关闭")
-    return JSONResponse({
-        "ok": True,
-        "enabled": enabled,
-        "message": (
-            "已启用 Session 备份：可手动备份，还原前也会自动留一份回滚快照"
-            if enabled else
-            "已关闭 Session 备份：不再生成任何快照（含还原前回滚快照）"
-        ),
-    })
-
-
-@router.get("/api/session/backups")
-async def api_session_backups(request: Request):
-    """列出全部真实可还原的会话快照（本地加密包 + 本地每日明文包 + OpenList 云端包）。"""
-    try:
-        res = await list_session_backups()
-        return JSONResponse(res)
-    except Exception as e:
-        log.error("获取 Session 快照列表失败: %s", e)
-        return JSONResponse({"ok": False, "items": [], "message": f"获取快照列表失败: {e}"}, status_code=500)
-
-
-@router.post("/api/session/backups/delete")
-async def api_session_backup_delete(request: Request):
-    """手动删除单个会话快照。
-
-    体：{"name": "tg-session-20260914-033006.tar.gz.enc", "origin": "local"|"remote"}
-    只删指定的那一份，不做轮转 —— 轮转是另一个职责。
-    """
-    try:
-        body = await request.json()
-    except Exception:  # noqa: BLE001
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
-    name = str(body.get("name") or "").strip()
-    origin = str(body.get("origin") or "local").strip().lower()
-    if not name:
-        return JSONResponse({"ok": False, "message": "缺少快照文件名 name"}, status_code=400)
-    if origin not in ("local", "remote"):
-        return JSONResponse({"ok": False, "message": "origin 只能是 local 或 remote"}, status_code=400)
-    try:
-        res = await delete_session_backup(name, origin)
-    except Exception as e:  # noqa: BLE001
-        log.error("删除会话快照失败: %s", e)
-        return JSONResponse({"ok": False, "message": f"删除失败: {e}"}, status_code=500)
-    if not res.get("ok"):
-        # 名字非法/不存在/云端拒绝都属于"请求有问题"，不必 500 —— 500 会让前端
-        # 只看到「服务端异常」，而这里服务端是好的。
-        return JSONResponse(res, status_code=400)
-    return JSONResponse(res)
-
-
-@router.post("/api/session/backup/dir")
-async def api_session_backup_dir(request: Request):
-    """单独设置「云端备份目录」，不触碰其它归档配置。
-
-    刻意不复用 /archive/config：那个接口会把未提交的字段重置为默认值，
-    只存备份目录会顺手把「自动归档」等开关关掉。
-    """
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    raw = str((body or {}).get("dir") or "").strip()
-    norm = ""
-    if raw:
-        norm = _archive_norm_dir(raw)
-        if norm is None or norm == "/":
-            return JSONResponse(
-                {"ok": False, "message": "目录格式无效（需以 / 开头且不能为根目录 /，例如 /onedrive/TG-Backups）"},
-                status_code=400)
-
-    _ARCHIVE_CONFIG["sessionBackupDir"] = norm
-    _archive_config_save()
-    log.info("会话冷备目录已更新: %s", norm or "(自动推导)")
-    resolved, source, mounts = await _resolve_session_backup_remote_dir_detail(await _openlist_token_or_empty())
-    return JSONResponse({
-        "ok": True,
-        "dir": norm,
-        "resolved": resolved,
-        "source": source,
-        "mounts": mounts,
-        "message": f"已保存，当前生效目录：{resolved}" if resolved else source,
-    })
-
-
-@router.post("/api/session/backup/local-dir")
-async def api_session_backup_local_dir(request: Request):
-    """单独设置「本地备份目录」（绝对路径），不触碰其它归档配置。
-
-    与云端目录接口同样的理由：不复用 /archive/config，避免顺带重置其它开关。
-    空字符串 = 恢复自动推导（与 app 平级 / 数据目录内）。
-    """
-    try:
-        body = await request.json()
-    except Exception:  # noqa: BLE001
-        body = {}
-    raw = str((body or {}).get("dir") or "").strip().strip('"').strip("'")
-    norm = ""
-    if raw:
-        # 必须是绝对路径：相对路径的含义依赖进程 CWD，重启后可能指向别处，
-        # 导致「备份看起来还在」但实际写到了另一个目录。
-        if not os.path.isabs(raw):
-            return JSONResponse(
-                {"ok": False, "message": "请填写绝对路径（例如 /mnt/backup/tg-session 或 D:\\tg-backup）"},
-                status_code=400)
-        norm = os.path.normpath(raw)
-        # 可写性预检：现在就告诉用户路径是否可用，而不是等备份时才失败。
-        try:
-            os.makedirs(norm, exist_ok=True)
-        except Exception as e:  # noqa: BLE001
-            return JSONResponse(
-                {"ok": False, "message": f"目录无法创建或不可写：{e}"}, status_code=400)
-        if not os.access(norm, os.W_OK):
-            return JSONResponse(
-                {"ok": False, "message": f"目录存在但不可写：{norm}"}, status_code=400)
-
-    _ARCHIVE_CONFIG["localBackupDir"] = norm
-    _archive_config_save()
-    log.info("本地冷备目录已更新: %s", norm or "(自动推导)")
-    resolved, source = _resolve_local_backup_dir()
-    return JSONResponse({
-        "ok": True,
-        "dir": norm,
-        "resolved": resolved,
-        "source": source,
-        "writable": os.path.isdir(resolved) and os.access(resolved, os.W_OK),
-        "message": f"已保存，本地备份将写入：{resolved}（{source}）",
-    })
-
-
-async def _openlist_token_or_empty() -> str:
-    """探测用 token；OpenList 未登录时返回空串（不抛异常，便于前端照常保存设置）。"""
-    try:
-        return await _openlist_token()
-    except Exception:
-        return ""
-
-
-@router.post("/api/session/restore")
-async def api_session_restore(request: Request):
-    """一键还原指定会话快照（停写后端容器 → 精确落盘 → 重启）。
-
-    破坏性操作的三重门禁：Portal 登录态 + CSRF 双提交（中间件强制）
-    + 请求体 confirm=true 二次确认。
-    """
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    name = str((body or {}).get("name") or "").strip()
-    origin = str((body or {}).get("origin") or "local").strip().lower()
-    confirm = bool((body or {}).get("confirm"))
-    if not name:
-        return JSONResponse({"ok": False, "message": "缺少备份包名称"}, status_code=400)
-    if origin not in ("local", "remote"):
-        return JSONResponse({"ok": False, "message": "来源只能是 local 或 remote"}, status_code=400)
-    res = await restore_session_backup_async(name, origin=origin, confirm=confirm)
-    if not res.get("ok"):
-        return JSONResponse(res, status_code=400)
-    return JSONResponse(res)
-
 
 @router.get("/api/disk/watermark/status")
 async def api_disk_watermark_status(request: Request):
@@ -1032,7 +814,7 @@ async def api_disk_watermark_status(request: Request):
         "mountRoot": disk_kpi_hint().get("root") or "/",
         # 项目数据根：磁盘明细弹窗「项目目录」视图的起点。水位熔断按分区算、
         # 「tg 自己占了多少」看这里，两个口径各有用途，前端提供切换。
-        "appRoot": os.path.abspath(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR),
+        "appRoot": os.path.abspath(paths.root() if os.path.isdir(paths.root()) else BASE_DIR),
     })
 
 

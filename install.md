@@ -34,8 +34,8 @@
 +---------------------------------------+   +-------------------------------------------+
 | tg-files-api (TDLib/Vert.x 核心容器)   |   | openlist 网盘挂载服务 (Go 容器/进程)        |
 | - 镜像: ghcr.io/jarvis2f/telegram-files|   | - 端口: 5244                              |
-| - 职责: TDLib 账户状态、下载任务执行  |   | - 职责: 异地冷备存储、网盘归档 (115/阿里等)|
-| - 数据目录挂载: APP_ROOT_DIR          |   | - 异地冷备目录: /TG-Backups/              |
+| - 职责: TDLib 账户状态、下载任务执行  |   | - 职责: 网盘归档 (115/阿里等)|
+| - 数据目录挂载: APP_ROOT_DIR          |   | - 网盘归档目录              |
 +---------------------------------------+   +-------------------------------------------+
                     |                                       ^
                     | (读写共享卷)                          | (双向交互长轮询)
@@ -45,7 +45,6 @@
 | 默认 Windows: C:\tg-data\app-data                     |     | /ck /yd /st /err /help|
 |   ├── account/<account_id>/    <- TDLib 授权密钥本体  |     +-----------------------+
 |   │     └── td.binlog          <- (授权核心，严禁误删)|
-|   ├── session-backups/         <- 本地加密快照冷备目录|
 |   ├── .backend_creds           <- Java 后端认证凭据   |
 |   ├── .bridge_secret           <- Portal 密钥(0600)   |
 |   ├── .bridge_initialized      <- 首启完成标记        |
@@ -80,9 +79,6 @@
 | `BRIDGE_LOGIN_LIMIT` | `10` | Int | 登录防暴破窗口最大尝试次数 | `10` |
 | `BRIDGE_LOGIN_WINDOW` | `300` | Float | 登录防暴破统计窗口（秒） | `300` (5分钟) |
 | `BRIDGE_AUTO_ARCHIVE_INTERVAL` | `30` | Float | 订阅频道自动归档巡检间隔（秒） | `30` ~ `60` |
-| `TG_SESSION_BACKUP_KEY` | *(空)* | String | Session 备份加密主密钥（留空自动使用 `.bridge_secret`） | 生产可选自定义 32 位随机字符 |
-| `TG_SESSION_BACKUP_REMOTE_DIR` | `/TG-Backups` | Path | OpenList 异地备份保存目标目录 | `/TG-Backups` |
-| `TG_SESSION_BACKUP_LOCAL_DIR` | *(空)* | Path | 本地冷备存放目录（留空为 `{TG_DATA_DIR}/session-backups`） | 推荐独立挂载目录如 `/data/tg-backups` |
 | `TG_BACKUP_CONTAINER` | `tg-files-api` | String | 还原会话时需停写的 Docker 容器名 | `tg-files-api` |
 | `TG_BACKUP_PRERESTORE` | `1` | Bool(0/1) | 还原操作前是否自动生成回滚快照 | `1`（强制开启回滚保护） |
 | `PYTHONUNBUFFERED` | `1` | Bool(0/1) | 禁用 Python 标准输出缓冲 | 容器与 Systemd 环境设为 `1` |
@@ -333,8 +329,8 @@ python -m venv venv
 # 3. 安装依赖包
 pip install -r requirements.txt
 
-# 4. 启动前端 Mock 预览服务
-uvicorn preview_server:app --host 127.0.0.1 --port 8000 --reload
+# 4. 启动服务（需先按 4.3 配置数据目录与后端）
+uvicorn bridge_server:app --host 127.0.0.1 --port 8000 --reload
 ```
 打开浏览器访问：`http://127.0.0.1:8000/`
 
@@ -443,26 +439,9 @@ nssm start TgBridge
 
 ---
 
-## 6. Telegram Bot 双向交互命令服务
+## 6. Telegram Bot 通知推送
 
-系统内置了 Telegram Bot 异步长轮询交互服务（基于 `services/bot_command_service.py`），无需打开 Web 控制台即可通过 Telegram 手机端实时掌握任务进度与系统状态。
-
-### 6.1 交互命令集速查
-
-| 命令 | 名称 | 响应内容与特性 |
-| :--- | :--- | :--- |
-| `/ck` | **任务进度与完整性** | 查看当前进行中的下载任务（实时速率、动态进度条 ▮▮▮▯▯、已下载大小）、最近已完成任务校验状态及等待队列 |
-| `/yd` | **云端归档监控** | 实时查看网盘归档队列：上传中（含已传体积与耗时）、排队中以及失败待重试的任务清单 |
-| `/st` | **系统状态一屏速读** | 一屏概览：磁盘分区使用率与水位红线、FloodWait 限流冷却倒计时、下载/上传实时总带宽、各状态任务计数 |
-| `/err` | **归档失败排查诊断** | 展示最近 5~8 条归档失败记录的文件名、目标远端目录、具体报错细节及自愈修复建议 |
-| `/help` | **命令帮助** | 打印当前可用的命令清单与说明手册 |
-
-### 6.2 安全模型与配置规范
-- **白名单严格过滤**：Bot 命令服务严格校验发信者的 `chat_id`，陌生用户发给 Bot 的消息一律静默丢弃；
-- **只读非阻塞聚合**：Bot 查询复用 Bridge 内存缓存，单次查询强制 6 秒超时降级，保证 Bot 响应永不卡死；
-- **敏感凭据脱敏**：对外回复的所有文本统一通过安全正则清洗，自动脱敏 Bot Token 与网络密钥。
-
-在 Web 管理后台 **设置** -> **Telegram 通知与 Bot 配置** 中填入 `Bot Token` 与 `Chat ID` 即可自动激活长轮询监听。
+在 Web 管理后台 **设置** -> **Telegram 消息通知** 中填入 `Bot Token` 与 `Chat ID`，下载完成、归档成败、磁盘告警会推送到该会话。
 
 ---
 
@@ -489,79 +468,6 @@ nssm start TgBridge
 
 ---
 
-## 8. 生产容灾与 Session 异地冷备恢复协议
-
-### 8.1 为什么必须备份 Session？
-Telegram 活跃登录态核心为 `APP_ROOT_DIR/account/*/td.binlog`（TDLib 授权密钥本体）。若该文件丢失或损坏，所有频道下载连接将永久断开，必须人工重新扫码认证。
-
-#### 白名单备份（约 11 MB）
-系统仅打包认证与核心配置：
-- `account/*/td.binlog`：TDLib 核心授权密钥（**命脉**）；
-- `data.db` (+wal/shm)：服务持久化数据库（含管理账号）；
-- `.backend_creds`、`.bridge_secret`、`.openlist_auth`、`.session_backup_key`：凭据与密钥；
-- `.subscriptions.json`、`.archive_config.json`、`.archive_jobs.json`、`.notify_config.json`：配置与规则。
-
-#### 刻意排除项（节约 99% 体积）
-- `account/*/db.sqlite*`：TDLib 消息缓存（实测 ~500MB，TDLib 连接后会自动重建）；
-- `account/*/videos/`：TG 下载的媒体本体（实测 ~8GB，已由归档程序传至云端）；
-- `account/*/temp/`：临时转码分片（实测 ~470MB）。
-
-### 8.2 停写容器安全还原编排 (Container-Safe Restore Protocol)
-为防止运行中的 TDLib 进程因持有文件句柄而将旧数据静默回写，系统执行严格的容器协同自愈流程：
-
-```
-+-----------------------------------------------------------------------------------+
-| 1. 校验备份包魔数 (TGSNAP01 加密包 或 1f 8b 明文包) 与完整性                     |
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-| 2. 自动生成「还原前回滚快照」(TG_BACKUP_PRERESTORE=1)，确保存量状态随时可撤销     |
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-| 3. 自动停止后端写容器 (docker stop tg-files-api)，解除 td.binlog 文件占用锁        |
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-| 4. PBKDF2 派生密钥 + AES-256-GCM 解密，按白名单精准覆盖还原至 APP_ROOT_DIR (0600) |
-+-----------------------------------------+-----------------------------------------+
-                                          |
-                                          v
-+-----------------------------------------------------------------------------------+
-| 5. 自动重启后端容器 (docker start tg-files-api)，验证 TDLib 恢复在线并回测健康探针|
-+-----------------------------------------------------------------------------------+
-```
-
-### 8.3 备份与还原触发方式
-
-#### 方式 1：Web 控制台图形化操作
-- **创建备份**：进入 **设置** -> **Session 备份与灾难恢复**，点击 **立即创建加密快照**；
-- **一键还原**：在备份历史列表中点击 **安全还原**，系统自动完成停写、解密、覆盖与重启。
-
-#### 方式 2：调用 REST API
-```bash
-# 触发异地加密备份
-curl -X POST "http://127.0.0.1:8000/api/session/backup" \
-     -H "Cookie: tf_portal=<YOUR_TOKEN>" \
-     -H "X-CSRF-Token: <YOUR_CSRF_TOKEN>"
-
-# 触发安全还原
-curl -X POST "http://127.0.0.1:8000/api/session/restore" \
-     -H "Cookie: tf_portal=<YOUR_TOKEN>" \
-     -H "X-CSRF-Token: <YOUR_CSRF_TOKEN>" \
-     -H "Content-Type: application/json" \
-     -d '{"name": "tg-session-20260912-120000.tar.gz.enc", "origin": "local", "confirm": true}'
-```
-
-#### 方式 3：CLI 离线一键命令行还原（服务器迁移/灾难恢复）
-在全新安装的机器或容器未启动状态下，执行原生命令行秒级解密恢复：
-```bash
-# 激活 Python 虚拟环境后执行
-python bridge_server.py --restore-session /path/to/tg-session-20260912-120000.tar.gz.enc
-```
 
 ---
 
@@ -628,9 +534,6 @@ bash scripts/pre_deploy.sh --skip-deploy
 | **查询 FloodWait 风控状态** | `curl -s http://127.0.0.1:8000/api/tg/floodwait/status` | `Invoke-RestMethod http://127.0.0.1:8000/api/tg/floodwait/status` |
 | **强制重置 FloodWait 状态** | `curl -X POST http://127.0.0.1:8000/api/tg/floodwait/reset` | `Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/tg/floodwait/reset` |
 | **查看实时传输测速** | `curl -s http://127.0.0.1:8000/api/speeds` | `Invoke-RestMethod http://127.0.0.1:8000/api/speeds` |
-| **创建加密 Session 备份** | `curl -X POST http://127.0.0.1:8000/api/session/backup` | *(建议在管理控制台设置页一键创建)* |
-| **查询冷备健康状态** | `curl -s http://127.0.0.1:8000/api/session/backup/status` | `Invoke-RestMethod http://127.0.0.1:8000/api/session/backup/status` |
-| **Telegram Bot 手机速查** | 在 Telegram 给 Bot 发送 `/st`、`/ck` 或 `/yd` | 手机端 Telegram 随时随地查阅 |
 
 ---
 

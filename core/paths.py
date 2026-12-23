@@ -33,13 +33,13 @@ _STATE_FILES = [
     ".throttle_queue.json", ".watch_seen.json", ".browse_pins.json",
     ".link_files.json", ".disk_usage_history.json", ".bt_tasks.json",
     ".bt_config.json", ".m3u8_tasks.json", ".openlist_cooldown.json",
-    ".openlist_relogin_state.json", ".session_backup_status.json",
+    ".openlist_relogin_state.json",
     ".backend_selection.json", ".bridge_initialized",
     "data.db", "data.db-wal", "data.db-shm",
 ]
 _SECRET_FILES = [
     ".bridge_secret", ".backend_creds", ".openlist_auth", "openlist.json",
-    ".ext_token", ".mcp_token", ".session_backup_key", "rqbit.env",
+    ".ext_token", "rqbit.env",
     ".rqbit_auth",
 ]
 _CACHE_ENTRIES = [".local_thumbs", "storage_index.json", "derivatives.json"]

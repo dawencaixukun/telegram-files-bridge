@@ -886,3 +886,19 @@ td .mono,
     transition-duration: 0.001ms !important;
   }
 }
+
+/* utility：高频内联样式收口（原 style 属性原样搬入，零视觉变化） */
+.u-mb5 { margin-bottom:var(--space-5); }
+.u-jcsb { justify-content:space-between; }
+.u-gap8 { gap:8px; }
+.u-gap6 { gap:6px; }
+.u-m0 { margin:0; }
+.u-mt12 { margin-top:12px; }
+.u-flex-c8 { display:flex;align-items:center;gap:8px; }
+.u-hint11 { font-size:11px;color:var(--text-3);margin-top:4px; }
+.u-flex1 { flex:1; }
+.u-shrink0 { flex-shrink:0; }
+.u-mt16 { margin-top:16px; }
+.u-rel { position:relative; }
+.u-flex-c10 { display:flex;align-items:center;gap:10px; }
+.u-jcsb-c12 { justify-content:space-between;align-items:center;gap:12px; }

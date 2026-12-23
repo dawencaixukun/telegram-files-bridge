@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 import httpx
 import websockets
 from core.config import (
-    APP_ROOT_DIR, TG_API_URL, TG_BACKEND, WS_BASE_URL, CACHE_TTL, WS_RECONNECT_DELAY,
+    TG_API_URL, TG_BACKEND, WS_BASE_URL, CACHE_TTL, WS_RECONNECT_DELAY,
     CSRF_WHITELIST, TG_API_METHOD_WHITELIST, _CREDS_FILE,
     TG_READY, TG_CLOSED, TG_CLOSING,
     _pick, _extract_flood_wait_seconds
@@ -22,6 +22,7 @@ from core.config import (
 from core.state import _trigger_flood_wait
 from core.logging import log, HUB, LOG_STORE, _log_line_from_event
 from core import paths
+from core.state_io import load_json, save_json
 
 _API_PENDING: Dict[str, asyncio.Future] = {}
 
@@ -29,17 +30,6 @@ _API_PENDING: Dict[str, asyncio.Future] = {}
 # 原因见 new_backend_session() 与 _tg_ensure_client() 的注释。
 _TG_WIZARD_SESSION: Optional["BackendClient"] = None
 _TG_WIZARD_LOCK = asyncio.Lock()
-
-
-async def telegram_api_call(method: str, params: Optional[Dict[str, Any]],
-                            timeout: float = 30.0) -> Any:
-    """发起 /telegram/api/{method} 并等待 WS 上的真实 TDLib 结果。
-
-    业务层不要直接用这个直通入口，改用 BACKEND 上的具名方法
-    （get_chat_history / get_message / download_file 等）；这里保留
-    仅作内部兼容。
-    """
-    return await BACKEND.api_call(method, params, timeout=timeout)
 
 
 class BackendClient:
@@ -681,8 +671,7 @@ _TDLIB_CONTAINER = os.environ.get("TG_TDLIB_CONTAINER", "tg-files-api")
 
 def _persisted_backend_choice() -> Optional[str]:
     try:
-        with open(_BACKEND_SELECTION_FILE, "rb") as f:
-            data = json.loads(f.read().decode("utf-8"))
+        data = load_json(_BACKEND_SELECTION_FILE)
         choice = str(data.get("backend") or "").strip().lower()
         return choice if choice in ("tdlib", "kurigram") else None
     except Exception:
@@ -690,21 +679,14 @@ def _persisted_backend_choice() -> Optional[str]:
 
 
 def _save_backend_choice(name: str) -> None:
-    os.makedirs(APP_ROOT_DIR, exist_ok=True)
-    fd = os.open(_BACKEND_SELECTION_FILE,
-                 os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, json.dumps(
-            {"backend": name, "updated_at": time.time()}).encode("utf-8"))
-    finally:
-        os.close(fd)
+    save_json(_BACKEND_SELECTION_FILE,
+              {"backend": name, "updated_at": time.time()})
 
 
 def _read_backend_credentials() -> Optional[tuple]:
     """读取已落盘的后端管理台凭据（.backend_creds），无则 None。"""
     try:
-        with open(_CREDS_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_CREDS_FILE)
         u, p = str(d.get("username") or ""), str(d.get("password") or "")
         if u and p:
             return u, p
@@ -930,13 +912,7 @@ BACKEND = BackendFacade(_persisted_backend_choice() or TG_BACKEND)
 
 def _save_backend_credentials(username: str, password: str) -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"username": username, "password": password}).encode("utf-8")
-        fd = os.open(_CREDS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
+        save_json(_CREDS_FILE, {"username": username, "password": password})
         log.info("后端凭据已持久化（.backend_creds, 0600）")
     except Exception as e:  # noqa: BLE001
         log.warning("后端凭据持久化失败: %s", e)
@@ -959,8 +935,7 @@ def new_backend_session() -> "BackendClient":
 
 def _load_backend_credentials() -> None:
     try:
-        with open(_CREDS_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_CREDS_FILE)
         u, p = str(d.get("username") or ""), str(d.get("password") or "")
         if u and p:
             BACKEND.set_credentials(u, p)

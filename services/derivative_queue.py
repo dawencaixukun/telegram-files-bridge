@@ -32,8 +32,8 @@ import shutil
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core.config import APP_ROOT_DIR
 from core import paths
+from core.state_io import load_json, save_json
 
 log = logging.getLogger("bridge.derivatives")
 
@@ -103,8 +103,7 @@ class DerivativeQueue:
             return
         self._loaded = True
         try:
-            with open(self._path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
+            raw = load_json(self._path)
             items = raw.get("items") if isinstance(raw, dict) else None
             if isinstance(items, dict):
                 self._items = {k: v for k, v in items.items() if isinstance(v, dict)}
@@ -132,15 +131,7 @@ class DerivativeQueue:
         self._last_save = now
         self._dirty = 0
         try:
-            parent = os.path.dirname(self._path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-            payload = json.dumps({"version": 1, "items": self._items},
-                                 ensure_ascii=False).encode("utf-8")
-            tmp = self._path + ".tmp"
-            with open(tmp, "wb") as fh:
-                fh.write(payload)
-            os.replace(tmp, self._path)
+            save_json(self._path, {"version": 1, "items": self._items})
         except Exception as e:  # noqa: BLE001
             log.warning("衍生品队列写入失败: %s", e)
 
@@ -368,7 +359,7 @@ class DerivativeQueue:
             while True:
                 if stop_event is not None and stop_event.is_set():
                     break
-                if _free_bytes(APP_ROOT_DIR) < self._min_free:
+                if _free_bytes(paths.root()) < self._min_free:
                     log.warning("衍生品队列暂停：磁盘可用空间低于水位")
                     await asyncio.sleep(30)
                     continue

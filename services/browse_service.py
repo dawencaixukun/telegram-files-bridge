@@ -28,6 +28,7 @@ _BROWSE_TYPES = (
     ("media", "媒体"),
     ("link", "链接"),
 )
+from core.state_io import load_json, save_json
 _BROWSE_TYPE_LABELS = {
     "video": "视频", "photo": "图片", "audio": "音频", "document": "文档",
     "file": "文件", "animation": "动图", "url": "链接", "media": "媒体",
@@ -419,8 +420,7 @@ def _link_index_load() -> None:
         return
     _LINK_INDEX_LOADED = True
     try:
-        with open(_LINK_INDEX_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_LINK_INDEX_FILE)
     except FileNotFoundError:
         return
     except Exception as e:  # noqa: BLE001
@@ -444,11 +444,7 @@ def _link_index_save() -> None:
         return
     _LINK_INDEX_SAVED_AT = now
     try:
-        os.makedirs(_config.APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"links": _LINK_INDEX}, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_LINK_INDEX_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_LINK_INDEX_FILE, {"links": _LINK_INDEX})
     except Exception as e:  # noqa: BLE001
         log.warning("保存链接台账失败: %s", e)
 

@@ -14,7 +14,6 @@ services/bt_service.py — 种子（BitTorrent）下载任务编排
 3. 落盘目录与 TG / m3u8 一致：APP_ROOT_DIR/downloads（用户 m07038 第 1 条）。
 """
 import asyncio
-import json
 import logging
 import os
 import posixpath
@@ -23,7 +22,6 @@ import secrets
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.config import APP_ROOT_DIR
 from core import paths
 from core.rqbit_client import (
     RqbitError,
@@ -36,6 +34,7 @@ from core.rqbit_client import (
     rqbit_ping,
     rqbit_stat,
 )
+from core.state_io import load_json, save_json
 
 log = logging.getLogger("bt_service")
 
@@ -88,8 +87,7 @@ def bt_config_load() -> Dict[str, Any]:
         return _BT_CONFIG
     data: Any = {}
     try:
-        with open(_BT_CONFIG_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = load_json(_BT_CONFIG_FILE)
     except (OSError, ValueError):
         data = {}
     _BT_CONFIG = _bt_config_clean(data)
@@ -103,10 +101,7 @@ def bt_config_save(patch: Any) -> Dict[str, Any]:
         merged.update(patch)
     _BT_CONFIG = _bt_config_clean(merged)
     try:
-        tmp = _BT_CONFIG_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(_BT_CONFIG, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, _BT_CONFIG_FILE)
+        save_json(_BT_CONFIG_FILE, _BT_CONFIG, indent=2)
     except OSError as e:
         log.warning("BT 配置落盘失败: %s", e)
     return dict(_BT_CONFIG)
@@ -125,8 +120,7 @@ def _bt_tasks_load() -> None:
         return
     _BT_LOADED = True
     try:
-        with open(_BT_TASKS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = load_json(_BT_TASKS_FILE)
     except (OSError, ValueError):
         return
     items = data.get("tasks") if isinstance(data, dict) else None
@@ -143,10 +137,7 @@ def _bt_tasks_load() -> None:
 def _bt_tasks_save() -> None:
     payload = {"tasks": list(_BT_TASKS.values()), "saved_at": time.time()}
     try:
-        tmp = _BT_TASKS_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
-        os.replace(tmp, _BT_TASKS_FILE)
+        save_json(_BT_TASKS_FILE, payload)
     except OSError as e:
         log.warning("BT 任务落盘失败: %s", e)
 
@@ -166,10 +157,6 @@ def get_bt_tasks(limit: int = 100) -> Dict[str, Any]:
         "total": len(items),
         "active": sum(1 for t in items if t.get("state") in _STATE_ACTIVE),
     }
-
-
-def _bt_task_public(t: Dict[str, Any]) -> Dict[str, Any]:
-    return t
 
 
 # ---------------------------------------------------------------------

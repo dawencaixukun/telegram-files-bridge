@@ -78,7 +78,7 @@
     <div class="t-body">
       <div class="t-name" title="{{ f.filename }}">{{ f.filename }}</div>
       <div class="t-meta tnum">{{ f.size }} · {{ f.source }}</div>
-      <div class="row card-actions" style="gap:6px;">
+      <div class="row card-actions u-gap6">
         <button class="btn sm primary" style="flex:1;justify-content:center;"
                 {% if not ab.enabled %}disabled{% endif %}
                 title="{{ ab.title }}"
@@ -92,14 +92,14 @@
                 aria-label="重命名 {{ f.filename }}"
                 data-local-rename-btn data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                 onclick="event.stopPropagation(); window.__renameLocalFile(this)">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin:0;"><use href="#ic-edit"/></svg>
+          <svg class="icon u-m0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg>
         </button>
         {% endif %}
         <button type="button" class="btn sm danger" style="padding:6px 10px;"
                 title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"
                 data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                 onclick="event.stopPropagation(); window.__deleteLocalOne(this)">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin:0;"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+          <svg class="icon u-m0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
         </button>
       </div>
     </div>
@@ -147,7 +147,7 @@
             <td class="tnum">{{ f.time }}</td>
             <td>{{ file_pill(f._download_status or 'idle') }} {% if arch %}<span class="pill {{ arch.pillCls }}" data-arch-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>{{ arch.pillLabel }}</span>{% endif %}</td>
             <td>
-              <div class="row" style="gap:6px;">
+              <div class="row u-gap6">
                 <button class="btn sm primary"
                         {% if not ab.enabled %}disabled{% endif %}
                         title="{{ ab.title }}"

@@ -11,7 +11,7 @@ import time
 import asyncio
 from typing import Any, Dict, List, Optional, Set
 from core.backend import BACKEND
-from core.config import APP_ROOT_DIR
+from core import paths
 from core.logging import log
 from services.throttle_service import throttle_thumb_allow as _throttle_thumb_allow
 
@@ -47,7 +47,7 @@ def _thumb_heal_host_path(raw: Any) -> str:
     for pref in _THUMB_HEAL_PATH_MAP:
         if not p.startswith(pref + "/"):
             continue
-        cand = os.path.join(APP_ROOT_DIR, p[len(pref) + 1:])
+        cand = os.path.join(paths.root(), p[len(pref) + 1:])
         if os.path.isfile(cand):
             return cand
     return ""
