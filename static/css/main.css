@@ -3769,3 +3769,56 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 .date-range { display: flex; align-items: center; gap: 8px; }
 .date-range .input { flex: 1; min-width: 0; }
 .date-range .date-sep { flex: none; color: var(--text-3); font-size: 12px; }
+
+/* ---------- 乱码命名配置区（按用户截图布局，配色走主题变量） ---------- */
+.rn-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: var(--space-4); }
+.rn-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--glass-border);
+  border-radius: 999px; background: var(--glass-bg); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.rn-chip .icon { width: 14px; height: 14px; color: var(--brand-b); }
+.rn-chip-key { margin-left: auto; color: var(--wait); border-color: var(--brand-line); background: var(--brand-wash); font-weight: 600; }
+.rn-chip-key .p-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.rn-chip-key.ok { color: var(--ok); }
+.rn-config { padding: 0; overflow: hidden; }
+.rn-config-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--glass-border); }
+.rn-config-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none;
+  border-radius: 8px; background: var(--brand-wash); color: var(--brand); }
+.rn-config-icon .icon { width: 18px; height: 18px; }
+.rn-config-sub { font-size: 12px; font-weight: 500; color: var(--text-3); margin-left: 4px; }
+.rn-collapse { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; background: none; border: 0;
+  color: var(--text-2); font-size: 13px; cursor: pointer; padding: 6px 4px; }
+.rn-collapse .icon { width: 15px; height: 15px; transform: rotate(180deg); transition: transform var(--dur-fast) var(--ease); }
+#rn-config-body { padding: 20px 20px 4px; }
+.rn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; }
+.rn-field { margin-bottom: 14px; }
+.rn-field label { font-size: 13px; color: var(--text-1); }
+.rn-label-en { color: var(--text-3); font-weight: 500; font-size: 12px; }
+.rn-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rn-tag { font-size: 11px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--glass-border);
+  border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.rn-key-wrap { position: relative; }
+.rn-key-wrap .input { padding-right: 42px; }
+.rn-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: 0;
+  color: var(--text-3); cursor: pointer; padding: 6px; display: inline-flex; }
+.rn-eye .icon { width: 17px; height: 17px; }
+.rn-model-row { display: flex; gap: 8px; }
+.rn-model-row .input { flex: 1; min-width: 0; }
+.rn-fetch { flex: none; align-self: stretch; }
+.rn-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 16px; padding: 12px 14px;
+  border: 1px solid var(--err); border-radius: var(--radius-control); color: var(--err); font-size: 13px;
+  background: rgba(194, 91, 69, 0.1); }
+.rn-error .icon { width: 17px; height: 17px; flex: none; }
+.rn-error span { flex: 1; min-width: 200px; }
+.rn-example { flex: none; color: var(--err); border-color: var(--err); background: transparent; }
+.rn-prompt-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer;
+  background: var(--glass-bg-strong); border: 1px solid var(--glass-border); border-radius: var(--radius-control);
+  color: var(--text-1); font-size: 13px; padding: 13px 14px; margin-bottom: 16px; }
+.rn-prompt-chevron { width: 15px; height: 15px; transform: rotate(-90deg); transition: transform var(--dur-fast) var(--ease); }
+.rn-prompt-state { margin-left: auto; }
+#rn-prompt-body { margin-bottom: 16px; }
+.rn-config-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 14px 20px; border-top: 1px solid var(--glass-border); }
+.rn-actions { margin-bottom: var(--space-4); }
+@media (max-width: 860px) {
+  .rn-grid { grid-template-columns: 1fr; }
+  .rn-chip-key { margin-left: 0; }
+}
