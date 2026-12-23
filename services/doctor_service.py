@@ -10,7 +10,7 @@ import shutil
 import asyncio
 import httpx
 from typing import Any, Dict
-from core.config import APP_ROOT_DIR, BASE_DIR, _mask_secret, _fmt_size
+from core.config import BASE_DIR, _mask_secret, _fmt_size
 from core.state import _OPENLIST, _is_flood_wait_active
 from core.backend import BACKEND
 from services.openlist_service import _openlist_ready, openlist_dirs
@@ -79,12 +79,12 @@ async def _doctor_probe_tdlib() -> Dict[str, Any]:
         acc_count = 1
         td_err_msg = ""
 
-        # 主探针：telegram_api("getAuthorizationState")
+        # 主探针：probe_authorization_state()
         # 与兜底探针共享同一时间预算，避免 2.5s + 1.0s 串行叠加击穿 3.0s SLA。
         td_deadline = time.perf_counter() + _DOCTOR_PROBE_BUDGET
         try:
             td_budget = max(0.05, td_deadline - time.perf_counter())
-            td_res = await asyncio.wait_for(BACKEND.telegram_api("getAuthorizationState"), timeout=td_budget)
+            td_res = await asyncio.wait_for(BACKEND.probe_authorization_state(), timeout=td_budget)
             if isinstance(td_res, dict):
                 state_type = str(td_res.get("@type") or td_res.get("constructor") or "")
                 if state_type in ("authorizationStateReady", "READY", "-1834871737"):
@@ -230,13 +230,13 @@ async def _doctor_probe_openlist() -> Dict[str, Any]:
 async def _doctor_probe_local_storage() -> Dict[str, Any]:
     start = time.perf_counter()
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        test_file = os.path.join(APP_ROOT_DIR, ".doctor_probe.tmp")
+        test_file = paths.cache(".doctor_probe.tmp")
+        os.makedirs(os.path.dirname(test_file), exist_ok=True)
         with open(test_file, "wb") as f:
             f.write(b"DOCTOR_OK")
         if os.path.exists(test_file):
             os.remove(test_file)
-        usage = shutil.disk_usage(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        usage = shutil.disk_usage(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
         total = usage.total
         free = usage.free
         used = usage.used
@@ -244,6 +244,13 @@ async def _doctor_probe_local_storage() -> Dict[str, Any]:
         lat = round((time.perf_counter() - start) * 1000, 1)
         status = "healthy" if pct < 85.0 else ("warning" if pct < 95.0 else "critical")
         msg = f"存储读写正常，磁盘使用率 {pct:.1f}%（{'水位正常' if pct < 85.0 else '触发高水位预警'}）"
+        try:
+            from services.backup_service import backup_rotation_status
+            _bk = backup_rotation_status()
+            msg += (f"；备份目录 {_bk['dir']} 占用 {_fmt_size(_bk['deployBackupBytes'])}"
+                    f"（{_bk['deployBackupCount']} 份，{_bk['policy']}）")
+        except Exception:
+            _bk = {}
         rec = "" if pct < 85.0 else "本地磁盘使用率超 85%，建议及时归档清理本地文件以防下载熔断"
         return {
             "name": "VPS 本地存储与水位",
@@ -257,6 +264,7 @@ async def _doctor_probe_local_storage() -> Dict[str, Any]:
                 "freeSpace": _fmt_size(free),
                 "usedPercent": round(pct, 1),
                 "isWatermarkMeltdown": pct >= 85.0,
+                "backup": _bk,
             }
         }
     except Exception as e:

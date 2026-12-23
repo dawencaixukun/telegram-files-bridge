@@ -114,6 +114,23 @@
       </div>
     </section>
 
+
+    <!-- ==================== ④ 上传到收藏 ==================== -->
+    <section class="card submit-card">
+      <div class="sc-head">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-upload"/></svg>
+        <span class="sc-title">上传到收藏</span>
+      </div>
+      <div class="sc-note">选本地文件上传到 Telegram「收藏」(Saved Messages)，可多选。单文件上限 2GB（普通账号），视频/图片/音频按类型发送，其余按文件发送。</div>
+      <div class="sc-file">
+        <label class="btn ghost sc-file-btn">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-upload"/></svg>
+          <span id="savedUploadLabel">选择文件上传</span>
+          <input type="file" multiple hidden onchange="window.__uploadSaved(this)">
+        </label>
+      </div>
+      <div class="sc-note" id="savedUploadStatus" style="display:none;"></div>
+    </section>
   </div><!-- /submit-grid -->
 
   <!-- ==================== 整宽实时队列 ==================== -->
@@ -528,5 +545,33 @@
       }
     };
   }
+</script>
+<script>
+window.__uploadSaved = function (input) {
+  var files = Array.prototype.slice.call(input.files || []);
+  if (!files.length) return;
+  var label = document.getElementById('savedUploadLabel');
+  var status = document.getElementById('savedUploadStatus');
+  var fd = new FormData();
+  files.forEach(function (f) { fd.append('file', f); });
+  status.style.display = ''; status.textContent = '上传中 0%';
+  label.textContent = '上传中…';
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload/saved');
+  if (window.__csrfToken) xhr.setRequestHeader('X-CSRF-Token', window.__csrfToken());
+  xhr.upload.onprogress = function (e) {
+    if (e.lengthComputable) status.textContent = '上传中 ' + Math.round(e.loaded * 100 / e.total) + '%（传到服务器后转存 Telegram）';
+  };
+  xhr.onload = function () {
+    label.textContent = '选择文件上传'; input.value = '';
+    try {
+      var d = JSON.parse(xhr.responseText);
+      status.textContent = d.message || (d.ok ? '上传完成' : '上传失败');
+      if (window.__toast) window.__toast(d.message || '上传完成', d.ok ? 'success' : 'error');
+    } catch (e) { status.textContent = '上传失败（' + xhr.status + '）'; }
+  };
+  xhr.onerror = function () { label.textContent = '选择文件上传'; status.textContent = '上传失败：网络错误'; };
+  xhr.send(fd);
+};
 </script>
 {% endblock %}

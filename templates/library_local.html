@@ -153,7 +153,7 @@ tr.selected {
 <!-- 归档异常智能归类与一键批量重试看板 -->
 <div class="card pad-md mb-4 archive-failure-card" id="archiveFailureCard" x-data="archiveFailurePanel()" x-init="load()" x-show="total > 0" style="display:none;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.22);border-radius:var(--radius-lg);margin-bottom:var(--space-4);">
   <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-    <div style="display:flex;align-items:center;gap:10px;">
+    <div class="u-flex-c10">
       <span style="font-size:20px;">🚨</span>
       <div>
         <div style="font-weight:600;font-size:14px;color:var(--text-1);">
@@ -162,7 +162,7 @@ tr.selected {
       </div>
     </div>
 
-    <div class="row" style="gap:8px;">
+    <div class="row u-gap8">
       <button type="button" class="btn sm danger" :disabled="busy || !retryableCount" @click="retryAll()" title="重新调度所有失败的归档任务（本地文件已丢失的不可重试）">
         <span x-show="busy" class="spinner"></span>
         <span x-show="!busy" x-text="retryableCount ? ('⚡ 一键重试全部失败任务') : '无可重试任务'">⚡ 一键重试全部失败任务</span>
@@ -249,9 +249,9 @@ tr.selected {
 <div x-data="{view:'grid'}">
   <!-- Filter + view toggle：htmx 局部刷新 #localFiles；
        来源聊天选项来自真实账号聊天列表（chat_sources），不再硬编码 mock 聊天名 -->
-  <div class="card" style="margin-bottom:var(--space-5);">
-    <div class="row" style="justify-content:space-between;">
-      <form class="row" style="gap:var(--space-3);flex:1;" hx-get="/partials/local-files" hx-target="#localFiles" hx-swap="innerHTML" hx-trigger="change">
+  <div class="card local-filter-card u-mb5">
+    <div class="row local-filter-row u-jcsb">
+      <form class="row local-filter-form" style="gap:var(--space-3);flex:1;" hx-get="/partials/local-files" hx-target="#localFiles" hx-swap="innerHTML" hx-trigger="change">
         <div class="field" style="margin:0;min-width:130px;">
           <label>分类</label>
           <select class="select" name="category" aria-label="归档分类">
@@ -287,7 +287,7 @@ tr.selected {
           </select>
         </div>
       </form>
-      <div class="seg">
+      <div class="seg local-view-seg">
         <button :class="view==='grid'?'active':''" @click="view='grid'" aria-label="网格视图">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-grid"/></svg>网格
         </button>

@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 import services.openlist_service as _openlist_mod
 import services.archive_service as _archive_mod
+from core import paths
 
 
 
@@ -358,7 +359,7 @@ async def library_local_delete(request: Request):
                 log.debug("通知后端删除记录失败: %s", e)
 
     if deleted:
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
 
     if not deleted and errors:
@@ -732,7 +733,7 @@ async def library_cloud_retrieve(request: Request):
     if arch_job and arch_job.get("local_path"):
         target_path = _resolve_host_local_path(arch_job["local_path"])
     if not target_path:
-        target_path = os.path.join(APP_ROOT_DIR, "downloads", filename)
+        target_path = paths.downloads(filename)
 
     # 目标落盘路径安全校验：防止覆盖受保护的系统/代码/配置文件或写入软链接
     target_base = os.path.basename(target_path)

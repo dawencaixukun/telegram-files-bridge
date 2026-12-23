@@ -26,7 +26,8 @@ import os
 import time
 from typing import Any, Dict, List, Optional, Protocol
 
-from core.config import APP_ROOT_DIR
+from core import paths
+from core.state_io import load_json, save_json
 
 log = logging.getLogger("bridge.storage")
 
@@ -35,7 +36,7 @@ __all__ = [
     "OpenListProvider", "get_provider", "providers",
 ]
 
-_INDEX_FILE = os.path.join(APP_ROOT_DIR, "storage_index.json")
+_INDEX_FILE = paths.cache("storage_index.json")
 _INDEX_SAVE_INTERVAL = 5.0   # 秒；索引是热路径，写盘要节流
 
 
@@ -56,8 +57,7 @@ class StorageIndex:
             return
         self._loaded = True
         try:
-            with open(self._path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
+            raw = load_json(self._path)
             rows = raw.get("by_uid") if isinstance(raw, dict) else None
             if isinstance(rows, dict):
                 self._rows = {k: v for k, v in rows.items() if isinstance(v, dict)}
@@ -75,15 +75,7 @@ class StorageIndex:
         self._last_save = now
         self._dirty = 0
         try:
-            parent = os.path.dirname(self._path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-            payload = json.dumps({"version": 1, "by_uid": self._rows},
-                                 ensure_ascii=False).encode("utf-8")
-            tmp = self._path + ".tmp"
-            with open(tmp, "wb") as fh:
-                fh.write(payload)
-            os.replace(tmp, self._path)
+            save_json(self._path, {"version": 1, "by_uid": self._rows})
         except Exception as e:  # noqa: BLE001
             log.warning("存储索引写入失败: %s", e)
 

@@ -1634,6 +1634,23 @@ window.__csrfToken = csrfToken;
         });
     });
   };
+  function pauseResume(kind) {
+    return function (a, b) {
+      var args = resolveTaskArgs(a, b);
+      var meta = metaFromEl(args.el) || (args.id != null ? { uniqueId: String(args.id) } : null);
+      if (!meta || !meta.uniqueId) { window.__toast('该记录缺少 uniqueId，无法操作', 'error'); return; }
+      withBtn(args.el, function () {
+        return postJSON('/task/' + kind, { uniqueId: String(meta.uniqueId) })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            if (d && d.ok) { window.__toast(d.message || '已生效', 'success'); setTimeout(refreshTasksTableInPlace, 600); }
+            else window.__toast('操作失败', 'error', (d && d.message) || '后端返回错误');
+            return null;
+          }).catch(function () { window.__toast('操作失败', 'error', '网络错误'); return null; });
+      });
+    };
+  }
+  window.__pauseTask = pauseResume('pause');
+  window.__resumeTask = pauseResume('resume');
   window.__cancelTask = function (a, b) {
     var args = resolveTaskArgs(a, b);
     var meta = metaFromEl(args.el) || (args.id != null ? { uniqueId: String(args.id), telegramId: null } : null);
@@ -1817,68 +1834,6 @@ window.__csrfToken = csrfToken;
   };
 
   /* ---------------- OpenList Card Component for Settings ---------------- */
-  /* ---------------- AI 接入（MCP）：给 Claude/Codex 这类客户端用 ---------------- */
-window.mcpCard = function mcpCard() {
-  return {
-    loading: true,
-    busy: false,
-    token: "",
-    masked: "",
-    endpoint: "/mcp",
-    protocolVersion: "",
-    tools: [],
-    load: function () {
-      var self = this;
-      self.loading = true;
-      return fetch("/api/mcp/info?reveal=1", { credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (!d || !d.ok) return;
-          self.token = d.token || "";
-          self.masked = d.masked || "";
-          self.endpoint = d.endpoint || "/mcp";
-          self.protocolVersion = d.protocolVersion || "";
-          self.tools = d.tools || [];
-        })
-        .catch(function () {})
-        .then(function () { self.loading = false; });
-    },
-    resetToken: function () {
-      var self = this;
-      var ask = window.__uiConfirm
-        ? window.__uiConfirm({ title: "重置 MCP 令牌", danger: true, okText: "重置",
-            warn: "旧令牌立即失效，已配置的 AI 客户端需要重新填入新令牌" })
-        : Promise.resolve(window.confirm("重置后旧令牌立即失效，确定吗？"));
-      return Promise.resolve(ask).then(function (ok) {
-        if (!ok) return null;
-        self.busy = true;
-        return fetch("/api/mcp/token/reset", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "X-CSRF-Token": window.__csrfToken ? window.__csrfToken() : "" }
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.busy = false;
-          if (d && d.ok) {
-            self.token = d.token || "";
-            window.__toast("MCP 令牌已重置", "success");
-          } else {
-            window.__toast("重置失败", "error");
-          }
-        }).catch(function () { self.busy = false; window.__toast("重置失败", "error"); });
-      });
-    },
-    copy: function (text, label) {
-      try {
-        navigator.clipboard.writeText(String(text || ""));
-        window.__toast((label || "") + " 已复制", "success");
-      } catch (e) {
-        window.__toast("复制失败，请手动选中", "error");
-      }
-    },
-    get toolCount() { return this.tools.length; }
-  };
-};
-
 window.openlistCard = function openlistCard() {
     return {
       /* 自动重登熔断状态：服务端连续 3 次登不上就停手，避免把 OpenList
@@ -2775,335 +2730,6 @@ window.openlistCard = function openlistCard() {
     }
   };
 
-  /* ---------------- Session 备份与还原 Card（真实快照列表 + 一键还原） ---------------- */
-  window.sessionBackupCard = function sessionBackupCard() {
-    return {
-      st: {
-        loading: true,
-        status: 'warn',
-        dotClass: 'warn',
-        label: '检查中…',
-        lastBackupTime: '',
-        lastBackupSize: '',
-        lastBackupName: '',
-        lastRestoreTime: '',
-        lastRestoreName: '',
-        remotePath: '',
-        backupCount: 0,
-        uploadedToOpenList: false,
-        message: ''
-      },
-      list: [],
-      localCount: 0,
-      remoteCount: 0,
-      remoteDir: '',
-      remoteError: '',
-      mounts: [],
-      dirSource: '',
-      needsConfig: false,
-      bkDir: '',
-      savingDir: false,
-      // 本地备份目录（绝对路径；空 = 自动推导）
-      localDirInput: '',
-      localDirResolved: '',
-      localSource: '',
-      localWritable: true,
-      savingLocalDir: false,
-      savingDir: false,
-      busy: false,
-      restoring: false,
-      // 删除中的快照（origin:name），用于单行按钮的禁用与文案
-      deleting: '',
-      // 备份目标：false = 传云端（默认，保持原有行为），true = 仅本地。
-      // 记忆在 localStorage，与 openlist_public_base 同一做法。
-      backupLocalOnly: (function () {
-        try { return localStorage.getItem('backup_local_only') === '1'; } catch (e) { return false; }
-      })(),
-      // 备份总开关：是否启用 Session 备份。服务端持久化（.archive_config.json），
-      // 与 localStorage 里的「仅本地」目标切换不是一回事。
-      backupEnabled: true,
-      savingEnabled: false,
-      loading: true,
-      // 当前「立即备份」的目标，供按钮文案与禁用判断使用
-      backupTarget: function () {
-        return this.backupLocalOnly ? 'local' : 'remote';
-      },
-      saveBackupTarget: function () {
-        try {
-          if (this.backupLocalOnly) localStorage.setItem('backup_local_only', '1');
-          else localStorage.removeItem('backup_local_only');
-        } catch (e) {}
-        if (window.__toast) {
-          window.__toast(this.backupLocalOnly ? '已切换为仅本地备份' : '已切换为备份到云端', 'info',
-            this.backupLocalOnly ? '快照只写入本地目录，不再上传' : '快照将上传到 OpenList 冷备目录');
-        }
-      },
-      // 保存「是否启用备份」：关闭后不再生成任何快照（含还原前回滚快照）
-      saveEnabled: function () {
-        if (this.savingEnabled) return;
-        var self = this;
-        this.savingEnabled = true;
-        fetch('/api/session/backup/enabled', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
-          },
-          body: JSON.stringify({ enabled: !!self.backupEnabled })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.savingEnabled = false;
-          if (d && d.ok) {
-            window.__toast(self.backupEnabled ? 'Session 备份已启用' : 'Session 备份已关闭', 'success', d.message || '');
-          } else {
-            window.__toast('保存失败', 'error', (d && d.message) || '服务端异常');
-          }
-          // 失败时 load() 会用服务端真实值把开关翻回去，不留假状态
-          self.load();
-        }).catch(function () {
-          self.savingEnabled = false;
-          window.__toast('保存失败', 'error', '网络连接超时或异常');
-          self.load();
-        });
-      },
-      // 删除单份快照：仅删这一份，不做轮转
-      del: function (it) {
-        if (!it || this.busy || this.restoring) return;
-        var key = it.origin + ':' + it.name;
-        if (this.deleting) return;
-        var where = it.origin === 'remote' ? '云端（OpenList）' : '本地';
-        var self = this;
-        var confirmDel = window.__uiConfirm
-          ? window.__uiConfirm({
-              title: '删除这份快照',
-              danger: true,
-              okText: '删除',
-              meta: [['文件', it.name], ['位置', where]],
-              warn: '只删除这一份，不影响其它快照；删除后无法恢复'
-            })
-          : Promise.resolve(window.confirm('确定要删除这一份快照吗？\n\n文件: ' + it.name + '\n位置: ' + where +
-                '\n\n只删除这一份，不影响其它快照。删除后无法恢复。'));
-        confirmDel.then(function (ok) {
-          if (!ok) return;
-          self.deleting = key;
-        fetch('/api/session/backups/delete', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
-          },
-          body: JSON.stringify({ name: it.name, origin: it.origin })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.deleting = '';
-          if (d && d.ok) {
-            window.__toast('已删除快照', 'success', d.message || it.name);
-          } else {
-            window.__toast('删除失败', 'error', (d && d.message) || '服务端异常');
-          }
-          self.load();
-        }).catch(function () {
-          self.deleting = '';
-          window.__toast('删除失败', 'error', '网络连接超时或异常');
-        });
-        });
-      },
-      load: function () {
-        var self = this;
-        fetch('/api/session/backup/status', { headers: { 'Accept': 'application/json' } })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            self.st.loading = false;
-            if (!d || typeof d !== 'object' || d.ok === false) {
-              self.st.status = 'err';
-              self.st.dotClass = 'err';
-              self.st.label = '状态异常';
-              self.st.message = (d && d.message) || '无法获取备份状态';
-              return;
-            }
-            self.st.status = d.status || 'warn';
-            self.st.dotClass = d.dotClass || 'warn';
-            self.st.label = d.label || '检查中…';
-            self.st.lastBackupTime = d.lastBackupTime || '';
-            self.st.lastBackupSize = d.lastBackupSize || '';
-            self.st.lastBackupName = d.lastBackupName || '';
-            self.st.lastRestoreTime = d.lastRestoreTime || '';
-            self.st.lastRestoreName = d.lastRestoreName || '';
-            self.st.remotePath = d.remotePath || '';
-            self.st.backupCount = d.backupCount || 0;
-            self.st.uploadedToOpenList = !!d.uploadedToOpenList;
-            self.st.message = d.message || '';
-            self.backupEnabled = d.enabled !== false;
-          })
-          .catch(function () {
-            self.st.loading = false;
-            self.st.status = 'err';
-            self.st.dotClass = 'err';
-            self.st.label = '网络异常';
-            self.st.message = '网络连接异常，无法查询备份状态';
-          });
-        return this.loadList();
-      },
-      loadList: function () {
-        var self = this;
-        return fetch('/api/session/backups', { headers: { 'Accept': 'application/json' } })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            self.loading = false;
-            self.list = (d && d.items) || [];
-            self.localCount = (d && d.localCount) || 0;
-            self.remoteCount = (d && d.remoteCount) || 0;
-            self.remoteDir = (d && d.remoteDir) || '';
-            self.remoteError = (d && d.remoteError) || '';
-            self.mounts = (d && d.remoteMounts) || [];
-            self.dirSource = (d && d.remoteSource) || '';
-            self.needsConfig = !!(d && d.needsConfig);
-            // 输入框回显已保存的自定义目录（未配置则留空，表示自动推导）
-            if (!self.bkDir) self.bkDir = (d && d.savedDir) || '';
-            // 本地备份目录：已存的自定义值 + 当前实际生效路径与可写性
-            if (!self.localDirInput) self.localDirInput = (d && d.localDirSaved) || '';
-            self.localDirResolved = (d && d.localDir) || '';
-            self.localSource = (d && d.localSource) || '';
-            self.localWritable = d && d.localWritable !== false;
-          })
-          .catch(function () {
-            self.loading = false;
-            self.list = [];
-            self.remoteError = '无法读取快照列表';
-          });
-      },
-      saveDir: function () {
-        if (this.savingDir) return;
-        var self = this;
-        this.savingDir = true;
-        fetch('/api/session/backup/dir', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
-          },
-          body: JSON.stringify({ dir: (this.bkDir || '').trim() })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.savingDir = false;
-          if (d && d.ok) {
-            window.__toast('备份目录已保存', 'success', d.message || '');
-          } else {
-            window.__toast('保存失败', 'error', (d && d.message) || '服务端异常');
-          }
-          self.bkDir = (d && typeof d.dir === 'string') ? d.dir : self.bkDir;
-          self.load();
-        }).catch(function () {
-          self.savingDir = false;
-          window.__toast('保存失败', 'error', '网络连接超时或异常');
-        });
-      },
-      saveLocalDir: function () {
-        if (this.savingLocalDir) return;
-        var self = this;
-        this.savingLocalDir = true;
-        fetch('/api/session/backup/local-dir', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
-          },
-          body: JSON.stringify({ dir: (this.localDirInput || '').trim() })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.savingLocalDir = false;
-          if (d && d.ok) {
-            window.__toast('本地备份目录已保存', 'success', d.message || '');
-          } else {
-            window.__toast('保存失败', 'error', (d && d.message) || '服务端异常');
-          }
-          // 保存失败时保留用户输入，便于修正；成功则以服务端归一化结果为准
-          if (d && d.ok) self.localDirInput = d.dir || '';
-          self.load();
-        }).catch(function () {
-          self.savingLocalDir = false;
-          window.__toast('保存失败', 'error', '网络连接超时或异常');
-        });
-      },
-      triggerBackup: function () {
-        if (this.busy || this.restoring) return;
-        if (!this.backupEnabled) {
-          window.__toast('Session 备份已关闭', 'info', '请先打开卡片上方的「启用 Session 备份」再备份');
-          return;
-        }
-        var self = this;
-        this.busy = true;
-        fetch('/api/session/backup', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
-          },
-          // 目标由按钮行内的开关决定（localOnly=true 时完全不联网上传）
-          body: JSON.stringify({ localOnly: !!self.backupLocalOnly })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.busy = false;
-          if (d && d.ok) {
-            window.__toast(self.backupLocalOnly ? '本地备份完成' : '备份完成', 'success', d.message || '已生成加密快照');
-          } else {
-            window.__toast('备份失败', 'error', (d && d.message) || '服务端异常');
-          }
-          self.load();
-        }).catch(function () {
-          self.busy = false;
-          window.__toast('备份请求失败', 'error', '网络连接超时或异常');
-        });
-      },
-      restore: function (it) {
-        if (this.restoring || this.busy || !it) return;
-        var self = this;
-        var where = it.origin === 'remote' ? 'OpenList 云端' : '本地';
-        var kind = it.encrypted ? '（加密包）' : '（明文快照）';
-        // 备份总开关关闭时不再生成回滚快照，确认文案必须同步改口：
-        // 不能一边承诺「先留一份快照」一边跳过，那是在骗用户按下确认。
-        var preBody = this.backupEnabled
-          ? '还原过程将：\n1) 先自动生成一份「还原前快照」以便回滚；\n2) 短暂停止下载后端容器，把 td.binlog 与管理台凭据写回；\n3) 自动重新启动后端容器。'
-          : '还原过程将：\n1) 短暂停止下载后端容器，把 td.binlog 与管理台凭据写回；\n2) 自动重新启动后端容器。\n（Session 备份已关闭，本次不会预先生成「还原前快照」，出错无法回滚）';
-        var confirmRestore = window.__uiConfirm
-          ? window.__uiConfirm({
-              title: '用这份快照还原 Session',
-              danger: true,
-              okText: '开始还原',
-              meta: [['快照', it.name], ['位置', where + kind], ['时间', (it.mtimeStr || '—')], ['大小', (it.sizeStr || '—')]],
-              body: preBody,
-              warn: this.backupEnabled ? '期间下载会中断数十秒' : '期间下载会中断数十秒，且没有回滚快照'
-            })
-          : Promise.resolve(window.confirm(
-          '确定要用这份快照还原 Session 吗？\n\n' +
-          '快照: ' + it.name + '\n' +
-          '位置: ' + where + kind + '\n' +
-          '时间: ' + (it.mtimeStr || '—') + '   大小: ' + (it.sizeStr || '—') + '\n\n' +
-          preBody + '\n\n' +
-          '期间下载会中断数十秒，确定继续？'
-        ));
-        confirmRestore.then(function (ok) {
-        if (!ok) return;
-        self.restoring = true;
-        fetch('/api/session/restore', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
-          },
-          body: JSON.stringify({ name: it.name, origin: it.origin, confirm: true })
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          self.restoring = false;
-          if (d && d.ok) {
-            window.__toast('还原完成', 'success', d.message || '会话已还原');
-          } else {
-            window.__toast('还原失败', 'error', (d && d.message) || '服务端异常');
-          }
-          self.load();
-        }).catch(function () {
-          self.restoring = false;
-          window.__toast('还原请求失败', 'error', '网络连接超时或异常');
-        });
-        });
-      }
-    };
-  };
-
   /* ---------------- Telegram FloodWait 智能冷却与倒计时管理器 ---------------- */
   window.floodWaitManager = (function () {
     var timer = null;
@@ -3418,7 +3044,7 @@ window.openlistCard = function openlistCard() {
         try { lkTarget = window.__browseOpenListUrl(cloudPath, openlistUrl) || openlistUrl; } catch (e) { lkTarget = openlistUrl; }
       }
       var lkRow = function (key, val, extra) {
-        return '<div style="display:flex;justify-content:space-between;padding:4px 0;gap:12px;">' +
+        return '<div class="kv-row">' +
           '<span style="color:var(--text-3);white-space:nowrap;">' + key + '</span>' +
           '<span style="' + (extra || '') + 'word-break:break-all;text-align:right;">' + val + '</span></div>';
       };
@@ -3479,10 +3105,10 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">目标网盘</span><span style="font-weight:600;">' + (cloudDrive || '默认网盘') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + cloudPath + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">归档时间</span><span>' + (archivedDate || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">目标网盘</span><span style="font-weight:600;">' + (cloudDrive || '默认网盘') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + cloudPath + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">归档时间</span><span>' + (archivedDate || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = openlistUrl ? 'inline-flex' : 'none';
@@ -3512,9 +3138,9 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘就绪</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">本地文件路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (localPath || '中转目录') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘就绪</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">本地文件路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (localPath || '中转目录') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">文件唯一标识</span><span style="font-family:var(--font-mono);font-size:12px;">' + (uid || '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = 'inline-flex';
@@ -3574,9 +3200,9 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘盘符</span><span style="font-weight:600;">' + (asset.drive || '默认网盘') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.cloudPath || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">归档时间</span><span>' + (asset.archivedDate || '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">网盘盘符</span><span style="font-weight:600;">' + (asset.drive || '默认网盘') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">网盘存储路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.cloudPath || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">归档时间</span><span>' + (asset.archivedDate || '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = asset.openlistUrl ? 'inline-flex' : 'none';
@@ -3608,10 +3234,10 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML =
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">下载时间</span><span>' + (asset.archivedDate || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件大小</span><span>' + (asset.sizeHuman || '—') + '</span></div>' +
-          (asset.cloudPath ? '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">网盘路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + asset.cloudPath + '</span></div>' : '');
+          '<div class="kv-row"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">下载时间</span><span>' + (asset.archivedDate || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">文件大小</span><span>' + (asset.sizeHuman || '—') + '</span></div>' +
+          (asset.cloudPath ? '<div class="kv-row"><span style="color:var(--text-3);">网盘路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + asset.cloudPath + '</span></div>' : '');
       }
       if (btnPrimary) {
         var histUrl = asset.openlistUrl || '';
@@ -3643,9 +3269,9 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML =
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">队列状态</span><span style="color:var(--warn);font-weight:600;">' + (asset.status || '下载中') + '</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">进度</span><span>' + (asset.progress != null ? asset.progress + '%' : '—') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">文件名</span><span style="word-break:break-all;">' + (asset.filename || '—') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">队列状态</span><span style="color:var(--warn);font-weight:600;">' + (asset.status || '下载中') + '</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">进度</span><span>' + (asset.progress != null ? asset.progress + '%' : '—') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = 'inline-flex';
@@ -3668,8 +3294,8 @@ window.openlistCard = function openlistCard() {
       }
       if (detailsEl) {
         detailsEl.innerHTML = 
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘在存</span></div>' +
-          '<div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:var(--text-3);">本地路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.localPath || '中转目录') + '</span></div>';
+          '<div class="kv-row"><span style="color:var(--text-3);">存储状态</span><span style="color:var(--ok);font-weight:600;">本地磁盘在存</span></div>' +
+          '<div class="kv-row"><span style="color:var(--text-3);">本地路径</span><span style="font-family:var(--font-mono);word-break:break-all;">' + (asset.localPath || '中转目录') + '</span></div>';
       }
       if (btnPrimary) {
         btnPrimary.style.display = 'inline-flex';
@@ -4173,23 +3799,23 @@ window.openlistCard = function openlistCard() {
     }
     var maxPct = 0;
     rows.forEach(function (r) { if ((r.pct || 0) > maxPct) maxPct = r.pct; });
-    var html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
+    var html = '<table class="disk-table">';
     rows.forEach(function (r) {
       var barW = maxPct > 0 ? Math.max(1, Math.round((r.pct || 0) / maxPct * 100)) : 0;
       var clickable = !!r.dir;
       html += '<tr' + (clickable ? ' class="disk-row" style="cursor:pointer;" onclick="window.__diskEnter(this)" data-path="' + window.__escHtml(r.path || '') + '"' : ' style="cursor:default;"') + '>'
-        + '<td style="padding:7px 12px;white-space:nowrap;">' + (r.dir ? '📁' : '📄') + '</td>'
-        + '<td style="padding:7px 4px;word-break:break-all;">'
+        + '<td class="disk-icon">' + (r.dir ? '📁' : '📄') + '</td>'
+        + '<td class="disk-name">'
         +   '<span' + (clickable ? ' style="color:var(--brand);font-weight:600;"' : '') + '>' + window.__escHtml(r.name || '') + '</span>'
         +   (r.note ? '<div style="font-size:11px;color:var(--text-3);">' + window.__escHtml(r.note) + '</div>' : '')
         + '</td>'
-        + '<td style="padding:7px 8px;width:26%;">'
+        + '<td class="disk-bar">'
         +   '<div style="height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden;">'
         +     '<div style="height:100%;width:' + barW + '%;background:' + (r.dir ? 'var(--brand)' : 'var(--text-3)') + ';"></div>'
         +   '</div>'
         + '</td>'
-        + '<td style="padding:7px 12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;"><b>' + _diskFmt(r.bytes) + '</b></td>'
-        + '<td style="padding:7px 12px;text-align:right;white-space:nowrap;color:var(--text-3);font-variant-numeric:tabular-nums;">' + (r.pct || 0) + '%</td>'
+        + '<td class="disk-size"><b>' + _diskFmt(r.bytes) + '</b></td>'
+        + '<td class="disk-pct">' + (r.pct || 0) + '%</td>'
         + '</tr>';
     });
     if (d.truncated > 0) {

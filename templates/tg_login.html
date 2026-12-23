@@ -51,7 +51,7 @@
                     <button type="button" class="dd-item" :class="{'is-active': country === item.code}"
                             style="display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 12px;border:none;border-radius:var(--radius-sm);font-size:13px;cursor:pointer;text-align:left;"
                             @click="country=item.code; countryOpen=false; countrySearch=''">
-                      <div style="display:flex;align-items:center;gap:8px;">
+                      <div class="u-flex-c8">
                         <span x-text="item.flag" style="font-size:16px;"></span>
                         <span x-text="item.name"></span>
                       </div>
@@ -92,7 +92,7 @@
           <template x-if="otpLen === 6"><span> · 验证码只有 5 位？<button type="button" class="otp-len-switch" @click="setOtpLen(5)">切换为 5 位</button></span></template>
           <template x-if="otpLen === 5"><span> · 验证码有 6 位？<button type="button" class="otp-len-switch" @click="setOtpLen(6)">切换为 6 位</button></span></template>
         </div>
-        <div class="row mt-4" style="justify-content:space-between;">
+        <div class="row mt-4 u-jcsb">
           <button class="btn ghost" @click="step=1">返回</button>
           <button class="btn primary" :disabled="loading" @click="step2()">
             <span x-show="loading" class="spinner"></span>
@@ -109,7 +109,7 @@
           <label>两步验证密码（可选）</label>
           <input class="input" type="password" x-model="tfa" placeholder="留空则跳过（若账号已开启两步验证则必填）">
         </div>
-        <div class="row mt-4" style="justify-content:space-between;">
+        <div class="row mt-4 u-jcsb">
           <button class="btn ghost" @click="step=2">返回</button>
           <button class="btn primary" :disabled="loading" @click="complete()">
             <span x-show="loading" class="spinner"></span>
@@ -134,7 +134,7 @@
             <span class="pill" style="color:var(--ok);background:rgba(52,211,153,.16);margin-top:6px;"><span class="p-dot"></span>已连接</span>
           </div>
         </div>
-        <div class="row mt-4" style="justify-content:space-between;">
+        <div class="row mt-4 u-jcsb">
           <button class="btn ghost" @click="startNew()">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
             再添加一个账号

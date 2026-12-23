@@ -9,3 +9,6 @@ socksio==1.0.0
 websockets==13.1
 python-multipart==0.0.32
 cryptography==50.0.1
+# Kurigram 内嵌后端（单活多后端的省内存档）：进主依赖保证切换开箱可用，
+# 代码里懒加载 import，未选中时不加载、不占内存。import 名为 pyrogram。
+kurigram==2.2.28

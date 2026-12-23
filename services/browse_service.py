@@ -11,6 +11,7 @@ import re
 import time
 import asyncio
 from typing import Any, Dict, List, Tuple
+from core import paths
 from core.config import (_pick, _pick_id, _fmt_size, _fmt_time, _human_name, _sanitize_note_filename,
                           _infer_rec_ext, _is_video_rec)
 from core import config as _config
@@ -27,6 +28,7 @@ _BROWSE_TYPES = (
     ("media", "媒体"),
     ("link", "链接"),
 )
+from core.state_io import load_json, save_json
 _BROWSE_TYPE_LABELS = {
     "video": "视频", "photo": "图片", "audio": "音频", "document": "文档",
     "file": "文件", "animation": "动图", "url": "链接", "media": "媒体",
@@ -40,142 +42,16 @@ _BROWSE_SEEN_MAX = 64
 CHAT_SOURCE_CACHE: Dict[str, Any] = {"key": None, "value": None}
 
 # ---------------------------------------------------------------------------
-# 侧栏会话隐藏（黑名单，用户手动「关掉不想看的会话」）
-#
-# 侧栏会话来自账号的 dialog 列表（可能上百个，且绝大多数与归档无关）。
-# 集合里存的是【被隐藏】会话的 **chatId 字符串**：关掉谁，谁从侧栏消失；
-# 集合为空 = 显示全部；收藏是硬性标准项，永不进集合（不会被隐藏）。
-# （历史语义曾是白名单收窄：勾=留。用户实测后明确要求改为直觉模型。）
-# 每个进程各自持有内存集合 + 落盘 JSON；进程外改文件不会即时生效（与
-# .subscriptions.json 等既有状态文件同一取舍）。
+# 侧栏会话开关（白名单）：状态与落盘在 core/browse_pins.py 单源维护，
+# Kurigram 后端的缓存白名单（开=缓存/关=不缓存）读同一份集合；
+# 新会话不在白名单 = 默认关，不显示不缓存。
 # ---------------------------------------------------------------------------
-_BROWSE_PIN_FILE = ".browse_pins.json"
-_BROWSE_PINS: set = set()
-_BROWSE_PINS_LOADED = False
-
-
-def _browse_pin_path() -> str:
-    # 每次按当前 APP_ROOT_DIR 解析：测试会切 TG_DATA_DIR，不能模块加载时固化。
-    return os.path.join(_config.APP_ROOT_DIR, _BROWSE_PIN_FILE)
-
-
-def _browse_pins_ensure_loaded() -> None:
-    """首次访问时懒加载。
-
-    不在模块导入期加载：core.state 已经把「状态文件统一在状态层加载」定为单点，
-    这里再插一个导入期加载会重新引入多条加载路径；而懒加载对 TG_DATA_DIR 的
-    切换（测试环境）天然正确。
-    """
-    global _BROWSE_PINS_LOADED
-    if not _BROWSE_PINS_LOADED:
-        _BROWSE_PINS_LOADED = True
-        _browse_pins_load()
-
-
-def _browse_pins_load() -> None:
-    """启动/首次访问时从磁盘恢复置顶列表。文件缺失或损坏都不应影响页面。"""
-    global _BROWSE_PINS
-    try:
-        with open(_browse_pin_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        raw = data.get("pins") if isinstance(data, dict) else data
-        _BROWSE_PINS = {str(x) for x in raw} if isinstance(raw, list) else set()
-        if _BROWSE_PINS:
-            log.info("已恢复侧栏隐藏会话（黑名单）: %d 个", len(_BROWSE_PINS))
-    except FileNotFoundError:
-        pass
-    except Exception as e:  # noqa: BLE001
-        log.warning("侧栏置顶会话恢复失败: %s", e)
-
-
-def _browse_pins_save() -> None:
-    path = _browse_pin_path()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        payload = json.dumps({"pins": sorted(_BROWSE_PINS)}, ensure_ascii=False).encode("utf-8")
-        # tmp + os.replace 原子写：直接 O_TRUNC 直写时崩溃会留下被截断的 JSON，
-        # 下次启动整个置顶列表就丢了（与 _archive_config_save 同一处理）。
-        tmp = f"{path}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
-    except Exception as e:  # noqa: BLE001
-        log.warning("侧栏置顶会话持久化失败: %s", e)
-
-
-def _browse_pins_all() -> List[str]:
-    _browse_pins_ensure_loaded()
-    return sorted(_BROWSE_PINS)
-
-
-def _browse_pins_clear() -> int:
-    """一键清空全部置顶。返回被清除的条数。
-
-    单次落盘而不是逐个删除：逐条调用会产生 N 次磁盘写入与 N 个中间状态。
-    """
-    _browse_pins_ensure_loaded()
-    n = len(_BROWSE_PINS)
-    if n:
-        _BROWSE_PINS.clear()
-        _browse_pins_save()
-        log.info("已一键清空侧栏置顶会话: %d 个", n)
-    return n
-
-
-def _browse_pins_apply_many(chat_ids: Any, pinned: bool) -> int:
-    """批量设置会话显示态。返回实际变更的条数。
-
-    pinned=True  => 开关"开" => 在侧栏显示 => 从黑名单【移除】
-    pinned=False => 开关"关" => 隐藏 => 加入黑名单
-    （字段名 pinned 沿用旧契约，语义已按黑名单翻转。）
-
-    单次落盘：逐个 _browse_pin_apply 会有 N 次磁盘写入，且中途异常会留下
-    「改了一半」的状态。这里先在内存里改完再写一次。
-    """
-    _browse_pins_ensure_loaded()
-    # 必须显式拒绝字符串：迭代 str 会逐字符产出，把 "notalist" 变成
-    # a/i/l/n/o/s/t 七个"会话 ID"写进置顶列表（实测复现）。路由层虽已校验
-    # 是 list，但服务函数自身也要挡住 —— 它会被其它调用方直接使用。
-    if not isinstance(chat_ids, (list, tuple, set)):
-        return 0
-    ids = [str(c).strip() for c in chat_ids if str(c).strip()]
-    if not ids:
-        return 0
-    changed = 0
-    for cid in ids:
-        if pinned:
-            if cid in _BROWSE_PINS:
-                _BROWSE_PINS.discard(cid)
-                changed += 1
-        else:
-            if cid not in _BROWSE_PINS:
-                _BROWSE_PINS.add(cid)
-                changed += 1
-    if changed:
-        _browse_pins_save()
-        log.info("批量%s侧栏会话: %d 个", "显示" if pinned else "隐藏", changed)
-    return changed
-
-
-def _browse_pin_apply(chat_id: Any, pinned: bool) -> bool:
-    """设置单个会话显示态。返回操作后该会话是否在侧栏显示。
-
-    pinned=True  => 显示 => 移出黑名单
-    pinned=False => 隐藏 => 加入黑名单（收藏不受此约束，调用侧已排除）
-    """
-    _browse_pins_ensure_loaded()
-    cid = str(chat_id or "").strip()
-    if not cid:
-        return False
-    if pinned:
-        _BROWSE_PINS.discard(cid)
-    else:
-        _BROWSE_PINS.add(cid)
-    _browse_pins_save()
-    return cid not in _BROWSE_PINS
+from core.browse_pins import (  # noqa: E402,F401
+    _BROWSE_PINS, _browse_pin_apply, _browse_pins_all,
+    _browse_pins_apply_many, _browse_pins_apply_many_ids,
+    _browse_pins_clear, _browse_pins_clear_ids,
+    _browse_pins_ensure_loaded, ensure_migrated, hidden_among,
+    hidden_chat_ids, is_chat_hidden, shown_chat_ids)
 
 
 def _browse_seen_key(tg_id: Any, chat_id: Any, type_: str) -> Tuple[str, str, str]:
@@ -382,7 +258,6 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
     """
     if not tg_id or not chat_id:
         return [], 0, 0, {"collapsed": 0, "loaded": 0}
-    from core.backend import telegram_api_call
     try:
         ch = int(chat_id)
     except (TypeError, ValueError):
@@ -401,13 +276,8 @@ async def _browse_links(tg_id: Any, chat_id: Any, cursor: int = 0, limit: int = 
     prev_len = -1
     for _round in range(12):
         try:
-            res = await telegram_api_call("GetChatHistory", {
-                "chatId": ch,
-                "fromMessageId": cur,
-                "offset": 0,
-                "limit": raw_limit,
-                "onlyLocal": False,
-            }, timeout=25.0)
+            res = await BACKEND.get_chat_history(
+                ch, from_message_id=cur, limit=raw_limit, timeout=25.0)
         except Exception as e:  # noqa: BLE001
             log.warning("browse links(%s,%s) 拉取历史失败: %s", tg_id, chat_id, e)
             break
@@ -520,7 +390,7 @@ def _link_resolve_put(key: str, value: Dict[str, Any]) -> None:
 # 列表页据此在卡片上直接标「已归档」，hide_archived 时整条链接不再列出；
 # 解析弹窗据此把已归档候选默认不勾选。
 # ---------------------------------------------------------------------------
-_LINK_INDEX_FILE = os.path.join(_config.APP_ROOT_DIR, ".link_files.json")
+_LINK_INDEX_FILE = paths.state(".link_files.json")
 _LINK_INDEX: Dict[str, Dict[str, Any]] = {}
 _LINK_INDEX_LOADED = False
 _LINK_INDEX_MAX = 4000
@@ -550,8 +420,7 @@ def _link_index_load() -> None:
         return
     _LINK_INDEX_LOADED = True
     try:
-        with open(_LINK_INDEX_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_LINK_INDEX_FILE)
     except FileNotFoundError:
         return
     except Exception as e:  # noqa: BLE001
@@ -575,11 +444,7 @@ def _link_index_save() -> None:
         return
     _LINK_INDEX_SAVED_AT = now
     try:
-        os.makedirs(_config.APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"links": _LINK_INDEX}, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_LINK_INDEX_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_LINK_INDEX_FILE, {"links": _LINK_INDEX})
     except Exception as e:  # noqa: BLE001
         log.warning("保存链接台账失败: %s", e)
 
@@ -984,11 +849,10 @@ async def chat_sources(force: bool = False) -> List[Dict[str, Any]]:
 async def _browse_tree(force: bool = False, full: bool = False) -> List[Dict[str, Any]]:
     """构建账号→会话树。
 
-    full=False（默认）：应用**黑名单隐藏** —— 用户在「管理会话」里关掉的会话
-    从侧栏消失，其余全部照常显示；集合为空 = 显示全部。收藏永不被隐藏。
-    （历史语义曾是白名单收窄：勾=留。用户实测后明确要求改为"关=隐藏"的
-    直觉模型 —— 关掉谁谁就消失，不需要先勾其它会话。）
-    full=True：返回**完整**列表，不做隐藏。供「管理会话」面板列候选使用。
+    full=False（默认）：应用**白名单开关** —— 只有「管理会话」里显式打开的
+    会话进侧栏，新会话默认关、不显示。收藏永不被隐藏。
+    full=True：返回**完整**列表，不做过滤。供「管理会话」面板列候选使用。
+    全部账号会话列表都拉成功时顺带触发旧黑名单→白名单迁移（全集为准）。
     """
     _browse_pins_ensure_loaded()
     tree: List[Dict[str, Any]] = []
@@ -999,35 +863,46 @@ async def _browse_tree(force: bool = False, full: bool = False) -> List[Dict[str
         return tree
     if not isinstance(telegrams, list):
         return tree
-    # 黑名单隐藏：集合里的是【被隐藏】的会话（收藏不会进集合）。空集 = 全显示。
-    # full=True 时跳过（管理面板要列全部候选）。
-    hidden = _BROWSE_PINS
-    filtering = bool(hidden) and not full
+    universe: List[str] = []
+    complete = bool(telegrams)
+    per_account = []
     for tg in telegrams:
         tg_id = _pick(tg, "telegramId", "telegram_id", "id")
         if tg_id is None:
+            complete = False
             continue
         try:
             chats = await BACKEND.list_chats(tg_id, force=force)
         except Exception as e:  # noqa: BLE001
             log.warning("browse tree: list_chats(%s) 失败: %s", tg_id, e)
             chats = []
+            complete = False
+        if not isinstance(chats, list):
+            chats = []
+            complete = False
+        per_account.append((tg, tg_id, chats))
+        for ch in chats:
+            cid = _pick(ch, "chatId", "chat_id", "id")
+            if cid is not None:
+                universe.append(str(cid))
+    if complete and universe:
+        ensure_migrated(universe)
+    for tg, tg_id, chats in per_account:
         items: List[Dict[str, Any]] = []
-        if isinstance(chats, list):
-            for ch in chats:
-                cid = _pick(ch, "chatId", "chat_id", "id")
-                if cid is None:
-                    continue
-                saved = str(cid) == str(tg_id)
-                # 黑名单：命中即隐藏；收藏是硬性标准项，永不隐藏
-                if filtering and not saved and str(cid) in hidden:
-                    continue
-                title = str(_pick(ch, "title", "name", "channel", "chatName", default="聊天"))
-                items.append({
-                    "chatId": cid,
-                    "title": "收藏 (Saved Messages)" if saved else title,
-                    "saved": saved,
-                })
+        for ch in chats:
+            cid = _pick(ch, "chatId", "chat_id", "id")
+            if cid is None:
+                continue
+            saved = str(cid) == str(tg_id)
+            # 白名单：没显式打开 = 不进侧栏；收藏是硬性标准项，永不隐藏
+            if not full and not saved and is_chat_hidden(cid, tg_id):
+                continue
+            title = str(_pick(ch, "title", "name", "channel", "chatName", default="聊天"))
+            items.append({
+                "chatId": cid,
+                "title": "收藏 (Saved Messages)" if saved else title,
+                "saved": saved,
+            })
         # 排序：收藏恒第 1（硬性标准），其余保持后端返回顺序
         items.sort(key=lambda c: 0 if c["saved"] else 1)
         tree.append({
@@ -1124,9 +999,6 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
         return await _browse_links(tg_id, chat_id, cursor, limit, hide_archived)
     # 一次性归档索引：补页循环里逐文件查归档表（hide_archived 时）
     _ai = _archive_index_snapshot()
-    params: Dict[str, Any] = {"type": type_, "limit": limit}
-    if cursor:
-        params["fromMessageId"] = cursor
     state = _browse_seen_state(_browse_seen_key(tg_id, chat_id, type_))
     # 过滤规则（用户要求，两次迭代）：
     # 1. 图片在浏览页全站屏蔽（包括「全部」分类，收藏里只见视频）；
@@ -1144,22 +1016,13 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
     next_cursor = 0
     min_fill = max(1, int(limit * 0.6))
     for _round in range(8):
-        params: Dict[str, Any] = {"type": type_, "limit": limit}
-        if cur:
-            params["fromMessageId"] = cur
         try:
-            tg = BACKEND._safe_id(tg_id)
-            ch = BACKEND._safe_id(chat_id)
-            cache_key = f"browse_files:{tg}:{ch}:{type_}:{limit}:{cur}"
-            raw = await BACKEND._cached(
-                cache_key,
-                lambda _p=dict(params): BACKEND._request("GET", f"/telegram/{tg}/chat/{ch}/files", params=_p),
-                ttl=60.0,
-            )
+            raw = await BACKEND.list_chat_files_page(
+                tg_id, chat_id, type_=type_, limit=limit, cursor=cur)
         except Exception as e:  # noqa: BLE001
             log.warning("browse files(%s,%s) 失败: %s", tg_id, chat_id, e)
             break
-        page = BACKEND._unwrap_files(raw)
+        page = BACKEND.unwrap_files(raw)
         if not page and _round == 0:
             return [], 0, 0, {"collapsed": 0, "loaded": 0}
         if isinstance(raw, dict):

@@ -15,7 +15,7 @@ import datetime as _dt
 from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 from core.config import (
-    APP_ROOT_DIR, BASE_DIR, CACHE_TTL, TG_READY, _pick, _pick_id,
+    BASE_DIR, CACHE_TTL, TG_READY, _pick, _pick_id,
     _fmt_size, _fmt_time, _match_size_bucket, _classify_file_type,
     ALLOWED_TG_DOMAINS, RE_TG_PRIVATE, RE_TG_PUBLIC, _LINK_PATTERNS, _tg_err_public,
     _resolve_host_local_path, _chat_title, _human_name, _CUSTOM_FILE_NOTES, _is_video_rec
@@ -34,6 +34,7 @@ from core.backend import BACKEND
 from services.browse_service import chat_sources
 from services.throttle_service import throttle_plan_submit, throttle_pending_rows
 from core.logging import log, LOG_STORE
+from core import paths
 
 # 后端 downloadStatus 里「算作任务」的状态。历史值只有 4 个，漏掉了 idle ——
 # 而 Java 后端在**归档成功后删除本地文件**时会把 downloadStatus 重置为 'idle'
@@ -109,7 +110,7 @@ def _local_stock_exists(task: Dict[str, Any]) -> bool:
 # FileRecord，只按任务记录聚合就永远读不到它们 —— 页面看不到、下不了、
 # 删不了，只能占着磁盘（用户 m03675）。按磁盘扫描补成同构行。
 # ---------------------------------------------------------------------
-_DOWNLOADS_DIR = os.path.join(APP_ROOT_DIR, "downloads")
+_DOWNLOADS_DIR = paths.downloads()
 _DOWNLOADS_UID_PREFIX = "local:"
 _DOWNLOADS_SCAN_TTL = 5.0
 _DOWNLOADS_SCAN: Dict[str, Any] = {"ts": 0.0, "items": []}
@@ -326,6 +327,8 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
             status = "pending"
     elif dl_status == "downloading":
         status = "download"
+    elif dl_status == "paused":
+        status = "paused"
     elif dl_status == "error":
         status = "failed"
     else:
@@ -430,6 +433,7 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
         "_archived_at_formatted": _fmt_time(rec.get("completionDate")),
         "_date_ts": date_ts,
         "_size_bytes": size if isinstance(size, (int, float)) else None,
+        "_sha256": str(rec.get("sha256") or ""),
         "_dl_bytes": dl_bytes,
         "_dl_sampled_at": time.time(),
         "_ul_bytes": ul_bytes,
@@ -559,7 +563,7 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
     have_all_files = False
     try:
         raw = await BACKEND.list_all_files_page_info(force=force)
-        all_files = BACKEND._unwrap_files(raw)
+        all_files = BACKEND.unwrap_files(raw)
         have_all_files = True
         records: List[Dict[str, Any]] = list(all_files)
         if isinstance(raw, dict):
@@ -572,8 +576,8 @@ async def _build_tasks(force: bool = False) -> List[Dict[str, Any]]:
                 if not nxt or nxt == cursor or len(all_files) < 500:
                     break
                 cursor = nxt
-                raw = await BACKEND._request("GET", "/files", params={"limit": 500, "fromMessageId": cursor})
-                page = BACKEND._unwrap_files(raw)
+                raw = await BACKEND.list_all_files_page(cursor)
+                page = BACKEND.unwrap_files(raw)
                 if not page:
                     break
                 records.extend(page)
@@ -1013,7 +1017,7 @@ def alerts_snapshot() -> List[Dict[str, Any]]:
 
 def _disk_usage() -> Dict[str, Any]:
     try:
-        usage = shutil.disk_usage(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        usage = shutil.disk_usage(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
         total_gb = usage.total / (1 << 30)
         used_gb = usage.used / (1 << 30)
         return {
@@ -1030,7 +1034,7 @@ async def _disk_usage_async() -> Dict[str, Any]:
     return await asyncio.to_thread(_disk_usage)
 
 
-_DISK_HISTORY_FILE = os.path.join(APP_ROOT_DIR, ".disk_usage_history.json")
+_DISK_HISTORY_FILE = paths.state(".disk_usage_history.json")
 
 
 def _record_disk_sample(used_gb: float) -> None:
@@ -1236,7 +1240,7 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
     _raw_files = []
     try:
         _raw = await BACKEND.list_all_files_page_info(force=False)
-        _raw_files = list(BACKEND._unwrap_files(_raw) or [])
+        _raw_files = list(BACKEND.unwrap_files(_raw) or [])
         for f in _raw_files:
             v = f.get("downloadedSize")
             if not v and str(f.get("downloadStatus") or "") == "completed":
@@ -1764,7 +1768,7 @@ async def _resolve_links_to_files(
                             if reg_dirty2:
                                 _downloaded_registry_save()
                             # 清后端数据缓存，否则 /files 旧数据让新任务不可见（任务表+告警都不触发）
-                            BACKEND._cache.clear()
+                            BACKEND.invalidate_cache()
                     except Exception as e:  # noqa: BLE001
                         log.error("start-download-multiple 失败: %s", e)
                         errors.append(_tg_err_public(e))

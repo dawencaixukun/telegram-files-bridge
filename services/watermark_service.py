@@ -9,9 +9,8 @@ import time
 import shutil
 import asyncio
 from typing import Any, Dict, List, Optional, Tuple
-from core.config import (
-    APP_ROOT_DIR, BASE_DIR, _pick_id, _resolve_host_local_path
-)
+from core import paths
+from core.config import BASE_DIR, _pick_id, _resolve_host_local_path
 from core.state import (
     _ARCHIVE_CONFIG, _WAITING_DISK_TASKS, _WAITING_DISK_TASKS_MAX, _ARCHIVE_JOBS,
     _waiting_disk_save, _TASKS_CACHE, _tasks_cache_invalidate
@@ -23,7 +22,7 @@ from core.logging import log, LOG_STORE
 def _get_disk_free_gb() -> float:
     """获取应用所在磁盘分区的可用空间（GB）。"""
     try:
-        usage = shutil.disk_usage(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        usage = shutil.disk_usage(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
         return usage.free / (1024 ** 3)
     except Exception:
         return 999.0
@@ -32,7 +31,7 @@ def _get_disk_free_gb() -> float:
 def _get_disk_usage_percent() -> float:
     """获取应用所在磁盘分区的实际使用率百分比（0.0 ~ 100.0）。"""
     try:
-        usage = shutil.disk_usage(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        usage = shutil.disk_usage(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
         if usage.total <= 0:
             return 0.0
         return (usage.used / usage.total) * 100.0
@@ -256,7 +255,7 @@ async def _notify_backend_remove_uid(uid: str) -> None:
     except Exception as e:
         log.debug("_notify_backend_remove_uid 失败: %s", e)
     finally:
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
 
 

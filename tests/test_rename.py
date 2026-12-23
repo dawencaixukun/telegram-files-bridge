@@ -1,0 +1,391 @@
+# -*- coding: utf-8 -*-
+"""乱码命名测试：判定/提示词/解析/防重名/确认改名台账同步（mock）。"""
+import asyncio
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from services import rename_service as rs
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_garbled(self):
+        cases = {
+            "42d713220ccba8a9ec7eb8c89fa26ade.mp4": "hash",
+            "5_6131707818161478748.mp4": "hash",
+            "trim_head_0e1dcea1.mp4": "hash",
+            "2gqKUXqFnQk1FB-Q_1920p.mp4": "hash",
+            "54.mp4": "numeric",
+            "(6).mp4": "numeric",
+            "IMG_1249.MP4": "serial",
+            "VID_20260316_182412_822.mp4": "serial",
+            "TG搜 @fljcangku (48).mp4": "source",
+            "[资源来源，萝次元 luolcy.club].mp4": "source",
+            "12月8日 (22).mov": "date_only",
+        }
+        for name, cat in cases.items():
+            self.assertEqual(rs.classify_name(name), cat, name)
+
+    def test_normal_and_remarked_skipped(self):
+        for name in ("优优1.mp4", "优优 2.mp4", "台北娜娜-红色高跟鞋.mp4",
+                     "jennypinky-黄色碎花内衣.mp4", "白色蕾丝连体衣-白丝.mp4",
+                     "notes.txt"):
+            self.assertIsNone(rs.classify_name(name), name)
+
+
+class PromptParseTest(unittest.TestCase):
+    def test_build_messages_custom_prompt(self):
+        msgs = rs.build_messages("我的破甲提示词", ["QUJD"], "54.mp4")
+        self.assertEqual(msgs[0]["content"], "我的破甲提示词")
+        self.assertIn("data:image/jpeg;base64,QUJD",
+                      msgs[1]["content"][1]["image_url"]["url"])
+
+    def test_sanitize(self):
+        self.assertEqual(rs.sanitize_suggestion("台北娜娜-红色高跟鞋", ".mp4"),
+                         "台北娜娜-红色高跟鞋.mp4")
+        self.assertEqual(rs.sanitize_suggestion('"a/b:c.mp4"', ".mp4"), "abc.mp4")
+        self.assertEqual(rs.sanitize_suggestion("抱歉，我无法处理这张图片", ".mp4"), "")
+        self.assertEqual(rs.sanitize_suggestion("", ".mp4"), "")
+
+    def test_dedupe(self):
+        taken = {"a.mp4", "a-2.mp4"}
+        self.assertEqual(rs.dedupe_name("a.mp4", taken), "a-3.mp4")
+        self.assertEqual(rs.dedupe_name("b.mp4", taken), "b.mp4")
+
+
+class ConfirmRenameTest(unittest.TestCase):
+    def test_confirm_syncs_ledger(self):
+        with tempfile.TemporaryDirectory() as td:
+            item = {"id": "x1", "path": "/onedrive/yello/54.mp4",
+                    "name": "54.mp4", "size": 1, "category": "numeric",
+                    "status": "suggested", "suggested": "新名.mp4",
+                    "error": "", "updated": 0}
+            rs._items = [item]
+            rs._items_loaded = True
+
+            class FakeResp:
+                status_code = 200
+
+            class FakeClient:
+                async def post(self, url, json=None, headers=None):
+                    self.called = (url, json)
+                    return FakeResp()
+
+            fake_ol = mock.MagicMock()
+            fake_ol._openlist_token = mock.AsyncMock(return_value="tok")
+            fake_ol._openlist_list_all = mock.AsyncMock(
+                return_value=(200, [{"name": "54.mp4"}], ""))
+            fake_ol._openlist_client = FakeClient()
+            fake_ol._openlist_env = lambda r: (200, {}, "")
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.dict(sys.modules,
+                                 {"services.openlist_service": fake_ol}), \
+                 mock.patch.object(rs, "sync_ledger",
+                                   return_value=(2, 1)) as sync:
+                out = asyncio.run(rs.confirm_rename("x1", "台北娜娜-红色高跟鞋"))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["newPath"], "/onedrive/yello/台北娜娜-红色高跟鞋.mp4")
+            sync.assert_called_once()
+            self.assertEqual(item["status"], "done")
+
+    def test_config_key_not_echoed(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, "state", n)), \
+                 mock.patch.object(rs.paths, "secrets",
+                                   lambda n="": os.path.join(td, "secrets", n)):
+                rs.save_config("https://x/v1/", "m1", "自定义", "", "secret-key")
+                cfg = rs.public_config()
+                self.assertTrue(cfg["has_key"])
+                self.assertNotIn("secret-key", str(cfg))
+                self.assertEqual(cfg["custom_prompt"], "自定义")
+                mode = os.stat(os.path.join(td, "secrets", ".rename_api_key")).st_mode
+                self.assertEqual(mode & 0o777, 0o600)
+
+
+class LocalSourceTest(unittest.TestCase):
+    def setUp(self):
+        self._old_items, self._old_loaded = rs._items, rs._items_loaded
+        rs._items, rs._items_loaded = [], True
+
+    def tearDown(self):
+        rs._items, rs._items_loaded = self._old_items, self._old_loaded
+
+    def test_source_defaults_cloud_and_old_items_normalized(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)):
+                self.assertEqual(rs.load_config()["source"], "cloud")
+                rs.save_config("", "", "", "", source="local")
+                self.assertEqual(rs.load_config()["source"], "local")
+                rs.save_config("", "", "", "")  # 不传来源保留选择
+                self.assertEqual(rs.load_config()["source"], "local")
+        rs._items_loaded = False
+        with tempfile.TemporaryDirectory() as td:
+            import json
+            with open(os.path.join(td, ".rename_items.json"), "w") as f:
+                json.dump([{"id": "a", "path": "/onedrive/yello/54.mp4",
+                            "name": "54.mp4", "status": "pending"}], f)
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)):
+                items = rs.load_items()
+            self.assertEqual(items[0]["source"], "cloud")
+
+    def test_scan_local_classifies_and_keeps_cloud_items(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = os.path.join(td, "downloads", "tg")
+            os.makedirs(os.path.join(dl, "sub"))
+            for rel in ("54.mp4", "优优1.mp4", "台北娜娜-红色高跟鞋.mp4",
+                        os.path.join("sub", "IMG_1249.MP4"), "notes.txt"):
+                with open(os.path.join(dl, rel), "wb") as f:
+                    f.write(b"x" * 10)
+            rs._items = [{"id": "c1", "source": "cloud",
+                          "path": "/onedrive/yello/26.mp4", "name": "26.mp4",
+                          "size": 1, "category": "numeric",
+                          "status": "suggested", "suggested": "云名.mp4",
+                          "error": "", "updated": 0}]
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.object(rs.paths, "downloads", lambda n="": dl):
+                out = asyncio.run(rs.scan(source="local", local_dir=dl))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["source"], "local")
+            self.assertEqual(out["total"], 2)  # 54.mp4 + IMG_1249
+            self.assertEqual(out["skipped_normal"], 2)
+            by_source = {r["source"] for r in rs._items}
+            self.assertEqual(by_source, {"cloud", "local"})
+            local = [r for r in rs._items if r["source"] == "local"]
+            self.assertTrue(all(r["path"].startswith(dl) for r in local))
+
+    def test_confirm_local_renames_and_syncs_ledger(self):
+        with tempfile.TemporaryDirectory() as td:
+            old = os.path.join(td, "54.mp4")
+            with open(old, "wb") as f:
+                f.write(b"video")
+            item = {"id": "l1", "source": "local", "path": old,
+                    "name": "54.mp4", "size": 5, "category": "numeric",
+                    "status": "suggested", "suggested": "新名.mp4",
+                    "error": "", "updated": 0}
+            rs._items = [item]
+            import core.state as core_state
+            from services.storage_provider import storage_index
+            jobs = {"j1": {"local_path": old, "filename": "54.mp4",
+                           "remote_path": "/onedrive/yello/54.mp4"}}
+            reg = {"u1": {"local_path": old, "filename": "54.mp4"}}
+            rows = {"u1": {"path": "/onedrive/yello/54.mp4",
+                           "local_path": old, "name": "54.mp4"}}
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.object(core_state, "_ARCHIVE_JOBS", jobs), \
+                 mock.patch.object(core_state, "_DOWNLOADED_REGISTRY", reg), \
+                 mock.patch.object(core_state, "_archive_save", lambda: None), \
+                 mock.patch.object(core_state, "_downloaded_registry_save",
+                                   lambda: None), \
+                 mock.patch.object(storage_index, "_rows", rows), \
+                 mock.patch.object(storage_index, "load", lambda: None), \
+                 mock.patch.object(storage_index, "save", lambda force=False: None):
+                out = asyncio.run(rs.confirm_rename("l1", "台北娜娜-红色高跟鞋"))
+            new = os.path.join(td, "台北娜娜-红色高跟鞋.mp4")
+            self.assertTrue(out["ok"], out)
+            self.assertTrue(os.path.isfile(new))
+            self.assertFalse(os.path.exists(old))
+            self.assertEqual(jobs["j1"]["local_path"], new)
+            self.assertEqual(jobs["j1"]["filename"], "台北娜娜-红色高跟鞋.mp4")
+            # 云端 remote_path 不动
+            self.assertEqual(jobs["j1"]["remote_path"], "/onedrive/yello/54.mp4")
+            self.assertEqual(reg["u1"]["local_path"], new)
+            self.assertEqual(rows["u1"]["local_path"], new)
+            self.assertEqual(item["status"], "done")
+            # 冲突不覆盖
+            with open(old, "wb") as f:
+                f.write(b"again")
+            item.update(path=old, name="54.mp4", status="suggested")
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)):
+                out2 = asyncio.run(rs.confirm_rename("l1", "台北娜娜-红色高跟鞋"))
+            self.assertFalse(out2["ok"])
+            self.assertTrue(os.path.isfile(old))
+
+
+class FetchModelsTest(unittest.TestCase):
+    def _fake_client(self, status, payload, seen):
+        class FakeResp:
+            status_code = status
+            text = ""
+            def json(self):
+                return payload
+        class FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def get(self, url, headers=None):
+                seen["url"] = url
+                seen["headers"] = headers or {}
+                return FakeResp()
+        return FakeClient
+
+    def test_fetch_models_uses_stored_key_not_echoed(self):
+        with tempfile.TemporaryDirectory() as td:
+            seen = {}
+            payload = {"data": [{"id": "vision-b"}, {"id": "vision-a"},
+                                {"id": "vision-a"}]}
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, "state", n)), \
+                 mock.patch.object(rs.paths, "secrets",
+                                   lambda n="": os.path.join(td, "secrets", n)):
+                rs.save_config("https://gw.example/v1", "", "", "",
+                               "stored-secret")
+                with mock.patch.object(rs.httpx, "AsyncClient",
+                                       self._fake_client(200, payload, seen)):
+                    out = asyncio.run(rs.fetch_models("", ""))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["models"], ["vision-a", "vision-b"])
+            self.assertEqual(seen["url"], "https://gw.example/v1/models")
+            self.assertEqual(seen["headers"]["Authorization"],
+                             "Bearer stored-secret")
+            self.assertNotIn("stored-secret", str(out))
+
+    def test_fetch_models_error_has_status(self):
+        seen = {}
+        payload = {"error": {"message": "invalid api key"}}
+        with mock.patch.object(rs, "_api_key", return_value=""), \
+             mock.patch.object(rs.httpx, "AsyncClient",
+                               self._fake_client(401, payload, seen)):
+            out = asyncio.run(rs.fetch_models(
+                "https://gw.example/v1/chat/completions", "bad-key"))
+        self.assertFalse(out["ok"])
+        self.assertIn("401", out["message"])
+        self.assertIn("invalid api key", out["message"])
+        self.assertNotIn("bad-key", str(out))
+        self.assertEqual(seen["url"], "https://gw.example/v1/models")
+
+    def test_fetch_models_no_base_url(self):
+        with mock.patch.object(rs, "load_config",
+                               return_value={"base_url": "", "model": "",
+                                             "custom_prompt": "", "root": "",
+                                             "source": "cloud"}):
+            out = asyncio.run(rs.fetch_models("", ""))
+        self.assertFalse(out["ok"])
+        self.assertIn("base_url", out["message"])
+
+
+class RenamePageRenderTest(unittest.TestCase):
+    def test_page_renders_with_common_ctx(self):
+        # 回归：/rename 只传 request 时 base.html 的 alerts 未定义整页 500。
+        from routers import rename as rename_router
+
+        async def fake_ctx(request, page_id="", active_nav="", **kw):
+            return {"request": request, "page_id": page_id,
+                    "active_nav": active_nav, "alerts": [], "alert_count": 0,
+                    "session_state": "ok", "session_dot_class": "ok",
+                    "session_label": "", "session_sub": "", "tg_state": "ok",
+                    "tg_dot_class": "ok", "tg_label": "", "tg_sub": "",
+                    "tg_accounts": [], "running_count": 0,
+                    "local_unarchived": 0, "isolated_count": 0,
+                    "done_today": 0, "now_fmt": "00:00", "stats": {},
+                    "recent_tasks": [], "tasks": []}
+
+        class FakeRequest:
+            scope = {"type": "http", "method": "GET", "path": "/rename",
+                     "headers": [], "query_string": b"", "server": ("t", 80),
+                     "scheme": "http", "client": ("t", 1), "root_path": ""}
+            url = "http://t/rename"
+
+        with mock.patch.object(rename_router, "_ctx", fake_ctx):
+            resp = asyncio.run(rename_router.rename_page(FakeRequest()))
+        self.assertEqual(resp.status_code, 200)
+        body = resp.body.decode("utf-8")
+        self.assertIn("乱码命名", body)
+        for label in ("base_url", "api_key", "model", "拉取模型",
+                      "云端（归档目录）", "本地（下载落地目录）"):
+            self.assertIn(label, body)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class DirPickerTest(unittest.TestCase):
+    def _tree(self, td):
+        dl = os.path.join(td, "downloads", "tg")
+        os.makedirs(os.path.join(dl, "a", "a1"))
+        os.makedirs(os.path.join(dl, "b"))
+        with open(os.path.join(dl, "54.mp4"), "wb") as f:
+            f.write(b"x")
+        with open(os.path.join(dl, "a", "26.mp4"), "wb") as f:
+            f.write(b"x")
+        return dl
+
+    def test_list_local_dirs_only_dirs_and_confined(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = self._tree(td)
+            with mock.patch.object(rs.paths, "downloads", lambda n="": dl):
+                out = rs.list_local_dirs(dl)
+                self.assertTrue(out["ok"])
+                self.assertEqual([d["name"] for d in out["dirs"]], ["a", "b"])
+                self.assertEqual(out["parent"],
+                                 os.path.realpath(os.path.dirname(dl)))
+                sub = rs.list_local_dirs(os.path.join(dl, "a"))
+                self.assertEqual([d["name"] for d in sub["dirs"]], ["a1"])
+                # 穿越到 downloads 之外 / 全盘一律拒绝
+                for bad in ("/", "/etc", os.path.join(dl, "..", ".."),
+                            os.path.join(dl, "nope")):
+                    self.assertFalse(rs.list_local_dirs(bad)["ok"], bad)
+                    self.assertFalse(rs.scan_local(bad)["ok"], bad)
+
+    def test_scan_local_only_selected_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = self._tree(td)
+            rs._items = []
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.object(rs.paths, "downloads", lambda n="": dl):
+                out = rs.scan_local(os.path.join(dl, "a"))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["total"], 1)  # 只扫 a，不含根下 54.mp4
+            self.assertEqual(rs._items[0]["name"], "26.mp4")
+
+    def test_cloud_dir_normalize_and_root_scan_rejected(self):
+        self.assertEqual(rs.normalize_cloud_dir("onedrive/yello/"), "/onedrive/yello")
+        self.assertEqual(rs.normalize_cloud_dir("/onedrive/../etc"), "/etc")
+        self.assertEqual(rs.normalize_cloud_dir(""), "")
+        out = asyncio.run(rs.scan_cloud("/"))
+        self.assertFalse(out["ok"])
+
+    def test_list_cloud_dirs_only_dirs(self):
+        async def fake_list(token, path):
+            return 200, [{"name": "yello", "is_dir": True},
+                         {"name": "54.mp4", "is_dir": False},
+                         {"name": "优优", "is_dir": True}], ""
+        import services.openlist_service as ol
+        async def fake_token():
+            return "tok"
+        with mock.patch.object(ol, "_openlist_token", fake_token), \
+             mock.patch.object(ol, "_openlist_list_all", fake_list):
+            out = asyncio.run(rs.list_cloud_dirs("/onedrive"))
+        self.assertTrue(out["ok"])
+        self.assertEqual([d["path"] for d in out["dirs"]],
+                         ["/onedrive/yello", "/onedrive/优优"])
+        self.assertEqual(out["parent"], "/")
+
+    def test_config_roots_separate(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)):
+                rs.save_config("", "", "", "onedrive/yello",
+                               local_root="/data/downloads/tg/a")
+                cfg = rs.load_config()
+                self.assertEqual(cfg["root"], "/onedrive/yello")
+                self.assertEqual(cfg["local_root"], "/data/downloads/tg/a")
+                rs.save_config("", "", "", "/onedrive/other")  # 不传本地保留
+                cfg = rs.load_config()
+                self.assertEqual(cfg["root"], "/onedrive/other")
+                self.assertEqual(cfg["local_root"], "/data/downloads/tg/a")

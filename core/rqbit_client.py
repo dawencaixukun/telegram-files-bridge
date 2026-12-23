@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from core.config import APP_ROOT_DIR
+from core import paths
 
 log = logging.getLogger("rqbit")
 
@@ -48,8 +48,8 @@ def _auth_path() -> str:
     explicit = os.environ.get("RQBIT_AUTH_FILE", "").strip()
     if explicit:
         return explicit
-    parent = os.path.dirname(os.path.abspath(APP_ROOT_DIR.rstrip("/")))
-    for cand in (os.path.join(parent, ".rqbit_auth"), os.path.join(APP_ROOT_DIR, ".rqbit_auth")):
+    parent = os.path.dirname(os.path.abspath(paths.root().rstrip("/")))
+    for cand in (os.path.join(parent, ".rqbit_auth"), paths.secrets(".rqbit_auth")):
         if os.path.exists(cand):
             return cand
     return os.path.join(parent, ".rqbit_auth")

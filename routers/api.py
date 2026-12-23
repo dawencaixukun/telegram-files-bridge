@@ -575,7 +575,7 @@ async def api_tg_quick_download(request: Request):
         ]
         await BACKEND.start_download_multiple({"files": backend_files})
         _tasks_cache_invalidate()
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
 
         log.info("直投下载成功提交 %d 个文件 (auto_archive=%s, dir=%s)", len(payload_files), auto_archive, archive_dir)
         resp = {
@@ -626,6 +626,21 @@ async def api_tg_floodwait_reset():
     return {"ok": True, "message": f"已成功强制清除 FloodWait 冷却状态，恢复了 {woken} 条挂起调度"}
 
 
+async def _preview_thumb_response(data, ctype, unique_id, chat="", msg=""):
+    """缩略图字节 → Response；白图/黑图/纯色废图换抽帧图，换不到退回原图。"""
+    try:
+        blank = await asyncio.to_thread(thumb_is_blank, unique_id, data)
+    except Exception:
+        blank = False
+    if blank:
+        frame = await frame_replacement(unique_id, chat, msg)
+        if frame:
+            return Response(content=frame, media_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=86400"})
+    return Response(content=data, media_type=ctype,
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/preview/{telegram_id}/{unique_id}")
 async def preview_file(request: Request, telegram_id: str, unique_id: str,
                        chat: str = "", msg: str = "", heal: str = ""):
@@ -643,8 +658,7 @@ async def preview_file(request: Request, telegram_id: str, unique_id: str,
     if heal not in ("1", "true", "yes"):
         try:
             data, ctype = await BACKEND.fetch_file_bytes(telegram_id, unique_id)
-            return Response(content=data, media_type=ctype,
-                            headers={"Cache-Control": "private, max-age=86400"})
+            return await _preview_thumb_response(data, ctype, unique_id, chat, msg)
         except Exception:
             pass
         # 后端 /file/{uid} 只认它自己库里的 FileRecord，「链接」页解析出来的消息
@@ -653,25 +667,27 @@ async def preview_file(request: Request, telegram_id: str, unique_id: str,
         # 补图落盘时记过路径，这里直接读盘。
         cached = _thumb_heal_local_bytes(unique_id)
         if cached:
-            return Response(content=cached[0], media_type=cached[1],
-                            headers={"Cache-Control": "private, max-age=86400"})
+            return await _preview_thumb_response(cached[0], cached[1], unique_id, chat, msg)
     # 缩略图未在 TDLib 本地（后端 500 "not downloaded"）：补下载一次。
     # 注意补图后引用可能漂移 —— 用 heal 返回的**当前** uniqueId 取字节；
     # 且补图完成后后端的 uid 映射经 WS 异步更新，带两次短退避重试。
     new_uid = await _heal_thumbnail(unique_id, chat, msg)
     if not new_uid:
+        # 无缩略图（document 视频等）：试抽帧替换，仍无才 404 占位
+        frame = await frame_replacement(unique_id, chat, msg)
+        if frame:
+            return Response(content=frame, media_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=86400"})
         return Response(content=b"", status_code=404, media_type="image/jpeg")
     cached = _thumb_heal_local_bytes(new_uid) or _thumb_heal_local_bytes(unique_id)
     if cached:
-        return Response(content=cached[0], media_type=cached[1],
-                        headers={"Cache-Control": "private, max-age=86400"})
+        return await _preview_thumb_response(cached[0], cached[1], unique_id, chat, msg)
     for wait in (0.0, 0.5, 1.5):
         if wait:
             await asyncio.sleep(wait)
         try:
             data, ctype = await BACKEND.fetch_file_bytes(telegram_id, new_uid)
-            return Response(content=data, media_type=ctype,
-                            headers={"Cache-Control": "private, max-age=86400"})
+            return await _preview_thumb_response(data, ctype, unique_id, chat, msg)
         except Exception:
             continue
     log.info("preview %s/%s 补图后仍失败 (new uid %s)", telegram_id, unique_id, new_uid)

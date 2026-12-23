@@ -196,8 +196,7 @@ async def _enqueue_new(rule: Dict[str, Any], files: List[Dict[str, Any]]) -> int
 
     try:
         await BACKEND.start_download_multiple({"files": payload})
-        if hasattr(BACKEND, "_cache") and isinstance(getattr(BACKEND, "_cache", None), dict):
-            BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
         log.info("监听自动入队 %d 个新文件（rule=%s, chat=%s）",
                  len(payload), rule.get("id"), rule.get("chatId"))
@@ -299,13 +298,7 @@ async def _search_text_messages(tg: Any, ch: Any, limit: int = 30) -> List[Dict[
     """TDLib SearchChatMessages：搜该会话最近的文本消息（不过滤类型、无关键词 →
     TdLib 要求 query 非空时才全量检索；空 query 配 sender/filter 亦可，这里
     用 query='t.me' 直接命中含链接的消息，省掉逐条拉文本的开销）。"""
-    from core.backend import telegram_api_call
-    res = await telegram_api_call("SearchChatMessages", {
-        "chatId": int(ch),
-        "query": "t.me",
-        "offsetMessageId": 0,
-        "limit": limit,
-    }, timeout=25.0)
+    res = await BACKEND.search_chat_messages(ch, query="t.me", limit=limit, timeout=25.0)
     if not isinstance(res, dict):
         return []
     msgs = res.get("messages") or res.get("totalMessages") and [] or []
@@ -751,17 +744,10 @@ async def _auto_rename_archived_job(job: Dict[str, Any], new_stem: str) -> bool:
 
 async def sync_chat_custom_notes(tg_id: Any, chat_id: Any, limit: int = 40) -> int:
     """拉取指定会话最近消息，识别用户备注并写入 _CUSTOM_FILE_NOTES；对已归档无名文件自动重命名。"""
-    if not hasattr(BACKEND, "telegram_api"):
+    if not hasattr(BACKEND, "get_chat_history"):
         return 0
-    from core.backend import telegram_api_call
     try:
-        res = await telegram_api_call("GetChatHistory", {
-            "chatId": int(chat_id),
-            "fromMessageId": 0,
-            "offset": 0,
-            "limit": limit,
-            "onlyLocal": False,
-        }, timeout=12.0)
+        res = await BACKEND.get_chat_history(chat_id, limit=limit, timeout=12.0)
     except Exception:  # noqa: BLE001
         return 0
     if not isinstance(res, dict):
@@ -786,10 +772,7 @@ async def sync_chat_custom_notes(tg_id: Any, chat_id: Any, limit: int = 40) -> i
             missing_reply_mids.add(rmid)
     for rmid in list(missing_reply_mids)[:5]:
         try:
-            rmsg = await telegram_api_call("GetMessage", {
-                "chatId": int(chat_id),
-                "messageId": rmid,
-            }, timeout=6.0)
+            rmsg = await BACKEND.get_message(chat_id, rmid, timeout=6.0)
             if isinstance(rmsg, dict) and rmsg.get("id"):
                 msgs.append(rmsg)
                 seen_mids.add(int(rmsg.get("id") or 0))
@@ -829,8 +812,7 @@ async def sync_chat_custom_notes(tg_id: Any, chat_id: Any, limit: int = 40) -> i
 
     if changed:
         _custom_notes_save()
-        if hasattr(BACKEND, "_cache") and isinstance(getattr(BACKEND, "_cache", None), dict):
-            BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
     return changed
 
