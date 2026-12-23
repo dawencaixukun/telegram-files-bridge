@@ -1,0 +1,477 @@
+# -*- coding: utf-8 -*-
+"""
+services/thumb_frame_service.py — 白图/黑图缩略图检测与抽帧替换
+================================================================
+有些视频上传者没设封面，TG 自动截第一帧当缩略图，恰好是白屏/黑屏/
+纯色片头，卡片上就是一张废图，视频本身有内容。本模块：
+
+1. 检测：缩略图字节算灰度均值/标准差，近全白、近全黑、近纯色低方差
+   判定为废图（阈值保守，正常暗场图方差远高于阈值，不误杀）。
+   判定按 uid 缓存（内存 + cache/frame_thumbs/verdicts.json），不重复算。
+2. 替换链：抽帧缓存（cache/frame_thumbs/<sha1(uid)>.jpg）
+   → 本地文件 ffmpeg 抽帧 → 已归档云端文件现取 OpenList 直链、
+     ffmpeg -ss 在 -i 前 HTTP Range 分段抽帧（不整文件下载）
+   → 都失败返回 None，调用方退回原图/占位，不报错。
+3. 选帧：按时长 10%/25%/50%（未知 5s/15s/30s）多点抽，挑方差最高帧；
+   抽出的帧本身也是废图（全白/全黑）则不采用。
+4. 并发：信号量 4 + 同 uid 去重；整体超时 30s；直链签名不入日志。
+5. 缓存上限 1000 条 / 200MB，超限删最旧。
+"""
+import asyncio
+import hashlib
+import io
+import json
+import math
+import os
+import shutil
+import sqlite3
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from core import paths
+from core.logging import log
+
+# ---- 判定阈值（保守）----
+# 灰度 0..255。纯白帧 mean≈255 std≈0；纯黑 mean≈0 std≈0；纯色片头
+# std≈0。正常暗场/夜景图 mean 可以很低，但 std 通常 >10；带字幕/Logo
+# 的片头 std 也 >5。故：std<=2.5 且 mean 近极值 → 白/黑废图；
+# std<=1.2（几乎严格纯色）→ 纯色废图。两者都远离正常图分布。
+_BLANK_STD_EXTREME = 2.5
+_BLANK_MEAN_WHITE = 242.0
+_BLANK_MEAN_BLACK = 12.0
+_BLANK_STD_PURE = 1.2
+
+_CACHE_MAX_FILES = 1000
+_CACHE_MAX_BYTES = 200 * 1024 * 1024
+_EXTRACT_TOTAL_TIMEOUT = 30.0
+_EXTRACT_POINT_TIMEOUT = 12.0
+_SEM = asyncio.Semaphore(4)
+_inflight: Dict[str, asyncio.Task] = {}
+_verdicts: Dict[str, bool] = {}
+_verdicts_loaded = False
+_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".flv", ".avi",
+               ".ts", ".wmv", ".mpg", ".mpeg", ".rmvb"}
+
+
+def _cache_dir() -> str:
+    return paths.cache("frame_thumbs")
+
+
+def _cache_path(uid: str) -> str:
+    key = hashlib.sha1(str(uid).encode("utf-8", "replace")).hexdigest()
+    return os.path.join(_cache_dir(), key + ".jpg")
+
+
+def _ffmpeg_bin() -> str:
+    cand = str(os.environ.get("FFMPEG_BIN") or "").strip()
+    if cand and os.path.exists(cand):
+        return cand
+    return shutil.which("ffmpeg") or ("/usr/bin/ffmpeg"
+                                       if os.path.exists("/usr/bin/ffmpeg") else "")
+
+
+# ---------------- 图像统计与废图判定 ----------------
+
+def image_stats(data: bytes) -> Optional[Tuple[float, float]]:
+    """图片字节 → (灰度均值, 标准差)；解不了返回 None。
+
+    优先 Pillow（装了就用），否则 ffmpeg 解码成 64x64 灰度 raw。
+    同步函数，调用方在事件循环里直接用时数据量只是缩略图级。
+    """
+    if not data:
+        return None
+    try:
+        from PIL import Image  # type: ignore
+        img = Image.open(io.BytesIO(data)).convert("L").resize((64, 64))
+        px = list(img.getdata())
+    except Exception:
+        px = _stats_via_ffmpeg(data)
+        if px is None:
+            return None
+    if not px:
+        return None
+    mean = sum(px) / len(px)
+    var = sum((p - mean) ** 2 for p in px) / len(px)
+    return mean, math.sqrt(var)
+
+
+def _stats_via_ffmpeg(data: bytes) -> Optional[List[int]]:
+    bin_path = _ffmpeg_bin()
+    if not bin_path:
+        return None
+    import subprocess
+    try:
+        proc = subprocess.run(
+            [bin_path, "-hide_banner", "-loglevel", "error",
+             "-i", "pipe:0", "-vf", "scale=64:64,format=gray",
+             "-frames:v", "1", "-f", "rawvideo", "pipe:1"],
+            input=data, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=10)
+    except Exception:
+        return None
+    if proc.returncode != 0 or len(proc.stdout) < 100:
+        return None
+    return list(proc.stdout)
+
+
+def is_blank_stats(mean: float, std: float) -> bool:
+    """近全白 / 近全黑 / 近纯色 → 废图。阈值见模块头，保守防误杀暗场。"""
+    if std <= _BLANK_STD_PURE:
+        return True
+    if std <= _BLANK_STD_EXTREME and (mean >= _BLANK_MEAN_WHITE
+                                      or mean <= _BLANK_MEAN_BLACK):
+        return True
+    return False
+
+
+def is_blank_image(data: bytes) -> bool:
+    st = image_stats(data)
+    if st is None:
+        return False  # 解不了不当废图，退回原图
+    return is_blank_stats(st[0], st[1])
+
+
+def _verdicts_file() -> str:
+    return os.path.join(_cache_dir(), "verdicts.json")
+
+
+def _load_verdicts() -> None:
+    global _verdicts_loaded
+    if _verdicts_loaded:
+        return
+    _verdicts_loaded = True
+    try:
+        with open(_verdicts_file(), "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if isinstance(raw, dict):
+            _verdicts.update({str(k): bool(v) for k, v in raw.items()})
+    except Exception:
+        pass
+
+
+def _save_verdicts() -> None:
+    try:
+        os.makedirs(_cache_dir(), exist_ok=True)
+        tmp = _verdicts_file() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(_verdicts, fh)
+        os.replace(tmp, _verdicts_file())
+    except Exception:
+        pass
+
+
+def thumb_is_blank(uid: str, data: bytes) -> bool:
+    """带 uid 缓存的废图判定：同一缩略图只算一次。"""
+    _load_verdicts()
+    key = str(uid or "")
+    if key and key in _verdicts:
+        return _verdicts[key]
+    blank = is_blank_image(data)
+    if key:
+        if len(_verdicts) >= 5000:
+            _verdicts.pop(next(iter(_verdicts)), None)
+        _verdicts[key] = blank
+        _save_verdicts()
+    return blank
+
+
+# ---------------- 抽帧 ----------------
+
+def seek_points(duration: Any) -> List[float]:
+    try:
+        d = float(duration or 0)
+    except (TypeError, ValueError):
+        d = 0.0
+    if d > 20:
+        return [round(d * f, 2) for f in (0.10, 0.25, 0.50)]
+    if d > 3:
+        return [round(d * f, 2) for f in (0.25, 0.50, 0.75)]
+    return [5.0, 15.0, 30.0]
+
+
+async def _grab_one(bin_path: str, src: str, seek: float,
+                    dst: str, timeout: float) -> bool:
+    """-ss 在 -i 前：本地快速定位；HTTP 直链走 Range 分段，不整下。"""
+    args = [bin_path, "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", str(seek), "-i", src, "-frames:v", "1",
+            "-vf", "scale=640:-2:force_original_aspect_ratio=decrease",
+            "-q:v", "4", dst]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL)
+    except Exception:
+        return False
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return False
+    try:
+        return proc.returncode == 0 and os.path.getsize(dst) > 0
+    except OSError:
+        return False
+
+
+async def extract_best_frame(src: str, duration: Any = 0,
+                             total_timeout: float = _EXTRACT_TOTAL_TIMEOUT
+                             ) -> Optional[Tuple[bytes, float]]:
+    """多点抽帧挑方差最高且非废图的一帧 → (jpeg 字节, std)；失败 None。"""
+    bin_path = _ffmpeg_bin()
+    if not bin_path or not src:
+        return None
+    deadline = time.monotonic() + total_timeout
+    best: Optional[Tuple[bytes, float]] = None
+    tmpdir = _cache_dir()
+    try:
+        os.makedirs(tmpdir, exist_ok=True)
+    except OSError:
+        return None
+    for i, seek in enumerate(seek_points(duration)):
+        remain = deadline - time.monotonic()
+        if remain <= 1:
+            break
+        dst = os.path.join(tmpdir, f".grab-{os.getpid()}-{i}-{int(time.time()*1000)}.jpg")
+        try:
+            ok = await _grab_one(bin_path, src, seek, dst,
+                                 min(_EXTRACT_POINT_TIMEOUT, remain))
+            if not ok:
+                continue
+            with open(dst, "rb") as fh:
+                data = fh.read()
+            st = image_stats(data)
+            if st is None or is_blank_stats(st[0], st[1]):
+                continue
+            if best is None or st[1] > best[1]:
+                best = (data, st[1])
+        except Exception:
+            continue
+        finally:
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+    return best
+
+
+def _prune_cache() -> None:
+    try:
+        names = [n for n in os.listdir(_cache_dir()) if n.endswith(".jpg")]
+    except OSError:
+        return
+    rows = []
+    total = 0
+    for n in names:
+        p = os.path.join(_cache_dir(), n)
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        rows.append((st.st_mtime, st.st_size, p))
+        total += st.st_size
+    rows.sort()
+    while rows and (len(rows) > _CACHE_MAX_FILES or total > _CACHE_MAX_BYTES):
+        _mt, size, p = rows.pop(0)
+        try:
+            os.remove(p)
+            total -= size
+        except OSError:
+            pass
+
+
+def _store_cache(uid: str, data: bytes) -> None:
+    if not uid or not data:
+        return
+    try:
+        os.makedirs(_cache_dir(), exist_ok=True)
+        dst = _cache_path(uid)
+        tmp = dst + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, dst)
+        _prune_cache()
+    except OSError:
+        pass
+
+
+def cached_frame(uid: str) -> Optional[bytes]:
+    if not uid:
+        return None
+    try:
+        with open(_cache_path(uid), "rb") as fh:
+            data = fh.read()
+        return data or None
+    except OSError:
+        return None
+
+
+# ---------------- 来源定位 ----------------
+
+def _is_video(name: str, mime: str = "", type_: str = "") -> bool:
+    if str(mime or "").lower().startswith("video/"):
+        return True
+    if str(type_ or "").lower() in ("video", "animation"):
+        return True
+    return os.path.splitext(str(name or ""))[1].lower() in _VIDEO_EXTS
+
+
+def _lookup_source(uid: str, chat: Any = None, msg: Any = None) -> Dict[str, Any]:
+    """uid（可能是缩略图 uid 或主文件 uid）→ {main_uid, local_path,
+    remote_path, duration, name, mime, type}。查不到返回 {}。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return {}
+    out: Dict[str, Any] = {"main_uid": uid, "local_path": "",
+                           "remote_path": "", "duration": 0,
+                           "name": "", "mime": "", "type": ""}
+    # 1) Kurigram 索引：thumb_unique_id / unique_id / chat+msg 三路
+    db = paths.backends(os.path.join("backend-kurigram", "index.db"))
+    if os.path.isfile(db):
+        try:
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM files WHERE thumb_unique_id=? OR unique_id=? "
+                "LIMIT 1", (uid, uid)).fetchone()
+            if row is None and chat not in (None, "") and msg not in (None, ""):
+                row = conn.execute(
+                    "SELECT * FROM files WHERE chat_id=? AND message_id=? "
+                    "LIMIT 1", (int(chat), int(msg))).fetchone()
+            conn.close()
+            if row is not None:
+                r = dict(row)
+                out.update({
+                    "main_uid": str(r.get("unique_id") or uid),
+                    "local_path": str(r.get("local_path") or ""),
+                    "duration": r.get("duration") or 0,
+                    "name": str(r.get("file_name") or ""),
+                    "mime": str(r.get("mime_type") or ""),
+                    "type": str(r.get("type") or ""),
+                })
+        except Exception:
+            pass
+    # 2) 归档台账 / 已下载台账（主 uid 查；云端路径在这里）
+    try:
+        from core.state import _archive_registry_lookup, _downloaded_registry_get
+        main_uid = out["main_uid"]
+        job = _archive_registry_lookup(main_uid) or _archive_registry_lookup(uid)
+        if isinstance(job, dict):
+            out["remote_path"] = str(job.get("remote_path") or "")
+            out["name"] = out["name"] or str(job.get("filename") or "")
+            if not out["local_path"]:
+                out["local_path"] = str(job.get("local_path") or "")
+        hist = _downloaded_registry_get(main_uid) or _downloaded_registry_get(uid)
+        if isinstance(hist, dict):
+            out["remote_path"] = out["remote_path"] or str(hist.get("cloud_path") or "")
+            out["name"] = out["name"] or str(hist.get("filename") or "")
+            if not out["local_path"]:
+                out["local_path"] = str(hist.get("local_path") or "")
+    except Exception:
+        pass
+    # 本地路径容器前缀换算（/app/data → app-data 根）
+    lp = out["local_path"]
+    if lp and not os.path.isfile(lp):
+        for pref in ("/app/data/", "/data/"):
+            if lp.startswith(pref):
+                cand = os.path.join(paths.root(), lp[len(pref):])
+                if os.path.isfile(cand):
+                    out["local_path"] = cand
+                break
+    return out
+
+
+async def _cloud_direct_url(remote_path: str) -> str:
+    """现取 OpenList 直链（签名会过期，不缓存、不入日志）。"""
+    try:
+        from services.openlist_service import openlist_stream_url
+        res = await openlist_stream_url(remote_path)
+        if isinstance(res, dict):
+            url = str(res.get("url") or "")
+            # directUrl 是 Web 界面定位页，不是媒体流；url 退化成它时不用
+            if url and url != str(res.get("directUrl") or ""):
+                return url
+    except Exception:
+        pass
+    return ""
+
+
+async def _resolve_frame(uid: str, chat: Any, msg: Any) -> Optional[bytes]:
+    src_info = _lookup_source(uid, chat, msg)
+    main_uid = str(src_info.get("main_uid") or uid)
+    for key in (uid, main_uid):
+        hit = cached_frame(key)
+        if hit:
+            return hit
+    if not _is_video(src_info.get("name", ""), src_info.get("mime", ""),
+                     src_info.get("type", "")):
+        # 来源未知时（查不到记录）不抽：不知道是不是视频、文件在哪
+        if not src_info.get("local_path") and not src_info.get("remote_path"):
+            return None
+    duration = src_info.get("duration") or 0
+    frame: Optional[Tuple[bytes, float]] = None
+    local = str(src_info.get("local_path") or "")
+    if local and os.path.isfile(local):
+        frame = await extract_best_frame(local, duration)
+    if frame is None and src_info.get("remote_path"):
+        url = await _cloud_direct_url(str(src_info["remote_path"]))
+        if url:
+            frame = await extract_best_frame(url, duration)
+    if frame is None:
+        return None
+    _store_cache(main_uid, frame[0])
+    if uid != main_uid:
+        _store_cache(uid, frame[0])
+    log.info("thumb frame: 抽帧替换 %s（std=%.1f, %d 字节）",
+             str(uid)[:24], frame[1], len(frame[0]))
+    return frame[0]
+
+
+async def frame_replacement(uid: str, chat: Any = None,
+                            msg: Any = None) -> Optional[bytes]:
+    """白图/无图的抽帧替换字节；做不到返回 None（调用方退回原图）。
+
+    同 uid 去重 + 信号量 4，防一页白图同时抽帧风暴。
+    """
+    key = str(uid or "")
+    if not key:
+        return None
+    hit = cached_frame(key)
+    if hit:
+        return hit
+    task = _inflight.get(key)
+    if task is None:
+        async def _run() -> Optional[bytes]:
+            async with _SEM:
+                return await _resolve_frame(key, chat, msg)
+        task = asyncio.create_task(_run())
+        _inflight[key] = task
+        task.add_done_callback(lambda _t: _inflight.pop(key, None))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task),
+                                      timeout=_EXTRACT_TOTAL_TIMEOUT + 15)
+    except Exception:
+        return None
+
+
+async def preextract_for_archive(uid: str, local_path: str,
+                                 filename: str = "", mime: str = "") -> bool:
+    """归档完成、删本地前预抽帧存缓存；非视频/已缓存直接跳过。"""
+    if not uid or not local_path or not os.path.isfile(local_path):
+        return False
+    if not _is_video(filename or local_path, mime):
+        return False
+    if cached_frame(uid):
+        return True
+    try:
+        async with _SEM:
+            frame = await extract_best_frame(local_path, 0)
+    except Exception:
+        return False
+    if frame is None:
+        return False
+    _store_cache(uid, frame[0])
+    log.info("thumb frame: 归档预抽帧 %s（std=%.1f）", str(uid)[:24], frame[1])
+    return True
