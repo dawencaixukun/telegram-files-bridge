@@ -156,18 +156,24 @@ def load_config() -> Dict[str, Any]:
             "model": str(cfg.get("model") or ""),
             "custom_prompt": str(cfg.get("custom_prompt") or ""),
             "root": str(cfg.get("root") or ""),
+            "local_root": str(cfg.get("local_root") or ""),
             "source": _norm_source(cfg.get("source"))}
 
 
 def save_config(base_url: str, model: str, custom_prompt: str,
                 root: str, api_key: Optional[str] = None,
-                source: Optional[str] = None) -> None:
+                source: Optional[str] = None,
+                local_root: Optional[str] = None) -> None:
+    old = load_config()
     if source is None:  # 旧调用不传来源时保留已存选择
-        source = load_config()["source"]
+        source = old["source"]
+    if local_root is None:  # 云端/本地目录各记各的，互不覆盖
+        local_root = old["local_root"]
     save_json(_config_file(), {"base_url": base_url.strip().rstrip("/"),
                                "model": model.strip(),
                                "custom_prompt": custom_prompt,
-                               "root": root.strip(),
+                               "root": normalize_cloud_dir(root) if root.strip() else "",
+                               "local_root": local_root.strip(),
                                "source": _norm_source(source)})
     if api_key:  # 空 = 不改旧 key；key 只存 secrets 600，永不回显
         os.makedirs(os.path.dirname(_key_file()), exist_ok=True)
@@ -189,6 +195,8 @@ def _api_key() -> str:
 
 def public_config() -> Dict[str, Any]:
     cfg = load_config()
+    cfg["root"] = cfg["root"] or archive_default_root()
+    cfg["local_root"] = cfg["local_root"] or local_root()
     cfg["has_key"] = bool(_api_key())
     cfg["default_prompt"] = DEFAULT_PROMPT
     return cfg
@@ -221,10 +229,7 @@ def _item_id(path: str, source: str = "cloud") -> str:
     return hashlib.sha1(key.encode()).hexdigest()[:16]
 
 
-def default_root() -> str:
-    cfg_root = load_config()["root"]
-    if cfg_root:
-        return cfg_root
+def archive_default_root() -> str:
     try:
         from core.state import _ARCHIVE_CONFIG
         d = str(_ARCHIVE_CONFIG.get("defaultDir") or "").strip()
@@ -233,6 +238,88 @@ def default_root() -> str:
     except Exception:
         pass
     return "/onedrive/yello"
+
+
+def default_root() -> str:
+    return load_config()["root"] or archive_default_root()
+
+
+def normalize_cloud_dir(path: str) -> str:
+    """云端目录归一：补前导 /、折叠 . 与 ..、去尾斜杠。空返回空。"""
+    raw = str(path or "").strip().replace("\\", "/")
+    if not raw:
+        return ""
+    if "\x00" in raw:
+        return ""
+    norm = posixpath.normpath("/" + raw.lstrip("/"))
+    return norm
+
+
+def local_base() -> str:
+    """本地可选范围：app-data/downloads（默认扫其下 tg 落地目录）。"""
+    return os.path.dirname(paths.downloads())
+
+
+def validate_local_dir(path: str) -> Tuple[str, str]:
+    """校验本地目录：必须存在且在 downloads 范围内（防穿越/全盘）。
+
+    返回 (归一绝对路径, 错误信息)；成功时错误为空。
+    """
+    raw = str(path or "").strip()
+    base = os.path.realpath(local_base())
+    cand = os.path.realpath(raw) if raw else os.path.realpath(paths.downloads())
+    if cand != base and not cand.startswith(base + os.sep):
+        return "", f"本地目录只能选下载目录范围内（{base} 之下）"
+    if not os.path.isdir(cand):
+        return "", f"本地目录不存在：{cand}"
+    return cand, ""
+
+
+async def list_cloud_dirs(path: str = "") -> Dict[str, Any]:
+    """列云端某目录下的子目录（只列目录，供弹窗逐级浏览）。"""
+    cur = normalize_cloud_dir(path) or default_root()
+    import importlib
+    ol = importlib.import_module("services.openlist_service")
+    token = await ol._openlist_token()
+    code, content, msg = await ol._openlist_list_all(token, cur)
+    if code != 200:
+        return {"ok": False, "source": "cloud", "path": cur,
+                "message": f"列目录失败：{msg or code}"}
+    dirs = [{"name": str(c.get("name") or ""),
+             "path": posixpath.join(cur, str(c.get("name") or ""))}
+            for c in content if c.get("is_dir") and c.get("name")]
+    dirs.sort(key=lambda d: d["name"].lower())
+    parent = posixpath.dirname(cur) if cur != "/" else ""
+    return {"ok": True, "source": "cloud", "path": cur,
+            "parent": parent, "dirs": dirs}
+
+
+def list_local_dirs(path: str = "") -> Dict[str, Any]:
+    """列本地某目录下的子目录（限定 downloads 范围，只列目录）。"""
+    cur, err = validate_local_dir(path)
+    if err:
+        return {"ok": False, "source": "local", "path": str(path or ""),
+                "message": err}
+    base = os.path.realpath(local_base())
+    dirs = []
+    try:
+        names = sorted(os.listdir(cur), key=str.lower)
+    except OSError as e:
+        return {"ok": False, "source": "local", "path": cur,
+                "message": f"列目录失败：{e}"}
+    for name in names:
+        full = os.path.join(cur, name)
+        if os.path.isdir(full) and not os.path.islink(full):
+            dirs.append({"name": name, "path": full})
+    parent = os.path.dirname(cur) if cur != base else ""
+    return {"ok": True, "source": "local", "path": cur,
+            "parent": parent, "dirs": dirs}
+
+
+async def list_dirs(source: str = "", path: str = "") -> Dict[str, Any]:
+    if _norm_source(source) == "local":
+        return list_local_dirs(path)
+    return await list_cloud_dirs(path)
 
 
 def _merge_scan(source: str, found: List[Dict[str, Any]],
@@ -260,7 +347,10 @@ def _merge_scan(source: str, found: List[Dict[str, Any]],
 async def scan_cloud(root: str = "") -> Dict[str, Any]:
     """扫描云端树，刷新云端乱码清单（保留本地条目与已有拟名/状态）。"""
     from services.openlist_service import _openlist_tree_index
-    root = (root or default_root()).strip()
+    root = normalize_cloud_dir(root) or default_root()
+    if root == "/":
+        return {"ok": False, "source": "cloud",
+                "message": "请指定云端扫描目录，不要扫根目录（全盘）"}
     idx = await _openlist_tree_index(root, block=True, timeout=120)
     if not idx or not idx.get("ok"):
         return {"ok": False, "source": "cloud",
@@ -281,15 +371,14 @@ async def scan_cloud(root: str = "") -> Dict[str, Any]:
 
 
 def local_root() -> str:
-    return paths.downloads()
+    return load_config()["local_root"] or paths.downloads()
 
 
 def scan_local(root: str = "") -> Dict[str, Any]:
-    """扫描本地下载落地目录（downloads/tg，递归），刷新本地乱码清单。"""
-    base = os.path.abspath(root or local_root())
-    if not os.path.isdir(base):
-        return {"ok": False, "source": "local",
-                "message": f"本地下载目录不存在：{base}"}
+    """扫描选定的本地目录（默认 downloads/tg，递归），刷新本地清单。"""
+    base, err = validate_local_dir(root or local_root())
+    if err:
+        return {"ok": False, "source": "local", "message": err}
     found, skipped = [], 0
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames

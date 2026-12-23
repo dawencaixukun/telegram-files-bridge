@@ -30,7 +30,9 @@ async def rename_config_save(request: Request):
                    str(body.get("custom_prompt") or ""),
                    str(body.get("root") or ""),
                    str(body.get("api_key") or "") or None,
-                   source=str(body.get("source") or "") or None)
+                   source=str(body.get("source") or "") or None,
+                   local_root=(str(body.get("local_root"))
+                               if body.get("local_root") is not None else None))
     return {"ok": True, "message": "已保存（api_key 不回显，留空不改旧 key）"}
 
 
@@ -55,7 +57,8 @@ async def rename_scan(request: Request):
         pass
     body = body or {}
     return await rs.scan(str(body.get("root") or ""),
-                         source=str(body.get("source") or ""))
+                         source=str(body.get("source") or ""),
+                         local_dir=str(body.get("local_root") or ""))
 
 
 @router.get("/api/rename/items")
@@ -73,3 +76,16 @@ async def rename_confirm(request: Request):
     body = await request.json()
     return await rs.confirm_rename(str(body.get("id") or ""),
                                    str(body.get("newName") or ""))
+
+
+@router.post("/api/rename/dirs")
+async def rename_dirs(request: Request):
+    """目录选择弹窗：列指定来源某目录下的子目录（只列目录）。"""
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    body = body or {}
+    return await rs.list_dirs(str(body.get("source") or ""),
+                              str(body.get("path") or ""))

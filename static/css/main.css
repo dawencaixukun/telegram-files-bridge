@@ -3822,3 +3822,14 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .rn-grid { grid-template-columns: 1fr; }
   .rn-chip-key { margin-left: 0; }
 }
+
+/* 乱码命名目录选择弹窗 */
+#rn-dir-backdrop[hidden] { display: none; }
+.rn-dir-modal { max-width: 560px; }
+.rn-dir-path { font-family: var(--font-mono); font-size: 12px; color: var(--text-2);
+  word-break: break-all; margin-bottom: var(--space-3); }
+.rn-dir-list { max-height: 46dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.rn-dir-row { display: block; width: 100%; text-align: left; background: none; border: 0;
+  border-radius: 8px; padding: 9px 10px; font-size: 14px; color: var(--text-1);
+  cursor: pointer; word-break: break-all; }
+.rn-dir-row:hover { background: var(--surface-2); }
