@@ -29,8 +29,21 @@ async def rename_config_save(request: Request):
     rs.save_config(str(body.get("base_url") or ""), str(body.get("model") or ""),
                    str(body.get("custom_prompt") or ""),
                    str(body.get("root") or ""),
-                   str(body.get("api_key") or "") or None)
+                   str(body.get("api_key") or "") or None,
+                   source=str(body.get("source") or "") or None)
     return {"ok": True, "message": "已保存（api_key 不回显，留空不改旧 key）"}
+
+
+@router.post("/api/rename/models")
+async def rename_models(request: Request):
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    body = body or {}
+    return await rs.fetch_models(str(body.get("base_url") or ""),
+                                 str(body.get("api_key") or "") or None)
 
 
 @router.post("/api/rename/scan")
@@ -40,7 +53,9 @@ async def rename_scan(request: Request):
         body = await request.json()
     except Exception:
         pass
-    return await rs.scan(str((body or {}).get("root") or ""))
+    body = body or {}
+    return await rs.scan(str(body.get("root") or ""),
+                         source=str(body.get("source") or ""))
 
 
 @router.get("/api/rename/items")
