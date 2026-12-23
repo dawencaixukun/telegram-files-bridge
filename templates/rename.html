@@ -41,9 +41,20 @@
         <span class="hint">支持下拉选择已拉取模型，也可直接手动修改</span>
       </div>
       <div class="field rn-field">
-        <div class="rn-label-row"><label for="rn-root">云端扫描根目录</label><span class="rn-tag" id="rn-mode-tag">当前为云端模式</span></div>
-        <input id="rn-root" class="input" placeholder="空 = 归档默认目录">
-        <span class="hint">仅对云端来源生效；本地扫下载落地目录</span>
+        <div class="rn-label-row"><label for="rn-root">云端扫描目录</label><span class="rn-tag">云端来源用</span></div>
+        <div class="rn-model-row">
+          <input id="rn-root" class="input" placeholder="如 /onedrive/yello">
+          <button class="btn sm rn-fetch" type="button" onclick="rnPick('cloud')">选择目录</button>
+        </div>
+        <span class="hint">只扫选定目录（含子目录），不全盘；默认归档目录</span>
+      </div>
+      <div class="field rn-field">
+        <div class="rn-label-row"><label for="rn-local-root">本地扫描目录</label><span class="rn-tag">本地来源用</span></div>
+        <div class="rn-model-row">
+          <input id="rn-local-root" class="input" placeholder="下载落地目录">
+          <button class="btn sm rn-fetch" type="button" onclick="rnPick('local')">选择目录</button>
+        </div>
+        <span class="hint">只扫选定目录（含子目录），限定在下载目录范围内</span>
       </div>
     </div>
     <div class="rn-error" id="rn-error" hidden>
@@ -81,23 +92,35 @@
   <div class="card-head"><h2 class="card-title">清单</h2><span id="rn-counts" class="set-mini"></span></div>
   <div id="rn-list"></div>
 </div>
+<div class="modal-backdrop" id="rn-dir-backdrop" hidden>
+  <div class="modal rn-dir-modal">
+    <div class="modal-head"><h2 id="rn-dir-title">选择目录</h2>
+      <button class="icon-btn" type="button" onclick="rnDirClose()" aria-label="关闭">✕</button></div>
+    <div class="rn-dir-path" id="rn-dir-path"></div>
+    <div class="rn-dir-list" id="rn-dir-list"></div>
+    <div class="modal-foot">
+      <button class="btn sm" type="button" onclick="rnDirClose()">取消</button>
+      <button class="btn sm primary" type="button" onclick="rnDirConfirm()">选定此目录</button>
+    </div>
+  </div>
+</div>
 <script>
 function rnCsrf(){return window.__csrfToken?window.__csrfToken():''}
 async function rnPost(url,body){var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':rnCsrf()},body:JSON.stringify(body||{})});return r.json()}
 function rnMsg(t){document.getElementById('rn-msg').textContent=t}
 async function rnLoadCfg(){var d=await (await fetch('/api/rename/config')).json();var c=d.config||{};
  document.getElementById('rn-base').value=c.base_url||'';document.getElementById('rn-model').value=c.model||'';
- document.getElementById('rn-root').value=c.root||'';
+ document.getElementById('rn-root').value=c.root||'';document.getElementById('rn-local-root').value=c.local_root||'';
  var src=c.source==='local'?'local':'cloud';
  document.querySelectorAll('input[name=rn-source]').forEach(function(r){r.checked=r.value===src});document.getElementById('rn-prompt').value=c.custom_prompt||'';
  document.getElementById('rn-default').textContent='默认提示词：'+(c.default_prompt||'');
  rnKeyState(!!c.has_key);rnModeTag();rnPromptState()}
-async function rnSave(){var d=await rnPost('/api/rename/config',{base_url:rnBase(),model:document.getElementById('rn-model').value,api_key:document.getElementById('rn-key').value,root:document.getElementById('rn-root').value,source:rnSource(),custom_prompt:document.getElementById('rn-prompt').value});rnMsg(d.message||'');rnLoadCfg()}
+async function rnSave(){var d=await rnPost('/api/rename/config',{base_url:rnBase(),model:document.getElementById('rn-model').value,api_key:document.getElementById('rn-key').value,root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource(),custom_prompt:document.getElementById('rn-prompt').value});rnMsg(d.message||'');rnLoadCfg()}
 function rnBase(){return document.getElementById('rn-base').value}
 function rnKeyState(has){document.getElementById('rn-key-pill-text').textContent=has?'已存 api_key':'未存 api_key';
  document.getElementById('rn-key-pill').classList.toggle('ok',has);
  document.getElementById('rn-key-status').textContent=has?'已存 api_key，保存后仅本机留存':'未存 api_key，保存后仅本机留存'}
-function rnModeTag(){document.getElementById('rn-mode-tag').textContent=rnSource()==='local'?'当前为本地模式':'当前为云端模式'}
+function rnModeTag(){}
 function rnPromptState(){var v=document.getElementById('rn-prompt').value.trim();
  document.getElementById('rn-prompt-state').textContent='当前：'+(v?'自定义提示词':'默认提示词')}
 function rnToggleConfig(){var b=document.getElementById('rn-config-body'),f=document.getElementById('rn-config-foot'),open=b.hidden;
@@ -119,7 +142,7 @@ async function rnFetchModels(){rnMsg('拉取模型中…');document.getElementBy
  if(!cur&&d.models.length)document.getElementById('rn-model').value=d.models[0];
  rnMsg(d.message||'')}
 function rnSource(){var r=document.querySelector('input[name=rn-source]:checked');return r?r.value:'cloud'}
-async function rnScan(){rnMsg('扫描中…');var d=await rnPost('/api/rename/scan',{root:document.getElementById('rn-root').value,source:rnSource()});rnMsg(d.ok?((d.source==='local'?'本地':'云端')+'乱码 '+d.total+' 个，正常命名跳过 '+d.skipped_normal+' 个'):d.message);rnList()}
+async function rnScan(){rnMsg('扫描中…');var d=await rnPost('/api/rename/scan',{root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource()});rnMsg(d.ok?((d.source==='local'?'本地':'云端')+' '+(d.root||'')+' 乱码 '+d.total+' 个，正常命名跳过 '+d.skipped_normal+' 个'):d.message);rnList()}
 async function rnStart(){var d=await rnPost('/api/rename/start');rnMsg(d.message||'');rnList()}
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 async function rnList(){var d=await (await fetch('/api/rename/items')).json();
@@ -131,6 +154,27 @@ async function rnList(){var d=await (await fetch('/api/rename/items')).json();
   '<button class="btn sm" onclick="rnConfirm(\''+it.id+'\')">确认改名</button></div>'}).join('')||'<p class="set-mini">暂无条目，先扫描。</p>'}
 async function rnConfirm(id){var v=document.getElementById('rn-name-'+id).value;if(!v){rnMsg('先填新名');return}
  var d=await rnPost('/api/rename/confirm',{id:id,newName:v});rnMsg(d.message||'');rnList()}
+var rnDirSource='cloud',rnDirPath='',rnDirParent='',rnDirList=[];
+function rnPick(src){rnDirSource=src;
+ document.getElementById('rn-dir-title').textContent=src==='local'?'选择本地扫描目录':'选择云端扫描目录';
+ document.getElementById('rn-dir-backdrop').hidden=false;
+ requestAnimationFrame(function(){document.getElementById('rn-dir-backdrop').classList.add('show')});
+ rnBrowse(document.getElementById(src==='local'?'rn-local-root':'rn-root').value)}
+function rnDirClose(){var b=document.getElementById('rn-dir-backdrop');b.classList.remove('show');b.hidden=true}
+async function rnBrowse(path){var list=document.getElementById('rn-dir-list');
+ list.innerHTML='<p class="set-mini">列目录中…</p>';
+ var d=await rnPost('/api/rename/dirs',{source:rnDirSource,path:path||''});
+ if(!d.ok){list.innerHTML='<p class="set-mini">'+esc(d.message||'列目录失败')+'</p>';
+  document.getElementById('rn-dir-path').textContent=path||'';return}
+ rnDirPath=d.path;rnDirParent=d.parent||'';
+ document.getElementById('rn-dir-path').textContent=d.path;
+ rnDirList=d.dirs||[];var rows='';
+ if(rnDirParent)rows+='<button class="rn-dir-row" type="button" onclick="rnBrowse(rnDirParent)">⬆ 上一级</button>';
+ rows+=rnDirList.map(function(x,i){return '<button class="rn-dir-row" type="button" onclick="rnBrowse(rnDirList['+i+'].path)">📁 '+esc(x.name)+'</button>'}).join('');
+ list.innerHTML=rows||'<p class="set-mini">此目录下没有子目录，可直接选定此目录。</p>'}
+function rnDirConfirm(){if(!rnDirPath)return;
+ document.getElementById(rnDirSource==='local'?'rn-local-root':'rn-root').value=rnDirPath;
+ rnDirClose();rnMsg('已选定'+(rnDirSource==='local'?'本地':'云端')+'扫描目录：'+rnDirPath+'（保存配置后记住）')}
 rnLoadCfg();rnList();setInterval(rnList,5000);
 </script>
 {% endblock %}

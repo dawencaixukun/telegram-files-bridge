@@ -150,7 +150,8 @@ class LocalSourceTest(unittest.TestCase):
                           "status": "suggested", "suggested": "云名.mp4",
                           "error": "", "updated": 0}]
             with mock.patch.object(rs.paths, "state",
-                                   lambda n="": os.path.join(td, n)):
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.object(rs.paths, "downloads", lambda n="": dl):
                 out = asyncio.run(rs.scan(source="local", local_dir=dl))
             self.assertTrue(out["ok"])
             self.assertEqual(out["source"], "local")
@@ -310,3 +311,81 @@ class RenamePageRenderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DirPickerTest(unittest.TestCase):
+    def _tree(self, td):
+        dl = os.path.join(td, "downloads", "tg")
+        os.makedirs(os.path.join(dl, "a", "a1"))
+        os.makedirs(os.path.join(dl, "b"))
+        with open(os.path.join(dl, "54.mp4"), "wb") as f:
+            f.write(b"x")
+        with open(os.path.join(dl, "a", "26.mp4"), "wb") as f:
+            f.write(b"x")
+        return dl
+
+    def test_list_local_dirs_only_dirs_and_confined(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = self._tree(td)
+            with mock.patch.object(rs.paths, "downloads", lambda n="": dl):
+                out = rs.list_local_dirs(dl)
+                self.assertTrue(out["ok"])
+                self.assertEqual([d["name"] for d in out["dirs"]], ["a", "b"])
+                self.assertEqual(out["parent"],
+                                 os.path.realpath(os.path.dirname(dl)))
+                sub = rs.list_local_dirs(os.path.join(dl, "a"))
+                self.assertEqual([d["name"] for d in sub["dirs"]], ["a1"])
+                # 穿越到 downloads 之外 / 全盘一律拒绝
+                for bad in ("/", "/etc", os.path.join(dl, "..", ".."),
+                            os.path.join(dl, "nope")):
+                    self.assertFalse(rs.list_local_dirs(bad)["ok"], bad)
+                    self.assertFalse(rs.scan_local(bad)["ok"], bad)
+
+    def test_scan_local_only_selected_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = self._tree(td)
+            rs._items = []
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.object(rs.paths, "downloads", lambda n="": dl):
+                out = rs.scan_local(os.path.join(dl, "a"))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["total"], 1)  # 只扫 a，不含根下 54.mp4
+            self.assertEqual(rs._items[0]["name"], "26.mp4")
+
+    def test_cloud_dir_normalize_and_root_scan_rejected(self):
+        self.assertEqual(rs.normalize_cloud_dir("onedrive/yello/"), "/onedrive/yello")
+        self.assertEqual(rs.normalize_cloud_dir("/onedrive/../etc"), "/etc")
+        self.assertEqual(rs.normalize_cloud_dir(""), "")
+        out = asyncio.run(rs.scan_cloud("/"))
+        self.assertFalse(out["ok"])
+
+    def test_list_cloud_dirs_only_dirs(self):
+        async def fake_list(token, path):
+            return 200, [{"name": "yello", "is_dir": True},
+                         {"name": "54.mp4", "is_dir": False},
+                         {"name": "优优", "is_dir": True}], ""
+        import services.openlist_service as ol
+        async def fake_token():
+            return "tok"
+        with mock.patch.object(ol, "_openlist_token", fake_token), \
+             mock.patch.object(ol, "_openlist_list_all", fake_list):
+            out = asyncio.run(rs.list_cloud_dirs("/onedrive"))
+        self.assertTrue(out["ok"])
+        self.assertEqual([d["path"] for d in out["dirs"]],
+                         ["/onedrive/yello", "/onedrive/优优"])
+        self.assertEqual(out["parent"], "/")
+
+    def test_config_roots_separate(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)):
+                rs.save_config("", "", "", "onedrive/yello",
+                               local_root="/data/downloads/tg/a")
+                cfg = rs.load_config()
+                self.assertEqual(cfg["root"], "/onedrive/yello")
+                self.assertEqual(cfg["local_root"], "/data/downloads/tg/a")
+                rs.save_config("", "", "", "/onedrive/other")  # 不传本地保留
+                cfg = rs.load_config()
+                self.assertEqual(cfg["root"], "/onedrive/other")
+                self.assertEqual(cfg["local_root"], "/data/downloads/tg/a")
