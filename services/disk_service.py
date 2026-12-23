@@ -31,7 +31,8 @@ import shutil
 import threading
 from typing import Any, Dict, List, Tuple
 
-from core.config import APP_ROOT_DIR, BASE_DIR
+from core.config import BASE_DIR
+from core import paths
 from core.logging import log
 
 
@@ -57,7 +58,7 @@ def _disk_norm(path: str) -> str:
     """归一化到绝对路径；空值落到数据目录。"""
     p = str(path or "").strip()
     if not p:
-        p = APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR
+        p = paths.root() if os.path.isdir(paths.root()) else BASE_DIR
     try:
         return os.path.abspath(p)
     except Exception:  # noqa: BLE001
@@ -236,7 +237,7 @@ def _disk_scan_cached(path: str, max_age: float = _DISK_CACHE_TTL) -> Dict[str, 
 
 def _disk_known_note(path: str) -> str:
     """给几个用户最需要一眼认出的目录加说明（不解释纯系统目录）。"""
-    data_root = os.path.abspath(APP_ROOT_DIR)
+    data_root = os.path.abspath(paths.root())
     notes = {
         data_root: "应用数据根（任务库 / 归档日志 / TDLib 登录态）",
         os.path.join(data_root, "backends", "account"): "TDLib 账号缓存（db.sqlite + 媒体文件）",
@@ -280,7 +281,7 @@ def disk_breakdown(path: str = "", max_entries: int = 40) -> Dict[str, Any]:
     if str(path or "").strip():
         target = _disk_norm(path)
     else:
-        target = _disk_mount_point(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        target = _disk_mount_point(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
     if not os.path.isdir(target):
         return {"ok": False, "message": f"目录不存在或不可访问：{target}"}
     if target in _DISK_PSEUDO_FS:
@@ -374,7 +375,7 @@ def disk_breakdown(path: str = "", max_entries: int = 40) -> Dict[str, Any]:
 
 def disk_kpi_hint() -> Dict[str, Any]:
     """仪表盘 KPI 卡片用的轻量读数（不做目录扫描，避免页面渲染被拖慢）。"""
-    root = _disk_mount_point(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+    root = _disk_mount_point(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
     info: Dict[str, Any] = {"root": root, "used": 0, "total": 0, "free": 0, "pct": 0.0}
     try:
         u = shutil.disk_usage(root)

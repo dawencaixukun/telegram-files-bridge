@@ -53,10 +53,10 @@
 ### 能长期挂着跑
 - 磁盘水位熔断与恢复、已归档文件 FIFO 应急清理
 - System Doctor 一键自检后端 / 会话 / 网盘 / 磁盘四项
-- Session 加密冷备（AES-256-GCM）与一键还原，Bot 远程 `/up` `/retry` `/st` 操控
+- Telegram Bot 通知推送（下载/归档/磁盘告警）
 - 登录限流、HMAC Cookie、CSRF 门禁、CSP、密钥文件 `0600`
 - 全站移动端适配：手机上单列大卡片、表格按屏宽裁列、触控目标 ≥32px；电脑端同样逐页审计过排版
-- 部署备份与 Session 冷备都只保留最新一份，启动自动轮转清理，不攒垃圾
+- 部署备份只保留最新一份，启动自动轮转清理，不攒垃圾
 
 ---
 
@@ -133,7 +133,7 @@ Telegram 接入层有两个后端，**全局单选、单活运行**——同一�
     <td align="center" width="50%">
       <a href="readme-assets/display/06-settings.png"><img src="readme-assets/display/06-settings.png" width="360" alt="设置"></a>
       <br><strong>设置</strong>
-      <br><sub>归档模板、OpenList、通知与 AI（MCP）接入</sub>
+      <br><sub>归档模板、OpenList 与通知</sub>
     </td>
   </tr>
 </table>
@@ -180,8 +180,8 @@ python -m uvicorn bridge_server:app --host 127.0.0.1 --port 8000
 
 ```
 app-data/
-├── state/      状态 JSON、已下载台账、data.db、Session 冷备
-├── secrets/    密钥与令牌（目录 700、文件 600）：bridge_secret、backend_creds、ext/mcp token 等
+├── state/      状态 JSON、已下载台账、data.db
+├── secrets/    密钥与令牌（目录 700、文件 600）：bridge_secret、backend_creds、ext token 等
 ├── cache/      可再生缓存：本地缩略图、storage_index、derivatives
 ├── downloads/  下载落地（tg/ 子目录，BT / m3u8 共用）
 ├── logs/       logs.jsonl 等日志（自带轮转）
@@ -189,7 +189,7 @@ app-data/
 ```
 
 - 旧版本平铺在根目录的文件，启动时**自动迁移**到新分类（幂等），旧位置留相对软链兜底，外部挂载/引用不受影响；下一版本再清软链。升级前仍建议先整目录备份一份。
-- **备份轮转只留最新**：部署备份 `app-pre-*.tar.gz`（目录可用 `TG_BACKUP_DIR` 指定，默认数据目录同级 `backups/`）与 Session 冷备都只保留最新一份，启动时自动删除旧的并记日志；System Doctor 显示备份占用。
+- **备份轮转只留最新**：部署备份 `app-pre-*.tar.gz`（目录可用 `TG_BACKUP_DIR` 指定，默认数据目录同级 `backups/`）只保留最新一份，启动时自动删除旧的并记日志；System Doctor 显示备份占用。
 - 日志别无限涨：tgb 自身 `logs.jsonl` 自带轮转；若同机还跑 rqbit / systemd journal，建议给 journal 设 `SystemMaxUse` 上限、给 rqbit 日志配 logrotate。
 
 ---

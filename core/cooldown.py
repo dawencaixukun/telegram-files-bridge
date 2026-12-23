@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import time
+from core.state_io import load_json, save_json
 from typing import Any, Dict, List, Optional
 
 log = logging.getLogger("bridge.cooldown")
@@ -104,8 +105,7 @@ class CooldownRegistry:
         if not self._path:
             return
         try:
-            with open(self._path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
+            raw = load_json(self._path)
             rows = raw.get("rows") if isinstance(raw, dict) else None
             if isinstance(rows, dict):
                 self._rows = {k: v for k, v in rows.items() if isinstance(v, dict)}
@@ -118,14 +118,7 @@ class CooldownRegistry:
         if not self._path:
             return
         try:
-            parent = os.path.dirname(self._path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-            payload = json.dumps({"rows": self._rows}, ensure_ascii=False).encode("utf-8")
-            tmp = self._path + ".tmp"
-            with open(tmp, "wb") as fh:
-                fh.write(payload)
-            os.replace(tmp, self._path)
+            save_json(self._path, {"rows": self._rows})
         except Exception as e:  # noqa: BLE001
             log.warning("冷却状态写入失败: %s", e)
 

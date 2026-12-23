@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from services.backup_service import rotate_deploy_backups, _rotate_local_backups
+from services.backup_service import rotate_deploy_backups
 
 
 def _touch(path, mtime, content=b"x"):
@@ -52,15 +52,6 @@ class DeployBackupRotationTest(unittest.TestCase):
         res = rotate_deploy_backups(os.path.join(self.tmp, "nope"))
         self.assertEqual(res["kept"], [])
         self.assertEqual(res["removed"], [])
-
-    def test_session_local_keep_one(self):
-        now = time.time()
-        for i in range(3):
-            _touch(os.path.join(self.tmp, f"tg-session-2026122{i}-010000.tar.gz.enc"),
-                   now - 300 + i * 100)
-        _rotate_local_backups(self.tmp, keep=1)
-        left = [f for f in os.listdir(self.tmp) if f.startswith("tg-session-")]
-        self.assertEqual(left, ["tg-session-20261222-010000.tar.gz.enc"])
 
 
 if __name__ == "__main__":

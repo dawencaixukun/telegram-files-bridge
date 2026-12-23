@@ -118,11 +118,10 @@ PORTAL_TTL = 7 * 24 * 3600  # 7 天
 
 # /m/ 是「自带 HMAC 签名的媒体出口」（缩略图/预览/下载），URL 本身即授权，
 # 所以必须绕过 portal cookie 门禁 —— 否则发给别人、挂 CDN、给机器人用都会 401。
-# /mcp 同理：AI 客户端用独立的 X-MCP-Token 鉴权，不共享浏览器会话。
 PUBLIC_PREFIXES = ("/static/", "/m/")
 # /favicon.ico 必须公开：浏览器（含 RSS 阅读器、链接预览抓取）会不问页面
 # 直接探根路径，命中登录门禁就成了 302 → 标签页显示成默认地球图标。
-PUBLIC_PATHS = {"/login", "/init", "/health", "/mcp", "/favicon.ico"}
+PUBLIC_PATHS = {"/login", "/init", "/health", "/favicon.ico"}
 
 def _ws_url() -> str:
     base = TG_API_URL
@@ -222,13 +221,6 @@ _DOWNLOADED_REGISTRY_FILE = paths.state(".downloaded_registry.json")
 # _NOTIFY_CONFIG_FILE 的真实定义在 core/state.py —— 已移除重复定义。
 _OPENLIST_FILE = paths.secrets(".openlist_auth")
 
-_SESSION_BACKUP_REMOTE_DIR = "/TG-Backups"
-_SESSION_BACKUP_MAX_KEEP = 1  # 用户要求：备份只留最新一份，旧的自动清除
-# 还原会话时必须先停掉写入 td.binlog/data.db 的后端容器（docker 容器名，可用环境变量覆盖）。
-# 不停容器直接覆盖会被运行中的 TDLib 进程立即回写，属于静默失败。
-_SESSION_BACKUP_CONTAINER = os.environ.get("TG_BACKUP_CONTAINER", "tg-files-api")
-# 还原动作默认是否先自动生成一份「还原前回滚快照」
-_SESSION_BACKUP_PRERESTORE = os.environ.get("TG_BACKUP_PRERESTORE", "1") not in ("0", "false", "False")
 
 _FLOOD_WAIT_FILE = paths.state(".flood_wait_state.json")
 
@@ -423,16 +415,6 @@ def _human_name(rec: Dict[str, Any]) -> str:
 
 def _chat_title(rec: Dict[str, Any]) -> str:
     return str(_pick(rec, "chatTitle", "chat_title", "chatName", "channel", default=""))
-
-
-def _is_safe_subpath(child: str, parent: str) -> bool:
-    """严格校验 child 是否在 parent 授权目录树下，防 ../ 路径穿越及同前缀目录越界。"""
-    try:
-        c = os.path.realpath(child)
-        p = os.path.realpath(parent)
-        return os.path.commonpath([c, p]) == p
-    except Exception:
-        return False
 
 
 def _resolve_host_local_path(lp: str) -> str:

@@ -33,6 +33,7 @@ from typing import Any, Iterable, List, Set
 
 from core import config as _config
 from core.logging import log
+from core.state_io import load_json, save_json
 
 _BROWSE_PIN_FILE = ".browse_pins.json"
 # 集合对象永不重绑定（只原地增删）：持有引用的调用方看到活集合。
@@ -81,8 +82,7 @@ def _browse_pins_load() -> None:
     """
     global _MIGRATED
     try:
-        with open(_browse_pin_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = load_json(_browse_pin_path())
     except FileNotFoundError:
         return
     except Exception as e:  # noqa: BLE001
@@ -119,15 +119,7 @@ def _browse_pins_save() -> None:
             # 迁移前保持旧格式落盘，降级旧代码也能读。
             payload_obj = {"pins": sorted(_LEGACY_HIDDEN),
                            "pending_shown": sorted(_PENDING_SHOWN)}
-        payload = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
-        # tmp + os.replace 原子写：崩溃不留截断 JSON。
-        tmp = f"{path}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
+        save_json(path, payload_obj)
     except Exception as e:  # noqa: BLE001
         log.warning("侧栏会话开关持久化失败: %s", e)
 
@@ -155,11 +147,6 @@ def ensure_migrated(universe: Iterable[Any]) -> bool:
              "此后新会话默认不开启", len(ids), len(shown),
              len(ids - shown))
     return True
-
-
-def is_migrated() -> bool:
-    _browse_pins_ensure_loaded()
-    return _MIGRATED
 
 
 def _browse_pins_all() -> List[str]:

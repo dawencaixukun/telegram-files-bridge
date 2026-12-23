@@ -568,7 +568,7 @@ window.cloudLibrary = function cloudLibrary() {
 </style>
 
 <div class="cloud-library" x-data="cloudLibrary()">
-<div class="page-actions" style="gap:8px;">
+<div class="page-actions u-gap8">
   <div class="row" style="gap:8px;align-items:center;">
     <!-- 域名配置已收敛到「设置 → OpenList 云端存储」的全局字段，
          这里不再放入口：同一样东西在多处可改，才是之前「这页配了那页没配」的根源。 -->
@@ -588,7 +588,7 @@ window.cloudLibrary = function cloudLibrary() {
    和「图片本身有问题」完全无法区分。这里给出明确结论与自检命令，
    免得人对着空白卡片猜。 #}
 {% if not backend_ok %}
-<div class="alert error" id="backendDownBanner" style="margin-bottom:var(--space-5);">
+<div class="alert error u-mb5" id="backendDownBanner">
   <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
   <div>
     <b>后端文件服务不可用，本页缩略图取不到</b>
@@ -606,7 +606,7 @@ window.cloudLibrary = function cloudLibrary() {
 <div class="quarantine-bar" id="missingBanner"
      style="margin-bottom:var(--space-5);background:rgba(239, 68, 68, 0.12);border-color:rgba(239, 68, 68, 0.32);{% if not missing_count %}display:none;{% endif %}">
   <span class="q-dot" style="background:var(--err, #ef4444);"></span>
-  <span style="flex:1;">检测到 <strong id="missingCount">{{ missing_count }}</strong> 个云端失效记录（在 OpenList 网盘中已被删除或移动）</span>
+  <span class="u-flex1">检测到 <strong id="missingCount">{{ missing_count }}</strong> 个云端失效记录（在 OpenList 网盘中已被删除或移动）</span>
   <button type="button" class="btn sm danger" onclick="window.__clearMissingCloudFiles()">
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
     清理已失效记录
@@ -614,13 +614,13 @@ window.cloudLibrary = function cloudLibrary() {
 </div>
 
 {% if isolated_count %}
-<div class="quarantine-bar" style="margin-bottom:var(--space-5);">
+<div class="quarantine-bar u-mb5">
   <span class="q-dot"></span>
   检测到 {{ isolated_count }} 个文件被隔离，需人工复核后处理
   <span class="q-count">{{ isolated_count }} 个</span>
 </div>
 {% elif not missing_count %}
-<div class="alert info" style="margin-bottom:var(--space-5);">
+<div class="alert info u-mb5">
   <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-info"/></svg>
   所有云端归档记录与 OpenList 挂载网盘同步正常。
 </div>
@@ -662,7 +662,7 @@ window.cloudLibrary = function cloudLibrary() {
 
 <div>
   <!-- 顶部搜索框与网盘分类筛选下拉框 -->
-  <div class="card" style="margin-bottom:var(--space-5);">
+  <div class="card u-mb5">
     <div class="cloud-toolbar-wrap">
       <!-- 常驻一行：搜索框 + 「筛选」开关（手机上默认收起，省掉半屏） -->
       <div class="cloud-filter-bar">
@@ -807,7 +807,7 @@ window.cloudLibrary = function cloudLibrary() {
       <div id="cloudVideoErr" class="alert error" style="display:none;margin-top:12px;"></div>
     </div>
     <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <div class="row" style="gap:8px;">
+      <div class="row u-gap8">
         <button type="button" class="btn sm ghost" id="btnCopyStreamUrl" onclick="window.__copyStreamUrl()" title="复制直链至剪贴板，可粘贴到 PotPlayer / VLC / IINA">
           <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-copy"/></svg>
           复制播放链接

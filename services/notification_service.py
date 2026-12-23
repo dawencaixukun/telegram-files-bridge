@@ -159,41 +159,6 @@ async def _dispatch_notification(event_type: str, html_content: str, force: bool
         return {"ok": False, "errors": [str(e)]}
 
 
-def notify_download_completed(task: Dict[str, Any]) -> None:
-    """大文件下载完成通知（附带一键上传网盘 / 选目录上传内联按钮）。"""
-    try:
-        sz_bytes = task.get("_size_bytes")
-        if not sz_bytes and isinstance(task.get("size"), (int, float)):
-            sz_bytes = int(task.get("size"))
-        min_mb = int(_NOTIFY_CONFIG.get("minFileSizeMB", 50) or 50)
-        if sz_bytes and sz_bytes < min_mb * 1024 * 1024:
-            return
-
-        fn = str(task.get("filename") or "未知文件")
-        sz_str = str(task.get("size") or _fmt_size(sz_bytes))
-        chat_title = str(task.get("source") or "未知会话")
-        lp = str(task.get("local_path") or "—")
-        card = (
-            "🎉 <b>【大文件下载完成】</b>\n"
-            "━━━━━━━━━━━━━━━━━━\n"
-            f"📦 <b>文件名称：</b><code>{fn}</code>\n"
-            f"📊 <b>文件大小：</b><code>{sz_str}</code>\n"
-            f"💬 <b>来源会话：</b><code>{chat_title}</code>\n"
-            f"💾 <b>本地路径：</b><code>{lp}</code>\n"
-            "━━━━━━━━━━━━━━━━━━\n"
-            "<i>💡 该文件已安全落地，可直接点击下方按钮立即上传网盘或切换目录。</i>"
-        )
-        kb = None
-        try:
-            from services.bot_command_service import build_notify_download_kb
-            kb = build_notify_download_kb(task)
-        except Exception:
-            kb = None
-        _spawn_notification("downloadCompleted", card, reply_markup=kb)
-    except Exception as e:
-        log.debug("notify_download_completed 异常: %s", e)
-
-
 def notify_archive_success(job: Dict[str, Any]) -> None:
     """网盘归档成功通知。"""
     try:
@@ -219,11 +184,7 @@ def notify_archive_success(job: Dict[str, Any]) -> None:
             f'🔗 <a href="{url}">点击直接在 OpenList 中查看文件</a>'
         )
         kb = None
-        try:
-            from services.bot_command_service import build_notify_archive_success_kb
-            kb = build_notify_archive_success_kb(job)
-        except Exception:
-            kb = None
+        kb = None
         _spawn_notification("archiveSuccess", card, reply_markup=kb)
     except Exception as e:
         log.debug("notify_archive_success 异常: %s", e)
@@ -261,11 +222,7 @@ def notify_archive_failed(job: Dict[str, Any]) -> None:
             f"<i>🔧 处理建议：{action}（可直接点击下方按钮重试或换目录）</i>"
         )
         kb = None
-        try:
-            from services.bot_command_service import build_notify_archive_failed_kb
-            kb = build_notify_archive_failed_kb(job)
-        except Exception:
-            kb = None
+        kb = None
         _spawn_notification("archiveFailed", card, reply_markup=kb)
     except Exception as e:
         log.debug("notify_archive_failed 异常: %s", e)
@@ -289,11 +246,7 @@ def notify_disk_watermark_alert(cur_pct: float, high_thresh: float, free_gb: flo
             "<i>🚨 系统已启动自动应急清理与保护，请关注存储安全。</i>"
         )
         kb = None
-        try:
-            from services.bot_command_service import build_notify_disk_alert_kb
-            kb = build_notify_disk_alert_kb()
-        except Exception:
-            kb = None
+        kb = None
         _spawn_notification("diskWatermarkAlert", card, reply_markup=kb)
     except Exception as e:
         log.debug("notify_disk_watermark_alert 异常: %s", e)

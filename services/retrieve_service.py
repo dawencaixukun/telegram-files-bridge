@@ -10,7 +10,7 @@ import asyncio
 from urllib.parse import urljoin
 from typing import Any, Dict, Optional
 from core import paths
-from core.config import APP_ROOT_DIR, OPENLIST_URL
+from core.config import OPENLIST_URL
 from core.state import _RETRIEVE_JOBS
 from core.logging import log
 from services.openlist_service import (
@@ -228,7 +228,7 @@ def _retrieve_parts_cleanup() -> int:
     """清理孤儿 .part 残片：超过 TTL 且无活跃任务在用的删掉。返回删除数。"""
     try:
         import glob
-        roots = [paths.downloads(), APP_ROOT_DIR]
+        roots = [paths.downloads(), paths.root()]
         alive = {
             str(j.get("target_path") or "") + f".part.{j.get('id')}"
             for j in _RETRIEVE_JOBS.values()
@@ -255,18 +255,3 @@ def _retrieve_parts_cleanup() -> int:
     except Exception as e:  # noqa: BLE001
         log.warning("取回残片清理异常: %s", e)
         return 0
-
-
-def retrieve_cancel(job_id: str) -> Optional[Dict[str, Any]]:
-    job = _RETRIEVE_JOBS.get(job_id)
-    if not job:
-        return None
-    if job.get("state") not in ("queued", "downloading"):
-        return _retrieve_public(job)
-    task = _RETRIEVE_TASKS.get(job_id)
-    if task and not task.done():
-        task.cancel()
-    job["state"] = "cancelled"
-    job["error"] = "用户已取消"
-    job["updated_at"] = time.time()
-    return _retrieve_public(job)

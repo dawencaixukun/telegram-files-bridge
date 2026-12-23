@@ -26,7 +26,7 @@ import threading
 from typing import Any, Callable, Dict, List, Optional
 
 from core.browse_pins import ensure_migrated, is_chat_hidden
-from core.config import APP_ROOT_DIR
+from core.state_io import load_json_or, save_json
 from core.logging import log, HUB
 from core import paths
 
@@ -107,24 +107,11 @@ def _safe_filename(name: str, fallback: str) -> str:
 
 
 def _write_json_600(path: str, data: Any) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, json.dumps(data, ensure_ascii=False).encode("utf-8"))
-    finally:
-        os.close(fd)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    save_json(path, data)
 
 
 def _read_json(path: str, default: Any) -> Any:
-    try:
-        with open(path, "rb") as f:
-            return json.loads(f.read().decode("utf-8"))
-    except Exception:
-        return default
+    return load_json_or(path, default)
 
 
 class KurigramIndex:
@@ -178,15 +165,6 @@ class KurigramIndex:
     def _query_one(self, sql: str, params: tuple = ()) -> Optional[Dict[str, Any]]:
         rows = self._query(sql, params)
         return rows[0] if rows else None
-
-    def kv_get(self, key: str, default: str = "") -> str:
-        row = self._query_one("SELECT value FROM kv WHERE key=?", (key,))
-        return str(row["value"]) if row else default
-
-    def kv_set(self, key: str, value: str) -> None:
-        self._execute(
-            "INSERT INTO kv(key,value) VALUES(?,?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
     # -- 账号/会话 ------------------------------------------------------
     def upsert_account(self, telegram_id: int, name: str = "", username: str = "",
@@ -476,23 +454,6 @@ class KurigramIndex:
     def alias_for_kurigram(self, kurigram_uid: str) -> Optional[Dict[str, Any]]:
         return self._query_one(
             "SELECT * FROM uid_aliases WHERE kurigram_uid=? LIMIT 1", (kurigram_uid,))
-
-    def alias_for_tdlib(self, tdlib_uid: str) -> Optional[Dict[str, Any]]:
-        return self._query_one(
-            "SELECT * FROM uid_aliases WHERE tdlib_uid=? LIMIT 1", (tdlib_uid,))
-
-    def match_alias_candidates(self, file_row: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """按 chat+message / 文件名+大小给一条 Kurigram 记录找旧台账候选。"""
-        out = self._query(
-            "SELECT * FROM uid_aliases WHERE chat_id=? AND message_id=?",
-            (int(file_row.get("chat_id") or 0), int(file_row.get("message_id") or 0)))
-        if out:
-            return out
-        if file_row.get("file_name") and file_row.get("size"):
-            return self._query(
-                "SELECT * FROM uid_aliases WHERE file_name=? AND size=?",
-                (str(file_row["file_name"]), int(file_row["size"])))
-        return []
 
     # -- 回填进度 ---------------------------------------------------------
     def backfill_get(self, telegram_id: int, chat_id: int) -> Dict[str, Any]:

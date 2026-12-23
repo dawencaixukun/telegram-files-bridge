@@ -62,18 +62,6 @@ _THROTTLE_TICK = 5.0  # 调度循环最长休眠（秒），兼作预算/跨日�
 _THROTTLE_LOOP_PAUSED = False
 
 
-def throttle_pause_dispatch() -> None:
-    """暂停后台自动放行（测试用；队列与预算状态保持不变）。"""
-    global _THROTTLE_LOOP_PAUSED
-    _THROTTLE_LOOP_PAUSED = True
-
-
-def throttle_resume_dispatch() -> None:
-    """恢复后台自动放行。"""
-    global _THROTTLE_LOOP_PAUSED
-    _THROTTLE_LOOP_PAUSED = False
-
-
 # ---------------------------------------------------------------------
 # 配置
 # ---------------------------------------------------------------------

@@ -148,7 +148,7 @@ async def auth_password(request: Request):
         try:
             global _PORTAL_SECRET
             data = secrets.token_bytes(32)
-            os.makedirs(APP_ROOT_DIR, exist_ok=True)
+            os.makedirs(os.path.dirname(_SECRET_FILE), exist_ok=True)
             fd = os.open(_SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)

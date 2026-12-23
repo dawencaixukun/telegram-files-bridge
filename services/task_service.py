@@ -15,7 +15,7 @@ import datetime as _dt
 from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 from core.config import (
-    APP_ROOT_DIR, BASE_DIR, CACHE_TTL, TG_READY, _pick, _pick_id,
+    BASE_DIR, CACHE_TTL, TG_READY, _pick, _pick_id,
     _fmt_size, _fmt_time, _match_size_bucket, _classify_file_type,
     ALLOWED_TG_DOMAINS, RE_TG_PRIVATE, RE_TG_PUBLIC, _LINK_PATTERNS, _tg_err_public,
     _resolve_host_local_path, _chat_title, _human_name, _CUSTOM_FILE_NOTES, _is_video_rec
@@ -1017,7 +1017,7 @@ def alerts_snapshot() -> List[Dict[str, Any]]:
 
 def _disk_usage() -> Dict[str, Any]:
     try:
-        usage = shutil.disk_usage(APP_ROOT_DIR if os.path.isdir(APP_ROOT_DIR) else BASE_DIR)
+        usage = shutil.disk_usage(paths.root() if os.path.isdir(paths.root()) else BASE_DIR)
         total_gb = usage.total / (1 << 30)
         used_gb = usage.used / (1 << 30)
         return {
