@@ -36,6 +36,7 @@ from routers import (
     ext_m3u8_router,
     media_router,
     bt_router,
+    rename_router,
 )
 
 
@@ -99,6 +100,7 @@ app.include_router(ext_m3u8_router)
 app.include_router(media_router)
 # 种子下载（rqbit）：提交页第三种模式与 /api/bt/* 接口
 app.include_router(bt_router)
+app.include_router(rename_router)
 
 # ---------------------------------------------------------------------
 # 5. 应用全局生命周期管理

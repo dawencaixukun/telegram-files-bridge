@@ -1,0 +1,56 @@
+# -*- coding: utf-8 -*-
+"""routers/rename.py — 乱码命名页与 API（扫描/拟名队列/确认改名/模型配置）。"""
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from core.templates import templates
+from services import rename_service as rs
+
+router = APIRouter()
+
+
+@router.get("/rename", response_class=HTMLResponse)
+async def rename_page(request: Request):
+    return templates.TemplateResponse("rename.html", {"request": request})
+
+
+@router.get("/api/rename/config")
+async def rename_config_get():
+    return {"ok": True, "config": rs.public_config()}
+
+
+@router.post("/api/rename/config")
+async def rename_config_save(request: Request):
+    body = await request.json()
+    rs.save_config(str(body.get("base_url") or ""), str(body.get("model") or ""),
+                   str(body.get("custom_prompt") or ""),
+                   str(body.get("root") or ""),
+                   str(body.get("api_key") or "") or None)
+    return {"ok": True, "message": "已保存（api_key 不回显，留空不改旧 key）"}
+
+
+@router.post("/api/rename/scan")
+async def rename_scan(request: Request):
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    return await rs.scan(str((body or {}).get("root") or ""))
+
+
+@router.get("/api/rename/items")
+async def rename_items():
+    return {"ok": True, "items": rs.load_items(), "queue": rs.queue_status()}
+
+
+@router.post("/api/rename/start")
+async def rename_start():
+    return rs.start_queue()
+
+
+@router.post("/api/rename/confirm")
+async def rename_confirm(request: Request):
+    body = await request.json()
+    return await rs.confirm_rename(str(body.get("id") or ""),
+                                   str(body.get("newName") or ""))
