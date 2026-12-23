@@ -462,18 +462,8 @@ async def archive_config_post(request: Request):
         if norm_dir is None or norm_dir == "/":
             return JSONResponse({"ok": False, "message": "默认归档目录格式无效（需以 / 开头且指向具体网盘子目录，不能为根目录 /）"}, status_code=400)
 
-    # 会话冷备目录：留空 = 自动推导；填写则必须是 / 开头的具体网盘子目录
-    raw_bk = str(body.get("sessionBackupDir") or "").strip()
-    norm_bk = ""
-    if raw_bk:
-        norm_bk = _archive_norm_dir(raw_bk)
-        if norm_bk is None or norm_bk == "/":
-            return JSONResponse({"ok": False, "message": "会话冷备目录格式无效（需以 / 开头且不能为根目录 /，例如 /onedrive/TG-Backups）"}, status_code=400)
-
     _ARCHIVE_CONFIG["autoArchive"] = bool(body.get("autoArchive"))
     _ARCHIVE_CONFIG["defaultDir"] = norm_dir
-    if "sessionBackupDir" in body:
-        _ARCHIVE_CONFIG["sessionBackupDir"] = norm_bk
     if "publicBaseUrl" in body or "public_base_url" in body:
         _ARCHIVE_CONFIG["publicBaseUrl"] = str(body.get("publicBaseUrl") or body.get("public_base_url") or "").strip().rstrip("/")
     _ARCHIVE_CONFIG["policy"] = "skip" if str(body.get("policy") or "").lower() == "skip" else "overwrite"

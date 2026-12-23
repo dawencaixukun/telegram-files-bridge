@@ -51,6 +51,8 @@
               {% elif t.status == 'failed' %}
                 <span class="pill failed"><span class="p-dot"></span>下载失败</span>
                 <span class="sub" style="margin-top:4px;">{{ t.error_msg }}</span>
+              {% elif t.status == 'paused' %}
+                <span class="pill pending"><span class="p-dot"></span>已暂停 {{ t.progress }}%</span>
               {% elif t.status in ('pending',) %}
                 <span class="pill pending"><span class="p-dot"></span>待下载</span>
               {% elif t.status == 'isolated' %}
@@ -65,7 +67,13 @@
                 {% if t.status in ('failed','isolated','pending','waiting_disk') %}
                 <button class="icon-btn xs" aria-label="重试" title="重试" data-task-id="{{ t.id }}" data-unique-id="{{ t._unique_id or '' }}" onclick="window.__retryTask(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg></button>
                 {% endif %}
-                {% if t.status in ('pending','download','upload','verify','waiting_disk','waiting_throttle') %}
+                {% if t.status == 'download' %}
+                <button class="icon-btn xs" aria-label="暂停" title="暂停" data-task-id="{{ t.id }}" data-unique-id="{{ t._unique_id or '' }}" onclick="window.__pauseTask(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg></button>
+                {% endif %}
+                {% if t.status == 'paused' %}
+                <button class="icon-btn xs" aria-label="继续" title="继续" data-task-id="{{ t.id }}" data-unique-id="{{ t._unique_id or '' }}" onclick="window.__resumeTask(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20"/></svg></button>
+                {% endif %}
+                {% if t.status in ('pending','download','paused','upload','verify','waiting_disk','waiting_throttle') %}
                 <button class="icon-btn xs" aria-label="取消" title="取消" data-task-id="{{ t.id }}" data-unique-id="{{ t._unique_id or '' }}" onclick="window.__cancelTask(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg></button>
                 {% endif %}
                 <a class="icon-btn xs" aria-label="详情" title="详情" href="/tasks/{{ t.id }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg></a>
@@ -79,7 +87,7 @@
                   <div><div class="plabel">本地路径</div><span class="pvalue" style="font-family:var(--font-mono);font-size:12px;word-break:break-all;">{{ t.local_path }}</span></div>
                   <div><div class="plabel">来源链接</div>{% if t.source_url %}<a class="link" href="{{ t.source_url }}" target="_blank" rel="noopener noreferrer" style="font-family:var(--font-mono);font-size:12px;word-break:break-all;">{{ t.source_url }}</a>{% else %}<span class="pvalue">—</span>{% endif %}</div>
                 </div>
-                <div class="timeline" style="margin-top:16px;">
+                <div class="timeline u-mt16">
                   {% for st in t.stages %}
                   <div class="tl-item {% if st.state == 'idle' or (st.state is not defined and st.done == 'no') %}ghost{% endif %}{% if st.state == 'active' %} active{% endif %}">
                     <div class="tl-title">{{ st.name }}</div>

@@ -14,9 +14,11 @@ from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 from core.config import (
-    APP_ROOT_DIR, OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _DOWNLOADED_REGISTRY_FILE, _mask_token, _same_file_name, _keyword_dirs_clean
+    OPENLIST_URL, _WAITING_DISK_FILE, _ARCHIVE_FILE, _SUBS_FILE, _OPENLIST_FILE, _FLOOD_WAIT_FILE, _CUSTOM_NOTES_FILE, _CUSTOM_FILE_NOTES, _DOWNLOADED_REGISTRY_FILE, _mask_token, _same_file_name, _keyword_dirs_clean
 )
 from core.logging import log
+from core import paths
+from core.state_io import load_json, save_json
 
 # ---------------------------------------------------------------------
 # 1. 登录与风控状态
@@ -69,18 +71,16 @@ _QUICK_ARCHIVE_REGISTRY: Dict[str, Dict[str, Any]] = {}
 _DOWNLOADED_REGISTRY: Dict[str, Dict[str, Any]] = {}
 _DOWNLOADED_REGISTRY_MAX = 20000
 
-_ARCHIVE_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".archive_config.json")
+_ARCHIVE_CONFIG_FILE = paths.state(".archive_config.json")
 _ARCHIVE_CONFIG: Dict[str, Any] = {
     "autoArchive": True,
     "defaultDir": "",
     # 会话冷备在 OpenList 上的目标目录（空 = 自动推导；见 backup_service 解析优先级）
-    "sessionBackupDir": "",
     # 本地会话冷备目录（空 = 自动推导：与 app 平级的 session-backups，回退到数据目录内）。
     # 用户可指定任意绝对路径，把本地快照落到独立磁盘/挂载卷上。
     "localBackupDir": "",
     # Session 备份总开关：关闭后不再生成任何快照（手动备份与还原前回滚快照都跳过）。
     # 默认开启，与历史行为一致；设置页「启用 Session 备份」可切。
-    "sessionBackupEnabled": True,
     "publicBaseUrl": "",
     "policy": "overwrite",
     "deleteLocal": False,
@@ -101,7 +101,7 @@ _ARCHIVE_CONFIG: Dict[str, Any] = {
 }
 
 _RETRIEVE_JOBS: Dict[str, Dict[str, Any]] = {}
-_RETRIEVE_FILE = os.path.join(APP_ROOT_DIR, ".retrieve_jobs.json")
+_RETRIEVE_FILE = paths.state(".retrieve_jobs.json")
 _RETRIEVE_JOBS_MAX = 500
 
 # ---------------------------------------------------------------------
@@ -113,7 +113,7 @@ _SUB_RULES: Dict[str, Dict[str, Any]] = {}
 # ---------------------------------------------------------------------
 # 5. 通知配置
 # ---------------------------------------------------------------------
-_NOTIFY_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".notify_config.json")
+_NOTIFY_CONFIG_FILE = paths.state(".notify_config.json")
 _NOTIFY_CONFIG: Dict[str, Any] = {
     "enabled": False,
     "channel": "both",  # "bot", "saved_messages", "both"
@@ -158,7 +158,6 @@ _OPENLIST: Dict[str, Any] = {}
 # ---------------------------------------------------------------------
 # 7. 会话备份与告警状态
 # ---------------------------------------------------------------------
-_SESSION_BACKUP_STATUS: Dict[str, Any] = {}
 
 _ALERT_EVENT_LIMIT = 8
 _ALERTS_MAX = 50
@@ -197,11 +196,7 @@ _openlist_lock = asyncio.Lock()
 # ---------------------------------------------------------------------
 def _flood_wait_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_FLOOD_WAIT_STATE, ensure_ascii=False, indent=2).encode("utf-8")
-        fd = os.open(_FLOOD_WAIT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_FLOOD_WAIT_FILE, _FLOOD_WAIT_STATE, indent=2)
     except Exception as e:  # noqa: BLE001
         log.warning("保存 flood_wait 状态失败: %s", e)
 
@@ -209,8 +204,7 @@ def _flood_wait_save() -> None:
 def _flood_wait_load() -> None:
     try:
         if os.path.exists(_FLOOD_WAIT_FILE):
-            with open(_FLOOD_WAIT_FILE, "r", encoding="utf-8") as f:
-                d = json.loads(f.read())
+            d = load_json(_FLOOD_WAIT_FILE)
             if isinstance(d, dict):
                 _FLOOD_WAIT_STATE.clear()
                 _FLOOD_WAIT_STATE.update(d)
@@ -314,7 +308,7 @@ def _reset_flood_wait(account: str = "default") -> None:
 # 按「上传下载对等」记账规则，同时计入累计下载与累计上传两张 KPI
 # （VPS 视角：网盘 → VPS 是下载，VPS → 浏览器是上传，天然对等）。
 # 持久化到 .stream_stats.json，bridge 重启不清零。
-_STREAM_STATS_FILE = os.path.join(APP_ROOT_DIR, ".stream_stats.json")
+_STREAM_STATS_FILE = paths.state(".stream_stats.json")
 _STREAM_STATS: Dict[str, Any] = {"total_bytes": 0, "updated_at": 0.0}
 
 
@@ -330,11 +324,7 @@ def _stream_stats_add(n_bytes: int) -> None:
 
 def _stream_stats_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_STREAM_STATS, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_STREAM_STATS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_STREAM_STATS_FILE, _STREAM_STATS)
     except Exception as e:  # noqa: BLE001
         log.warning("保存在线播放流量统计失败: %s", e)
 
@@ -342,8 +332,7 @@ def _stream_stats_save() -> None:
 def _stream_stats_load() -> None:
     try:
         if os.path.exists(_STREAM_STATS_FILE):
-            with open(_STREAM_STATS_FILE, "r", encoding="utf-8") as f:
-                d = json.loads(f.read())
+            d = load_json(_STREAM_STATS_FILE)
             if isinstance(d, dict):
                 _STREAM_STATS.clear()
                 _STREAM_STATS.update(d)
@@ -365,9 +354,9 @@ def _stream_stats_load() -> None:
 #      同样计入预算，超预算时直接跳过补图而不是阻塞页面。
 # 配置/预算/队列三者分别落盘（.throttle_config / .throttle_state /
 # .throttle_queue），与 waiting_disk 队列同一套"重启不丢"语义。
-_THROTTLE_CONFIG_FILE = os.path.join(APP_ROOT_DIR, ".throttle_config.json")
-_THROTTLE_STATE_FILE = os.path.join(APP_ROOT_DIR, ".throttle_state.json")
-_THROTTLE_QUEUE_FILE = os.path.join(APP_ROOT_DIR, ".throttle_queue.json")
+_THROTTLE_CONFIG_FILE = paths.state(".throttle_config.json")
+_THROTTLE_STATE_FILE = paths.state(".throttle_state.json")
+_THROTTLE_QUEUE_FILE = paths.state(".throttle_queue.json")
 
 # 四档预设。用户拍板：默认用「平衡档」（并发 2~4、间隔 6~25 秒、日预算 200）。
 # budget=0 表示不设上限（「只加随机间隔」档）。
@@ -433,15 +422,7 @@ def _throttle_today() -> str:
 
 def _throttle_config_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_THROTTLE_CONFIG, ensure_ascii=False).encode("utf-8")
-        tmp = f"{_THROTTLE_CONFIG_FILE}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, _THROTTLE_CONFIG_FILE)
+        save_json(_THROTTLE_CONFIG_FILE, _THROTTLE_CONFIG)
     except Exception as e:  # noqa: BLE001
         log.warning("保存 TG 节流配置失败: %s", e)
 
@@ -489,11 +470,7 @@ def _throttle_config_load() -> None:
 
 def _throttle_state_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_THROTTLE_STATE, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_THROTTLE_STATE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_THROTTLE_STATE_FILE, _THROTTLE_STATE)
     except Exception as e:  # noqa: BLE001
         log.warning("保存 TG 节流预算失败: %s", e)
 
@@ -521,15 +498,7 @@ def _throttle_state_load() -> None:
 
 def _throttle_queue_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"tasks": _THROTTLE_QUEUE}, ensure_ascii=False).encode("utf-8")
-        tmp = f"{_THROTTLE_QUEUE_FILE}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, _THROTTLE_QUEUE_FILE)
+        save_json(_THROTTLE_QUEUE_FILE, {"tasks": _THROTTLE_QUEUE})
     except Exception as e:  # noqa: BLE001
         log.warning("保存 TG 节流队列失败: %s", e)
 
@@ -662,11 +631,7 @@ def _format_flood_wait_task(w: Dict[str, Any], rem_sec: int) -> Dict[str, Any]:
 
 def _waiting_disk_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"tasks": _WAITING_DISK_TASKS}, ensure_ascii=False, indent=2).encode("utf-8")
-        fd = os.open(_WAITING_DISK_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_WAITING_DISK_FILE, {"tasks": _WAITING_DISK_TASKS}, indent=2)
     except Exception as e:  # noqa: BLE001
         log.warning("保存 waiting_disk 挂起队列失败: %s", e)
 
@@ -674,8 +639,7 @@ def _waiting_disk_save() -> None:
 def _waiting_disk_load() -> None:
     try:
         if os.path.exists(_WAITING_DISK_FILE):
-            with open(_WAITING_DISK_FILE, "r", encoding="utf-8") as f:
-                d = json.loads(f.read())
+            d = load_json(_WAITING_DISK_FILE)
             if isinstance(d, dict) and isinstance(d.get("tasks"), dict):
                 _WAITING_DISK_TASKS.clear()
                 _WAITING_DISK_TASKS.update(d["tasks"])
@@ -715,15 +679,9 @@ def _format_waiting_disk_task(w: Dict[str, Any]) -> Dict[str, Any]:
 
 def _archive_load() -> None:
     """启动时恢复归档日志；仍在 queued/uploading 的标记 failed 可重试。"""
-    candidates = [_ARCHIVE_FILE]
-    alt_file = os.path.join(APP_ROOT_DIR, "archive_jobs.json")
-    if alt_file != _ARCHIVE_FILE and os.path.exists(alt_file):
-        candidates.append(alt_file)
-
-    for cf in candidates:
+    for cf in [_ARCHIVE_FILE]:
         try:
-            with open(cf, "rb") as f:
-                d = json.loads(f.read().decode("utf-8"))
+            d = load_json(cf)
             jobs = d.get("jobs") if isinstance(d, dict) else None
             if isinstance(jobs, dict):
                 for k, v in jobs.items():
@@ -789,33 +747,21 @@ def _archive_save() -> None:
                 for k, j in list(_ARCHIVE_JOBS.items()):
                     if id(j) in doomed_ids:
                         _ARCHIVE_JOBS.pop(k, None)
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"jobs": _ARCHIVE_JOBS}).encode("utf-8")
-        fd = os.open(_ARCHIVE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
+        save_json(_ARCHIVE_FILE, {"jobs": _ARCHIVE_JOBS})
     except Exception as e:  # noqa: BLE001
         log.warning("归档日志持久化失败: %s", e)
 
 
 def _archive_config_load() -> None:
     try:
-        with open(_ARCHIVE_CONFIG_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_ARCHIVE_CONFIG_FILE)
         if isinstance(d, dict):
             if "autoArchive" in d:
                 _ARCHIVE_CONFIG["autoArchive"] = bool(d["autoArchive"])
             if "defaultDir" in d:
                 _ARCHIVE_CONFIG["defaultDir"] = str(d["defaultDir"] or "")
-            if "sessionBackupDir" in d:
-                _ARCHIVE_CONFIG["sessionBackupDir"] = str(d["sessionBackupDir"] or "").strip()
             if "localBackupDir" in d:
                 _ARCHIVE_CONFIG["localBackupDir"] = str(d["localBackupDir"] or "").strip()
-            if "sessionBackupEnabled" in d:
-                # 缺省视为开启：老配置文件里没有该键，不能被读成「已关闭」
-                _ARCHIVE_CONFIG["sessionBackupEnabled"] = bool(d["sessionBackupEnabled"])
             if "publicBaseUrl" in d or "public_base_url" in d:
                 _ARCHIVE_CONFIG["publicBaseUrl"] = str(d.get("publicBaseUrl") or d.get("public_base_url") or "").strip().rstrip("/")
             if "policy" in d:
@@ -847,17 +793,7 @@ def _archive_config_load() -> None:
 
 def _archive_config_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_ARCHIVE_CONFIG, ensure_ascii=False).encode("utf-8")
-        # tmp + os.replace 原子写：旧代码 O_TRUNC 直写，写入中途崩溃会留下
-        # 被截断的 JSON；且归档 worker 里高频调用，并发写会丢更新。
-        tmp = f"{_ARCHIVE_CONFIG_FILE}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, _ARCHIVE_CONFIG_FILE)
+        save_json(_ARCHIVE_CONFIG_FILE, _ARCHIVE_CONFIG)
     except Exception as e:  # noqa: BLE001
         log.warning("默认归档配置持久化失败: %s", e)
 
@@ -867,9 +803,7 @@ def _archive_config_public() -> Dict[str, Any]:
     return {
         "autoArchive": bool(_ARCHIVE_CONFIG.get("autoArchive")),
         "defaultDir": str(_ARCHIVE_CONFIG.get("defaultDir") or ""),
-        "sessionBackupDir": str(_ARCHIVE_CONFIG.get("sessionBackupDir") or ""),
         "localBackupDir": str(_ARCHIVE_CONFIG.get("localBackupDir") or ""),
-        "sessionBackupEnabled": bool(_ARCHIVE_CONFIG.get("sessionBackupEnabled", True)),
         "publicBaseUrl": str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
         "policy": str(_ARCHIVE_CONFIG.get("policy") or "overwrite"),
         "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal")),
@@ -895,8 +829,7 @@ def _archive_config_public() -> Dict[str, Any]:
 
 def _subs_load() -> None:
     try:
-        with open(_SUBS_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_SUBS_FILE)
         rules = d.get("rules") if isinstance(d, dict) else None
         if isinstance(rules, dict):
             for k, v in rules.items():
@@ -912,18 +845,7 @@ def _subs_load() -> None:
 
 def _subs_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"rules": _SUB_RULES}, ensure_ascii=False).encode("utf-8")
-        # tmp + os.replace 原子写：_sub_bump 在每个归档任务终态都会调用本函数
-        # （批量归档 200 文件 = 200 次写入），O_TRUNC 直写在写入中途崩溃会留下
-        # 截断 JSON，并发写还会丢更新。
-        tmp = f"{_SUBS_FILE}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, _SUBS_FILE)
+        save_json(_SUBS_FILE, {"rules": _SUB_RULES})
     except Exception as e:  # noqa: BLE001
         log.warning("订阅规则持久化失败: %s", e)
 
@@ -935,15 +857,14 @@ def _subs_save() -> None:
 # 只存 uniqueId 列表（不存文件对象），并有条数上限 —— 否则上百个会话的
 # 历史消息会把状态文件撑爆。
 # ---------------------------------------------------------------------
-_WATCH_SEEN_FILE = os.path.join(APP_ROOT_DIR, ".watch_seen.json")
+_WATCH_SEEN_FILE = paths.state(".watch_seen.json")
 _WATCH_SEEN: Dict[str, List[str]] = {}
 _WATCH_SEEN_MAX = 500
 
 
 def _watch_seen_load() -> None:
     try:
-        with open(_WATCH_SEEN_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_WATCH_SEEN_FILE)
         seen = d.get("seen") if isinstance(d, dict) else None
         if isinstance(seen, dict):
             for k, v in seen.items():
@@ -959,17 +880,7 @@ def _watch_seen_load() -> None:
 
 def _watch_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"seen": _WATCH_SEEN}, ensure_ascii=False).encode("utf-8")
-        # tmp + os.replace 原子写：轮询每轮都可能写入，直写崩溃会留下截断 JSON，
-        # 整个已见集合就丢了 —— 丢了会导致历史消息被当成新文件重新下载。
-        tmp = f"{_WATCH_SEEN_FILE}.tmp.{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
-        os.replace(tmp, _WATCH_SEEN_FILE)
+        save_json(_WATCH_SEEN_FILE, {"seen": _WATCH_SEEN})
     except Exception as e:  # noqa: BLE001
         log.warning("频道监听状态持久化失败: %s", e)
 
@@ -981,8 +892,7 @@ def _notify_config_load() -> None:
                 os.chmod(_NOTIFY_CONFIG_FILE, 0o600)
             except Exception:
                 pass
-            with open(_NOTIFY_CONFIG_FILE, "r", encoding="utf-8") as f:
-                d = json.loads(f.read())
+            d = load_json(_NOTIFY_CONFIG_FILE)
             if isinstance(d, dict):
                 if "enabled" in d:
                     _NOTIFY_CONFIG["enabled"] = bool(d["enabled"])
@@ -1004,13 +914,7 @@ def _notify_config_load() -> None:
 
 def _notify_config_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps(_NOTIFY_CONFIG, indent=2, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_NOTIFY_CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
+        save_json(_NOTIFY_CONFIG_FILE, _NOTIFY_CONFIG, indent=2)
         try:
             os.chmod(_NOTIFY_CONFIG_FILE, 0o600)
         except Exception:
@@ -1061,13 +965,12 @@ def _openlist_update_base_url(url: str) -> str:
 def _openlist_load() -> None:
     try:
         candidates = [_OPENLIST_FILE]
-        alt_file = os.path.join(APP_ROOT_DIR, "openlist.json")
+        alt_file = paths.secrets("openlist.json")
         if alt_file != _OPENLIST_FILE and os.path.exists(alt_file):
             candidates.append(alt_file)
         for cf in candidates:
             if os.path.exists(cf):
-                with open(cf, "rb") as f:
-                    d = json.loads(f.read().decode("utf-8"))
+                d = load_json(cf)
                 for k in ("username", "password", "token", "baseUrl"):
                     v = str(d.get(k) or "")
                     if v and not _OPENLIST.get(k):
@@ -1087,19 +990,13 @@ def _openlist_load() -> None:
 
 def _openlist_save() -> None:
     try:
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({
+        save_json(_OPENLIST_FILE, {
             "baseUrl": _OPENLIST.get("baseUrl") or OPENLIST_URL,
             "username": _OPENLIST.get("username", ""),
             "password": _OPENLIST.get("password", ""),
             "token": _OPENLIST.get("token", ""),
             "logged_at": _OPENLIST.get("logged_at", 0.0),
-        }).encode("utf-8")
-        fd = os.open(_OPENLIST_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
+        })
     except Exception as e:  # noqa: BLE001
         log.warning("OpenList 凭据持久化失败: %s", e)
 
@@ -1334,8 +1231,7 @@ def _archive_registry_lookup(unique_id: str = "", filename: str = "", size_bytes
 
 def _custom_notes_load() -> None:
     try:
-        with open(_CUSTOM_NOTES_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_CUSTOM_NOTES_FILE)
         notes = d.get("notes") if isinstance(d, dict) else None
         if isinstance(notes, dict):
             _CUSTOM_FILE_NOTES.clear()
@@ -1356,19 +1252,14 @@ def _custom_notes_save() -> None:
             drop = len(_CUSTOM_FILE_NOTES) - 4000
             for k in list(_CUSTOM_FILE_NOTES.keys())[:drop]:
                 _CUSTOM_FILE_NOTES.pop(k, None)
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"notes": _CUSTOM_FILE_NOTES}, ensure_ascii=False, indent=2).encode("utf-8")
-        fd = os.open(_CUSTOM_NOTES_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_CUSTOM_NOTES_FILE, {"notes": _CUSTOM_FILE_NOTES}, indent=2)
     except Exception as e:  # noqa: BLE001
         log.warning("保存视频自定义备注失败: %s", e)
 
 
 def _downloaded_registry_load() -> None:
     try:
-        with open(_DOWNLOADED_REGISTRY_FILE, "rb") as f:
-            d = json.loads(f.read().decode("utf-8"))
+        d = load_json(_DOWNLOADED_REGISTRY_FILE)
         items = d.get("items") if isinstance(d, dict) else None
         if isinstance(items, dict):
             _DOWNLOADED_REGISTRY.clear()
@@ -1389,11 +1280,7 @@ def _downloaded_registry_save() -> None:
             drop = len(_DOWNLOADED_REGISTRY) - _DOWNLOADED_REGISTRY_MAX
             for k in list(_DOWNLOADED_REGISTRY.keys())[:drop]:
                 _DOWNLOADED_REGISTRY.pop(k, None)
-        os.makedirs(APP_ROOT_DIR, exist_ok=True)
-        payload = json.dumps({"items": _DOWNLOADED_REGISTRY}, ensure_ascii=False).encode("utf-8")
-        fd = os.open(_DOWNLOADED_REGISTRY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
+        save_json(_DOWNLOADED_REGISTRY_FILE, {"items": _DOWNLOADED_REGISTRY})
     except Exception as e:  # noqa: BLE001
         log.warning("保存已下载台账失败: %s", e)
 

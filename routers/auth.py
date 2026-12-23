@@ -36,7 +36,7 @@ async def login_submit(request: Request):
         # 记住凭据供 401 自愈重登；登录成功后清空上一会话的缓存
         BACKEND.set_credentials(username, password)
         _save_backend_credentials(username, password)
-        BACKEND._cache.clear()
+        BACKEND.invalidate_cache()
         _tasks_cache_invalidate()
         CHAT_SOURCE_CACHE["key"] = None
         CHAT_SOURCE_CACHE["value"] = None
@@ -137,18 +137,18 @@ async def auth_password(request: Request):
     try:
         await BACKEND.auth_password(old_password, new_password)
         # 凭据先更新，再清失效会话，再自愈重登（顺序不可颠倒）
-        BACKEND.set_credentials(username=BACKEND._username, password=new_password)
-        _save_backend_credentials(BACKEND._username, new_password)
+        BACKEND.set_credentials(username=BACKEND.username, password=new_password)
+        _save_backend_credentials(BACKEND.username, new_password)
         try:
-            BACKEND.client.cookies.clear()
+            BACKEND.clear_cookies()
         except Exception:  # noqa: BLE001
             pass
-        relog = await BACKEND._relogin()
+        relog = await BACKEND.relogin()
         # 轮换门禁密钥：所有已签发的 portal token / CSRF token 立即失效
         try:
             global _PORTAL_SECRET
             data = secrets.token_bytes(32)
-            os.makedirs(APP_ROOT_DIR, exist_ok=True)
+            os.makedirs(os.path.dirname(_SECRET_FILE), exist_ok=True)
             fd = os.open(_SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)

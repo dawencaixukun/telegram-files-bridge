@@ -18,7 +18,6 @@ from core.config import (
     _archive_unique_name, _archive_name_suffix,
     _keyword_dir_match,
     _CUSTOM_FILE_NOTES, _is_meaningless_filename,
-    APP_ROOT_DIR,
 )
 from core.state import (
     _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _DELETED_LOCAL_UIDS, _QUICK_ARCHIVE_REGISTRY, _SUB_RULES, _archive_save, _archive_config_save, _archive_sem, _archive_registry_lookup, _archive_public, _archive_state_of, _archive_latest_raw_of,
@@ -35,7 +34,7 @@ from services.openlist_service import (
     STAT_OK, STAT_MISSING, STAT_UNKNOWN,
 )
 from services.notification_service import notify_archive_success, notify_archive_failed
-from services.bot_command_service import remember_archive_error as _remember_archive_error
+from core import paths
 
 _ARCHIVE_TASKS: Dict[str, Any] = {}
 _SWEEP_LOCK = asyncio.Lock()
@@ -324,6 +323,16 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             except Exception as _de:  # noqa: BLE001
                 log.debug("归档完成入队衍生品失败: %s", _de)
             notify_archive_success(job)
+            # 删本地前预抽帧存服务器缓存：之后云端文件白图/无图直接读
+            # 抽帧图，不必再走直链分段抽。失败不影响归档结果。
+            try:
+                from services.thumb_frame_service import preextract_for_archive
+                await preextract_for_archive(
+                    str(job.get("unique_id") or ""),
+                    _resolve_host_local_path(str(job.get("local_path") or "")),
+                    filename=str(job.get("filename") or ""))
+            except Exception as _fe:  # noqa: BLE001
+                log.debug("归档预抽帧失败: %s", _fe)
             if job.get("delete_local"):
                 await _delete_local_file_by_job(job)
         except asyncio.CancelledError:
@@ -355,7 +364,6 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             job["updated_at"] = time.time()
             _archive_save()
             log.warning("归档失败（%s → %s）: %s", job["filename"], job["remote_path"], e)
-            _remember_archive_error(job)
             notify_archive_failed(job)
         except Exception as e:  # noqa: BLE001
             job["state"] = "failed"
@@ -363,7 +371,6 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             job["updated_at"] = time.time()
             _archive_save()
             log.error("归档异常（%s）: %s", job["filename"], e)
-            _remember_archive_error(job)
             notify_archive_failed(job)
         finally:
             _ARCHIVE_TASKS.pop(job.get("id"), None)
@@ -579,7 +586,7 @@ async def _raw_files_refresh() -> None:
     global _RAW_FILES_TS, _RAW_FILES_INFLIGHT
     try:
         _r = await BACKEND.list_all_files_page_info(force=False)
-        rows = list(BACKEND._unwrap_files(_r) or [])
+        rows = list(BACKEND.unwrap_files(_r) or [])
         fresh: Dict[str, Dict[str, Any]] = {}
         for f in rows:
             u = str(f.get("uniqueId") or "")
@@ -1127,7 +1134,7 @@ def _dedup_allows_custom_name(d_res: Dict[str, Any], wanted_name: str) -> bool:
     return True
 
 
-async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes: Any = None, tasks_list: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes: Any = None, tasks_list: Optional[List[Dict[str, Any]]] = None, sha256: str = "") -> Dict[str, Any]:
     """统一多维文件指纹检查函数：
     1. 优先查云端网盘已归档 (_ARCHIVE_JOBS, state=='done')
     2. 其次查本地中转区在存资产 (tasks_all, downloadStatus=='completed', 且磁盘文件存在且未标记删除)
@@ -1241,8 +1248,15 @@ async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes:
 
         match_uid = bool(uid and t_uid and uid == t_uid)
         match_ns = bool(norm_fn and t_fn and _same_file_name(norm_fn, t_fn) and (sz is None or t_sz == sz))
+        # 内容哈希层：补「换频道重传、unique_id 与文件名都变」的漏检；
+        # 候选哈希已知且与已有不同，则文件名+大小命中是误杀，放行。
+        t_sha = str(t.get("_sha256") or t.get("sha256") or "").strip().lower()
+        cand_sha = str(sha256 or "").strip().lower()
+        match_sha = bool(cand_sha and t_sha and cand_sha == t_sha)
+        if cand_sha and t_sha and cand_sha != t_sha and not match_uid:
+            continue
 
-        if match_uid or match_ns:
+        if match_uid or match_ns or match_sha:
             st = str(t.get("_download_status") or t.get("status") or "").lower()
             lp_raw = str(t.get("local_path") or t.get("localPath") or "")
             lp = _resolve_host_local_path(lp_raw) if (lp_raw and lp_raw != "—") else ""
@@ -1250,7 +1264,8 @@ async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes:
 
             # 2.1 本地已下载完成且磁盘上真实在存
             if st == "completed" and lp and os.path.exists(lp) and uid_cand not in _DELETED_LOCAL_UIDS:
-                matched_by = "unique_id" if match_uid else "name_size"
+                matched_by = ("unique_id" if match_uid else
+                              "sha256" if match_sha else "name_size")
                 fn_display = str(t.get("filename") or filename or "未知文件")
                 size_display = t_sz or sz
                 return {
@@ -1316,6 +1331,25 @@ async def _check_file_dedup(unique_id: str = "", filename: str = "", size_bytes:
                     ]
                 }
 
+    # 疑似层：同大小且已有哈希记录（内容可能相同也可能不同），只提示不误杀
+    if sz:
+        for t in tasks_list:
+            t_sz = t.get("_size_bytes")
+            t_sha = str(t.get("_sha256") or "").strip()
+            if t_sz == sz and t_sha and t_sha != "-" and \
+                    str(t.get("_download_status") or "") == "completed":
+                return {
+                    "duplicate": False, "suspected": True,
+                    "duplicateType": "suspected_size",
+                    "matchedBy": "size",
+                    "prompt": f"本地已有同大小文件「{t.get('filename')}」，"
+                              "下载后将按内容哈希确认是否重复",
+                    "message": "疑似重复（同大小），不拦截，下载后哈希确认",
+                    "asset": {"filename": t.get("filename"),
+                              "localPath": t.get("local_path"),
+                              "uniqueId": t.get("_unique_id")},
+                    "actions": [],
+                }
     return {
         "duplicate": False,
         "duplicateType": "none",
@@ -1867,7 +1901,7 @@ def _account_local_index() -> Dict[str, Any]:
         return cache
     by_name: Dict[str, str] = {}
     by_size: Dict[int, List[str]] = {}
-    root = os.path.join(APP_ROOT_DIR, "account")
+    root = paths.backends("account")
     try:
         accounts = os.listdir(root)
     except Exception:  # noqa: BLE001

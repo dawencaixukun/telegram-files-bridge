@@ -7,7 +7,7 @@
 
 {% block content %}
 <!-- KPI row：顶部 3 张卡片（累计下载/上传合并卡 + 本地磁盘占用 + 云端归档累计） -->
-<div class="grid g-3" style="margin-bottom:var(--space-5);">
+<div class="grid g-3 u-mb5">
   {% for k in (stats.get('kpis') if stats else []) %}
   {% set sub_items = k.get('items') %}
   {% set _click = k.get('click') %}
@@ -47,7 +47,7 @@
   {% endfor %}
 </div>
 
-<div class="card pad-lg" style="margin-bottom:var(--space-5);">
+<div class="card pad-lg u-mb5">
   <div class="card-head">
     <h2 class="card-title">实时速率</h2>
     <div style="display:flex;gap:16px;">
@@ -101,7 +101,7 @@
 
 <!-- Recent tasks -->
 <div class="card pad-lg ledger">
-  <div class="card-head" style="justify-content:space-between;">
+  <div class="card-head u-jcsb">
     <div>
       <h2 class="card-title">任务动态</h2>
     </div>

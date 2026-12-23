@@ -62,18 +62,6 @@ _THROTTLE_TICK = 5.0  # 调度循环最长休眠（秒），兼作预算/跨日�
 _THROTTLE_LOOP_PAUSED = False
 
 
-def throttle_pause_dispatch() -> None:
-    """暂停后台自动放行（测试用；队列与预算状态保持不变）。"""
-    global _THROTTLE_LOOP_PAUSED
-    _THROTTLE_LOOP_PAUSED = True
-
-
-def throttle_resume_dispatch() -> None:
-    """恢复后台自动放行。"""
-    global _THROTTLE_LOOP_PAUSED
-    _THROTTLE_LOOP_PAUSED = False
-
-
 # ---------------------------------------------------------------------
 # 配置
 # ---------------------------------------------------------------------
@@ -549,8 +537,7 @@ async def _release_batch(batch: List[Dict[str, Any]]) -> int:
     _throttle_queue_save()
     try:
         from core.backend import BACKEND as _B
-        if hasattr(_B, "_cache") and isinstance(getattr(_B, "_cache", None), dict):
-            _B._cache.clear()
+        _B.invalidate_cache()
     except Exception:  # noqa: BLE001
         pass
     _tasks_cache_invalidate()

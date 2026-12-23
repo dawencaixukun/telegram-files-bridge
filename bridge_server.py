@@ -35,8 +35,8 @@ from routers import (
     api_router,
     ext_m3u8_router,
     media_router,
-    mcp_router,
     bt_router,
+    rename_router,
 )
 
 
@@ -96,11 +96,11 @@ app.include_router(subscriptions_router)
 app.include_router(system_router)
 app.include_router(api_router)
 app.include_router(ext_m3u8_router)
-# 签名媒体出口（/m/*）与 MCP 接入（/mcp、/api/mcp/*）
+# 签名媒体出口（/m/*）
 app.include_router(media_router)
-app.include_router(mcp_router)
 # 种子下载（rqbit）：提交页第三种模式与 /api/bt/* 接口
 app.include_router(bt_router)
+app.include_router(rename_router)
 
 # ---------------------------------------------------------------------
 # 5. 应用全局生命周期管理
@@ -108,7 +108,6 @@ app.include_router(bt_router)
 _relay_task: Optional[asyncio.Task] = None
 _auto_archive_task: Optional[asyncio.Task] = None
 _flood_wait_timer_task: Optional[asyncio.Task] = None
-_bot_command_task: Optional[asyncio.Task] = None
 _watch_task: Optional[asyncio.Task] = None
 _prewarm_task: Optional[asyncio.Task] = None
 _tasks_warm_task: Optional[asyncio.Task] = None
@@ -146,7 +145,7 @@ async def _bind_backend_telegram() -> None:
 
 @app.on_event("startup")
 async def _startup():
-    global _relay_task, _auto_archive_task, _bot_command_task, _watch_task, _prewarm_task
+    global _relay_task, _auto_archive_task, _watch_task, _prewarm_task
     # 状态持久化文件的加载已在 core.state 模块装载时完成（state.py 末尾的
     # _flood_wait_load/_archive_load/_subs_load/... 七连调用），此处不再重复执行。
     # 旧代码在这里又跑了一遍同样的 7 次加载：既产生重复的「已恢复…」日志行，
@@ -158,16 +157,23 @@ async def _startup():
     # → 调度永久挂起，直到下次显式触发 FloodWait 才恢复。这里拿到运行循环后补启动。
     _ensure_flood_wait_timer()
 
+    # 部署备份轮转：app-pre-*.tar.gz 只留最新一份，旧的自动清除（用户要求）。
+    try:
+        from services.backup_service import rotate_deploy_backups
+        rotate_deploy_backups()
+    except Exception as _bre:  # noqa: BLE001
+        log.warning("部署备份轮转失败: %s", _bre)
+
+    # 后端启动：kurigram 模式拉起内嵌 Client/恢复下载；tdlib 无动作。
+    # 不阻塞启动（连接可能慢），业务调用会等 _ensure_started。
+    asyncio.create_task(BACKEND.start())
     # 启动后台异步中继与循环任务
     _relay_task = asyncio.create_task(ws_relay_loop())
     asyncio.create_task(BACKEND.refresh_bootstrap_status())
     _prewarm_task = asyncio.create_task(prewarm_browse_cache())
     # 任务列表缓存预热：否则重启后第一次切页要白等一次 1s+ 的回源（tasks_all 陈旧返回的前置条件）
     _tasks_warm_task = asyncio.create_task(_warm_tasks_cache())
-    _auto_archive_task = asyncio.create_task(_auto_archive_loop())
-    # TG Bot 命令长轮询（/ck /yd /st /err /help）：未配置 Bot 时内部自动挂起等待
-    _bot_command_task = asyncio.create_task(bot_command_loop())
-    # 频道监听：按订阅规则上的 watch 开关盯住会话，新消息自动入队下载
+    _auto_archive_task = asyncio.create_task(_auto_archive_loop())    # 频道监听：按订阅规则上的 watch 开关盯住会话，新消息自动入队下载
     _watch_task = asyncio.create_task(watch_loop())
     # TG 请求节流调度：按随机节奏放行 .throttle_queue.json 里的排队任务。
     # 与 FloodWait 同理——模块导入期没有事件循环，_ensure_loop() 被静默跳过；
@@ -228,7 +234,7 @@ async def _startup():
 
 @app.on_event("shutdown")
 async def _shutdown():
-    global _relay_task, _auto_archive_task, _flood_wait_timer_task, _bot_command_task, _watch_task, _prewarm_task
+    global _relay_task, _auto_archive_task, _flood_wait_timer_task, _watch_task, _prewarm_task
     if _tasks_warm_task is not None and not _tasks_warm_task.done():
         _tasks_warm_task.cancel()
     if _prewarm_task is not None and not _prewarm_task.done():
@@ -253,12 +259,6 @@ async def _shutdown():
         _flood_wait_timer_task.cancel()
         try:
             await _flood_wait_timer_task
-        except asyncio.CancelledError:
-            pass
-    if _bot_command_task is not None and not _bot_command_task.done():
-        _bot_command_task.cancel()
-        try:
-            await _bot_command_task
         except asyncio.CancelledError:
             pass
     if _watch_task is not None and not _watch_task.done():
@@ -322,7 +322,6 @@ import services.subscription_service as _s_subscription
 import services.media_service as _s_media
 import services.task_service as _s_task
 import services.browse_service as _s_browse
-import services.bot_command_service as _s_bot_command
 import core.config as _c_config
 import core.state as _c_state
 import core.logging as _c_logging
@@ -335,7 +334,7 @@ _ALL_DEPENDENT_MODULES = [
     _r_archive, _r_subscriptions, _r_system, _r_api,
     _s_openlist, _s_watermark, _s_throttle, _s_notification, _s_backup,
     _s_doctor, _s_retrieve, _s_archive, _s_subscription,
-    _s_media, _s_task, _s_browse, _s_bot_command,
+    _s_media, _s_task, _s_browse,
     _c_config, _c_state, _c_logging, _c_auth, _c_backend, _c_templates
 ]
 
@@ -365,17 +364,6 @@ sys.modules[__name__].__class__ = _BridgeCompatibilityModule
 
 if __name__ == "__main__":
     import sys
-    if "--restore-session" in sys.argv:
-        idx = sys.argv.index("--restore-session")
-        if idx + 1 < len(sys.argv):
-            target_file = sys.argv[idx + 1]
-            try:
-                res = restore_session_backup(target_file)
-                print(f"[RESTORE OK] {res['message']}")
-                sys.exit(0)
-            except Exception as e:
-                print(f"[RESTORE FAIL] {e}", file=sys.stderr)
-                sys.exit(1)
     import uvicorn
     uvicorn.run("bridge_server:app", host=BRIDGE_HOST, port=BRIDGE_PORT, reload=False)
 

@@ -2,11 +2,11 @@
 """
 services/local_thumb_service.py — 下载落地目录（downloads/）的本地缩略图
 ======================================================================
-m3u8 / 扩展下载的成品只躺在 APP_ROOT_DIR/downloads 里，既没有 TG 缩略图，
+m3u8 / 扩展下载的成品只躺在 downloads/tg 里，既没有 TG 缩略图，
 也没有网盘原生 thumb —— 页面只能显示文件图标。这里按需取图：
 
 - 图片：直接把原文件交给浏览器（不复制、不转码）；
-- 视频：用 ffmpeg 抽第 2 秒的一帧，落到 APP_ROOT_DIR/.local_thumbs 缓存，
+- 视频：用 ffmpeg 抽第 2 秒的一帧，落到 cache/.local_thumbs 缓存，
   缓存键 = 绝对路径 + 大小 + mtime，源文件变了自然失效；
 - ffmpeg 不存在 / 抽帧失败：返回空串，路由层回 404，前端已有的
   thumbFallback 会把破图降级成「扩展名占位」，不出现破图图标。
@@ -17,48 +17,28 @@ m3u8 / 扩展下载的成品只躺在 APP_ROOT_DIR/downloads 里，既没有 TG 
 import asyncio
 import hashlib
 import os
-import shutil
 import time
 from typing import Dict, Optional
 
-from core.config import APP_ROOT_DIR
 from core.logging import log
+from core import paths
+from services.thumb_common import VIDEO_EXTS, ffmpeg_bin, grab_frame
 
 # 缓存目录放在数据目录下（与 downloads/ 同级），不污染代码目录。
-_LOCAL_THUMB_DIR = os.path.join(APP_ROOT_DIR, ".local_thumbs")
+_LOCAL_THUMB_DIR = paths.cache(".local_thumbs")
 # 缓存条数上限：单张 320px 级 JPEG 约 20~60 KB，800 条约 30 MB 封顶。
 _LOCAL_THUMB_MAX = 800
 _LOCAL_THUMB_TIMEOUT = 30.0
 
-_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".flv", ".avi",
-               ".ts", ".wmv", ".mpg", ".mpeg", ".rmvb"}
+_VIDEO_EXTS = VIDEO_EXTS
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 
-# ffmpeg 位置探测结果缓存（60s）：系统装了就有，没装每次都 which 一遍太浪费。
-_FFMPEG_CACHE: Dict[str, object] = {"bin": None, "checked": 0.0}
 # 抽帧串行锁：同一时刻只跑一个 ffmpeg，避免首屏几十张卡片把 CPU 打满。
 _THUMB_LOCK: Optional[asyncio.Lock] = None
 
 
 def _ffmpeg_bin() -> str:
-    """ffmpeg 可执行文件路径（FFMPEG_BIN 环境变量 > PATH > 常见绝对路径）。"""
-    now = time.monotonic()
-    checked = float(_FFMPEG_CACHE.get("checked") or 0.0)
-    if checked and now - checked < 60.0:
-        return str(_FFMPEG_CACHE.get("bin") or "")
-    cand = str(os.environ.get("FFMPEG_BIN") or "").strip()
-    if cand and os.path.exists(cand):
-        found = cand
-    else:
-        found = shutil.which("ffmpeg") or ""
-        if not found:
-            for p in ("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg"):
-                if os.path.exists(p):
-                    found = p
-                    break
-    _FFMPEG_CACHE["bin"] = found
-    _FFMPEG_CACHE["checked"] = now
-    return found
+    return ffmpeg_bin()
 
 
 def _local_thumb_kind(path: str) -> str:
@@ -107,37 +87,10 @@ def _local_thumb_prune(keep: int = _LOCAL_THUMB_MAX) -> None:
 
 async def _run_ffmpeg_grab(bin_path: str, src: str, dst: str, seek: str) -> bool:
     """抽一帧到 dst。seek 为 '' 表示从文件开头取（-ss 2s 对短视频会直接抽空）。"""
-    args = [bin_path, "-hide_banner", "-loglevel", "error", "-y"]
-    if seek:
-        args += ["-ss", seek]
-    args += ["-i", src, "-frames:v", "1",
-             "-vf", "scale=640:-2:force_original_aspect_ratio=decrease",
-             "-q:v", "4", dst]
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-    except Exception as e:  # noqa: BLE001
-        log.warning("本地缩略图：启动 ffmpeg 失败: %s", e)
-        return False
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=_LOCAL_THUMB_TIMEOUT)
-    except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except Exception:  # noqa: BLE001
-            pass
-        log.warning("本地缩略图：ffmpeg 抽帧超时 (%s)", src)
-        return False
-    except Exception as e:  # noqa: BLE001
-        log.debug("本地缩略图：ffmpeg 抽帧异常: %s", e)
-        return False
-    try:
-        return proc.returncode == 0 and os.path.getsize(dst) > 0
-    except OSError:
-        return False
+    ok = await grab_frame(bin_path, src, dst, seek, _LOCAL_THUMB_TIMEOUT)
+    if not ok:
+        log.debug("本地缩略图：ffmpeg 抽帧失败/超时 (%s)", src)
+    return ok
 
 
 async def _local_thumb_file(src: str) -> str:

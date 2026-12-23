@@ -18,7 +18,7 @@
     <div style="font-size:13px;color:var(--text-1);line-height:1.6;">
       <span style="font-weight:600;color:var(--brand);">💡 全局默认归档：</span>未单独添加在下方规则列表中的聊天，下载完成后将自动使用全局默认位置归档到 OpenList 网盘。
     </div>
-    <a href="/settings" class="btn sm ghost" style="flex-shrink:0;">
+    <a href="/settings" class="btn sm ghost u-shrink0">
       <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-chevron"/></svg>
       前往设置默认目录与自动归档
     </a>
@@ -88,8 +88,8 @@
       <h3>暂无订阅规则</h3>
       <p>添加规则后，该聊天下载完成的文件将自动归档到目标目录</p>
     </div>
-    <div class="table-wrap" x-show="rules.length">
-      <table>
+    <div class="table-wrap sub-rules-wrap" x-show="rules.length">
+      <table class="sub-rules-table">
         <thead>
           <tr>
             <th style="width:100px;">优先级</th>
@@ -106,48 +106,48 @@
         <tbody>
           <template x-for="r in rules" :key="r.id">
             <tr>
-              <td>
+              <td data-label="优先级">
                 <div class="row" style="gap:4px;align-items:center;">
                   <input class="input num" style="width:50px;padding:4px;text-align:center;font-weight:700;"
                          type="number" x-model.number="r.priority" @change="saveRule(r)" :disabled="!!r._saving">
                   <div style="display:flex;flex-direction:column;gap:2px;">
-                    <button type="button" class="icon-btn xs" style="width:18px;height:18px;padding:0;font-size:10px;" title="增加优先级" @click="bumpPriority(r, 10)">▲</button>
-                    <button type="button" class="icon-btn xs" style="width:18px;height:18px;padding:0;font-size:10px;" title="降低优先级" @click="bumpPriority(r, -10)">▼</button>
+                    <button type="button" class="icon-btn xs" style="padding:0;font-size:10px;" title="增加优先级" @click="bumpPriority(r, 10)">▲</button>
+                    <button type="button" class="icon-btn xs" style="padding:0;font-size:10px;" title="降低优先级" @click="bumpPriority(r, -10)">▼</button>
                   </div>
                 </div>
               </td>
-              <td>
+              <td data-label="来源聊天">
                 <strong style="font-weight:600;" x-text="r.chatTitle"></strong>
                 <div class="hint" x-text="'归档目录：' + (r.previewDir || '—')"></div>
               </td>
-              <td>
+              <td data-label="目标目录">
                 <input class="input" style="min-width:260px;font-family:var(--font-mono);font-size:12px;"
                        x-model="r.dirTemplate" @change="saveRule(r)" :disabled="!!r._saving">
               </td>
-              <td>
+              <td data-label="冲突策略">
                 <select class="select" x-model="r.policy" @change="saveRule(r)" :disabled="!!r._saving">
                   <option value="skip">跳过</option>
                   <option value="overwrite">覆盖</option>
                 </select>
               </td>
-              <td>
+              <td data-label="删本地">
                 <span class="switch"><input type="checkbox" x-model="r.deleteLocal" @change="saveRule(r)"><span class="track"></span></span>
               </td>
-              <td>
+              <td data-label="监听">
                 {# 频道监听：开启后该会话的新消息会自动入队下载（下载完成再由自动归档转存） #}
                 <span class="switch" :title="r.watch ? '正在监听：新消息自动入队下载' : '未监听：新消息需手动到浏览页勾选'">
                   <input type="checkbox" x-model="r.watch" @change="saveRule(r)"><span class="track"></span>
                 </span>
               </td>
-              <td class="tnum">
+              <td class="tnum" data-label="自动归档">
                 <span style="color:var(--ok);" x-text="'成功 ' + r.stats.done"></span>
                 <span style="color:var(--text-3);"> · </span>
                 <span :style="r.stats.failed ? 'color:var(--err);' : 'color:var(--text-3);'" x-text="'失败 ' + r.stats.failed"></span>
               </td>
-              <td>
+              <td data-label="启用">
                 <span class="switch"><input type="checkbox" x-model="r.enabled" @change="toggleRule(r)"><span class="track"></span></span>
               </td>
-              <td>
+              <td data-label="操作">
                 <button type="button" class="btn sm danger" @click="removeRule(r)" :disabled="!!r._saving">删除</button>
               </td>
             </tr>

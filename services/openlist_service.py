@@ -16,11 +16,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 import httpx as _httpx
 from fastapi.responses import JSONResponse
-from core.config import OPENLIST_URL, APP_ROOT_DIR, _archive_norm_dir, _fmt_size
+from core.config import OPENLIST_URL, _archive_norm_dir, _fmt_size
 from core.state import (
     _OPENLIST, _openlist_client, _openlist_upload_client, _openlist_save, _archive_save, _ARCHIVE_CONFIG
 )
 from core.logging import log
+from core import paths
 
 _UPLOAD_CHUNK = 4 << 20  # 4MB 分块
 # 历史值 1MB：流式写盘对每个分块做一次 await asyncio.to_thread(fh.write, chunk)，
@@ -106,7 +107,7 @@ async def _openlist_verify_token(token: str) -> bool:
 #     等人在设置页把密码改对再手动登一次。
 _OPENLIST_RELOGIN_MAX_FAILS = 3
 _OPENLIST_RELOGIN_BACKOFF = (30.0, 120.0)
-_OPENLIST_RELOGIN_STATE_FILE = os.path.join(APP_ROOT_DIR, ".openlist_relogin_state.json")
+_OPENLIST_RELOGIN_STATE_FILE = paths.state(".openlist_relogin_state.json")
 
 _OPENLIST_RELOGIN: Dict[str, Any] = {
     "fails": 0,        # 连续失败次数（成功后清零）
@@ -121,7 +122,8 @@ _OPENLIST_RELOGIN_LOADED = False
 # 「OpenList 坏了」。密码错了和配额用完的恢复动作完全不同 —— 前者要改密码，
 # 后者等重置。前端拿 retryAt 就能直接显示「还有 3 小时 12 分」。
 from core.cooldown import CooldownRegistry as _CooldownRegistry
-_OL_COOLDOWN = _CooldownRegistry(os.path.join(APP_ROOT_DIR, ".openlist_cooldown.json"))
+from core.state_io import load_json, save_json
+_OL_COOLDOWN = _CooldownRegistry(paths.state(".openlist_cooldown.json"))
 
 
 def _openlist_relogin_load_once() -> None:
@@ -131,8 +133,7 @@ def _openlist_relogin_load_once() -> None:
         return
     _OPENLIST_RELOGIN_LOADED = True
     try:
-        with open(_OPENLIST_RELOGIN_STATE_FILE, "r", encoding="utf-8") as f:
-            d = json.load(f) or {}
+        d = load_json(_OPENLIST_RELOGIN_STATE_FILE) or {}
     except FileNotFoundError:
         return
     except Exception as e:  # noqa: BLE001
@@ -153,15 +154,12 @@ def _openlist_relogin_load_once() -> None:
 
 def _openlist_relogin_save() -> None:
     try:
-        tmp = f"{_OPENLIST_RELOGIN_STATE_FILE}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({
-                "fails": int(_OPENLIST_RELOGIN.get("fails") or 0),
-                "stopped": bool(_OPENLIST_RELOGIN.get("stopped")),
-                "last_msg": str(_OPENLIST_RELOGIN.get("last_msg") or ""),
-                "updated": time.time(),
-            }, f, ensure_ascii=False)
-        os.replace(tmp, _OPENLIST_RELOGIN_STATE_FILE)
+        save_json(_OPENLIST_RELOGIN_STATE_FILE, {
+            "fails": int(_OPENLIST_RELOGIN.get("fails") or 0),
+            "stopped": bool(_OPENLIST_RELOGIN.get("stopped")),
+            "last_msg": str(_OPENLIST_RELOGIN.get("last_msg") or ""),
+            "updated": time.time(),
+        })
     except Exception as e:  # noqa: BLE001
         log.debug("保存 OpenList 自动重登状态失败: %s", e)
 
@@ -1405,162 +1403,6 @@ def _openlist_mtime_epoch(raw: str) -> float:
             continue
     log.debug("无法解析的修改时间，按 0 排序: %r", raw)
     return 0.0
-
-
-async def openlist_fs_list_all(path: str = "/", refresh: bool = False) -> Dict[str, Any]:
-    norm_path = posixpath.normpath("/" + str(path or "").strip().replace("\\", "/").lstrip("/"))
-    if not norm_path or norm_path == ".":
-        norm_path = "/"
-
-    breadcrumbs = [{"name": "全部网盘", "path": "/", "is_last": norm_path == "/"}]
-    if norm_path != "/":
-        parts = [p for p in norm_path.strip("/").split("/") if p]
-        curr = ""
-        for i, p in enumerate(parts):
-            curr += "/" + p
-            breadcrumbs.append({
-                "name": p,
-                "path": curr,
-                "is_last": (i == len(parts) - 1)
-            })
-
-    parent_path = "/"
-    if norm_path != "/":
-        parent_path = posixpath.dirname(norm_path)
-        if not parent_path:
-            parent_path = "/"
-
-    try:
-        token = await _openlist_token()
-    except Exception as e:
-        return {
-            "ok": False,
-            "path": norm_path,
-            "parent_path": parent_path,
-            "breadcrumbs": breadcrumbs,
-            "entries": [],
-            "dirs_count": 0,
-            "files_count": 0,
-            "total_size": 0,
-            "total_size_human": "—",
-            "message": str(e),
-            "openlist_ready": False,
-        }
-
-    async def _list_call(tok: str):
-        return await _openlist_client.post(
-            "/api/fs/list",
-            json={"path": norm_path, "password": "", "page": 1, "per_page": 0, "refresh": bool(refresh)},
-            headers={"Authorization": tok}
-        )
-
-    try:
-        resp = await _list_call(token)
-        code, data, msg = _openlist_env(resp)
-        if resp.status_code == 401 or code in (401, 403):
-            token = await _openlist_relogin()
-            resp = await _list_call(token)
-            code, data, msg = _openlist_env(resp)
-        if code != 200:
-            return {
-                "ok": False,
-                "path": norm_path,
-                "parent_path": parent_path,
-                "breadcrumbs": breadcrumbs,
-                "entries": [],
-                "dirs_count": 0,
-                "files_count": 0,
-                "total_size": 0,
-                "total_size_human": "—",
-                "message": msg or f"OpenList 返回错误码 {code}",
-                "openlist_ready": True,
-            }
-
-        content = data.get("content") or []
-        dirs = []
-        files = []
-        total_size = 0
-
-        top_drive = norm_path.strip("/").split("/")[0] if norm_path != "/" else ""
-        top_drive_label = get_driver_label(top_drive) if top_drive else ""
-
-        for item in content:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name") or "")
-            if not name:
-                continue
-            is_dir = bool(item.get("is_dir"))
-            size = int(item.get("size") or 0)
-            item_path = posixpath.join(norm_path, name)
-            item_thumb = _normalize_thumb_url(str(item.get("thumb") or ""))
-            item_type = int(item.get("type") or (1 if is_dir else 0))
-            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-            is_video = (item_type == 2) or (ext in VIDEO_EXTS)
-
-            item_drive = top_drive or (name if norm_path == "/" else "")
-            item_drive_label = top_drive_label or get_driver_label(item_drive)
-
-            # 修改时间同时给出「人看的字符串」和「机器排序用的 epoch 秒」。
-            # 前端按大小/时间排序必须用数值：直接比较 "2026-08-20 15:30" 这种
-            # 字符串在缺秒、缺时间（OpenList 有时只给日期）时排序结果是错的，
-            # 而解析失败时统一退化为 0（排到最后）也比乱序好。
-            _raw_modified = str(item.get("modified") or item.get("created") or "")
-            entry = {
-                "name": name,
-                "path": item_path,
-                "is_dir": is_dir,
-                "size": size,
-                "size_human": "—" if is_dir else _fmt_size(size),
-                "modified": _raw_modified[:19].replace("T", " "),
-                "mtime": _openlist_mtime_epoch(_raw_modified),
-                "thumb": item_thumb,
-                "type": item_type,
-                "is_video": is_video,
-                "ext": ext.upper() if ext else ("DIR" if is_dir else "FILE"),
-                "drive": item_drive,
-                "drive_label": item_drive_label,
-                "openlist_url": _openlist_direct_url(item_path),
-            }
-            if is_dir:
-                dirs.append(entry)
-            else:
-                files.append(entry)
-                total_size += size
-
-        dirs.sort(key=lambda x: x["name"].lower())
-        files.sort(key=lambda x: x["name"].lower())
-        entries = dirs + files
-
-        return {
-            "ok": True,
-            "path": norm_path,
-            "parent_path": parent_path,
-            "breadcrumbs": breadcrumbs,
-            "entries": entries,
-            "dirs_count": len(dirs),
-            "files_count": len(files),
-            "total_size": total_size,
-            "total_size_human": _fmt_size(total_size),
-            "write": bool(data.get("write", True)),
-            "message": "",
-            "openlist_ready": True,
-        }
-    except Exception as e:
-        log.error("列出 OpenList 文件异常: %s", e)
-        return {
-            "ok": False,
-            "path": norm_path,
-            "parent_path": parent_path,
-            "breadcrumbs": breadcrumbs,
-            "entries": [],
-            "dirs_count": 0,
-            "files_count": 0,
-            "total_size": 0,
-            "total_size_human": "—",
-            "message": f"连接 OpenList 失败: {e}",
-            "openlist_ready": False,
-        }
 
 
 async def _openlist_tasks_undone(kind: str = "copy") -> List[Dict[str, Any]]:
