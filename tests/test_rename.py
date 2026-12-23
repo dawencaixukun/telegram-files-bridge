@@ -26,13 +26,39 @@ class ClassifyTest(unittest.TestCase):
             "TG搜 @fljcangku (48).mp4": "source",
             "[资源来源，萝次元 luolcy.club].mp4": "source",
             "12月8日 (22).mov": "date_only",
+            # TG file_id 式：中文通用前缀 + file_id 前缀随机串 / 裸 file_id
+            "文件 AgADHQYAAl8nyEc.mp4": "tg_file_id",
+            "AgADHQYAAl8nyEc.mp4": "tg_file_id",
+            "视频 BQADBAADxYz123AbC.mp4": "tg_file_id",
+            "文件BAADAgADxYz123.mp4": "tg_file_id",
+            "AQADBQADxYz123Ab.mp4": "tg_file_id",
+            # 无意义通用名 + 可选序号
+            "我的视频 (1).mp4": "generic",
+            "我的视频.mp4": "generic",
+            "未命名.mp4": "generic",
+            "未命名2.mp4": "generic",
+            "新建视频 (3).mp4": "generic",
+            "untitled.mp4": "generic",
+            # 纯小写随机串
+            "rrzaihanm.mp4": "random",
+            "xqzvbnmk.mp4": "random",
         }
         for name, cat in cases.items():
             self.assertEqual(rs.classify_name(name), cat, name)
 
     def test_normal_and_remarked_skipped(self):
-        for name in ("优优1.mp4", "优优 2.mp4", "台北娜娜-红色高跟鞋.mp4",
+        for name in ("优优1.mp4", "优优 2.mp4", "台北娜娜2.mp4",
+                     "台北娜娜-红色高跟鞋.mp4",
                      "jennypinky-黄色碎花内衣.mp4", "白色蕾丝连体衣-白丝.mp4",
+                     # 纯小写正常英文名/作者名不误判随机串
+                     "jennypinky.mp4", "christina.mp4", "annabelle.mp4",
+                     "katarzyna.mp4", "sophia.mp4",
+                     # 带下划线/数字的作者名不进随机串规则
+                     "olive_emmm.mp4", "olive_emmm-白色连衣裙.mp4",
+                     "jenny123.mp4",
+                     # 通用前缀/file_id 后带实质描述不误判
+                     "文件-台北娜娜红色高跟鞋.mp4", "我的视频-台北娜娜.mp4",
+                     "文件 AgADHQYAAl8nyEc-台北娜娜.mp4",
                      "notes.txt"):
             self.assertIsNone(rs.classify_name(name), name)
 

@@ -49,6 +49,50 @@ _RANDOM_RE = re.compile(r"^[A-Za-z0-9_-]{14,}$")
 _SERIAL_RE = re.compile(r"^(img|vid|dsc|mov|proc|trim_head|file|video|"
                         r"download|output|export)[-_ ]?[\w-]*$", re.I)
 _NUMERIC_RE = re.compile(r"^[\d\s()（）._~-]+$")
+# TG file_id 式：可选中文通用前缀 + file_id 前缀（大小写敏感）+ 随机串。
+# 如「文件 AgADHQYAAl8nyEc」；带实质描述的（如…-台北娜娜）整串不匹配不误判。
+_TG_FILE_ID_RE = re.compile(
+    r"^(?:(?:文件|视频|影片|录像|录影|媒体|附件|下载)[\s_：:-]*)?"
+    r"(?:AgAD|BQAD|BAAD|AQAD|AgAC|BQAC|BAAC|AQAC|AwAD|AwAC|CQAD|DQAD|"
+    r"CAAD|CgAD|EgAD)[A-Za-z0-9_-]{6,}"
+    r"(?:\s*[\(（]\d+[\)）])?$")
+# 无意义通用名 + 可选序号，如「我的视频 (1)」「未命名2」「新建视频」
+_GENERIC_RE = re.compile(
+    r"^(?:我的(?:视频|影片|文件|录像)|未命名(?:视频|影片|文件)?|"
+    r"新建(?:视频|影片|文件)|新视频|视频|影片|录像|文件|"
+    r"untitled(?:\s+video)?|my\s+video|new\s+video)"
+    r"[\s_-]*(?:[\(（]\d+[\)）]|\d{1,3})?$", re.I)
+_RARE_BIGRAMS = ("rz", "zr", "nm", "qx", "xq", "xj", "jx", "zj", "jz",
+                 "vx", "xv", "xz", "zx", "qb", "qf", "qg", "qk", "qv",
+                 "bq", "fq", "gq", "kq", "vq", "bn", "fg", "gj", "hq",
+                 "jq", "pq", "wq", "yq", "zq")
+
+
+def _is_lowercase_random(s: str) -> bool:
+    """纯小写随机串（如 rrzaihanm）：多信号叠加才判定，防误判人名。
+
+    带下划线/数字/连字符的作者名（olive_emmm、jenny123）不进此规则；
+    jennypinky、christina、annabelle、katarzyna 这类正常英文名至多
+    命中 1 个信号，要求 >=2 个才算随机串。
+    """
+    if not re.fullmatch(r"[a-z]{7,20}", s):
+        return False
+    vowels = sum(c in "aeiou" for c in s)
+    # y 按元音处理，避免 jennypinky 的 nnyp 被算成辅音簇
+    clusters = [len(c) for c in re.findall(r"[^aeiouy]+", s)]
+    signals = 0
+    if clusters and max(clusters) >= 3:
+        signals += 1
+    if s[0] == s[1] and s[0] not in "aeiouy":
+        signals += 1  # rr/zz 开头，人名极少
+    if any(b in s for b in _RARE_BIGRAMS):
+        signals += 1
+    if vowels / len(s) < 0.25:
+        signals += 1
+    if not any(c in "aeiou" for c in s[:4]) or \
+            not any(c in "aeiou" for c in s[-4:]):
+        signals += 1
+    return signals >= 2
 
 
 def classify_name(name: str) -> Optional[str]:
@@ -67,6 +111,10 @@ def classify_name(name: str) -> Optional[str]:
             return "source"
     if _DATE_RE.match(s):
         return "date_only"
+    if _TG_FILE_ID_RE.match(s):
+        return "tg_file_id"
+    if _GENERIC_RE.match(s):
+        return "generic"  # 须在已备注跳过前：未命名2 不是人名备注
     if _REMARKED_RE.match(s) and re.search(r"[\u4e00-\u9fff]", s):
         return None  # 优优1 / 台北娜娜2 这类已备注，不碰
     if _HASH_RE.match(s) or _LONG_ID_RE.match(s) or s.lower().startswith("trim_head_"):
@@ -81,6 +129,8 @@ def classify_name(name: str) -> Optional[str]:
         if letters and digits and (sum(c.isupper() for c in s) and
                                    sum(c.islower() for c in s) or digits >= 4):
             return "hash"
+    if _is_lowercase_random(s):
+        return "random"
     if "%" in s or "�" in s:
         return "mojibake"
     return None
