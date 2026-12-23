@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""services/rename_service.py — 云端乱码命名：检测、抽帧拟名、确认改名。
+"""services/rename_service.py — 乱码命名：检测、抽帧拟名、确认改名。
 
-流程：扫描云端树挑出乱码/无意义命名的视频 → 队列并发 1 逐个直链分段
-抽 4 帧拼图 → OpenAI 兼容视觉模型拟名 → 用户逐个确认后 OpenList 改名
-并同步台账。默认不自动改名；本模块没有任何删除文件的路径。
+扫描来源二选一（默认云端）：云端走 OpenList 递归树、直链分段抽帧、
+OpenList 改名；本地扫 downloads/tg 落地目录、本地 ffmpeg 抽帧、本地
+文件 rename。队列并发 1 逐个抽 4 帧拼图 → OpenAI 兼容视觉模型拟名 →
+用户逐个确认后改名并同步台账。默认不自动改名；本模块没有任何删除
+文件的路径。
 """
 import asyncio
 import base64
@@ -140,20 +142,33 @@ def _key_file() -> str:
     return paths.secrets(".rename_api_key")
 
 
+SOURCES = ("cloud", "local")
+
+
+def _norm_source(source: Any) -> str:
+    """来源归一：只有 local 是本地，其余（含旧配置无此字段）默认云端。"""
+    return "local" if str(source or "").strip().lower() == "local" else "cloud"
+
+
 def load_config() -> Dict[str, Any]:
     cfg = load_json_or(_config_file(), {}) or {}
     return {"base_url": str(cfg.get("base_url") or ""),
             "model": str(cfg.get("model") or ""),
             "custom_prompt": str(cfg.get("custom_prompt") or ""),
-            "root": str(cfg.get("root") or "")}
+            "root": str(cfg.get("root") or ""),
+            "source": _norm_source(cfg.get("source"))}
 
 
 def save_config(base_url: str, model: str, custom_prompt: str,
-                root: str, api_key: Optional[str] = None) -> None:
+                root: str, api_key: Optional[str] = None,
+                source: Optional[str] = None) -> None:
+    if source is None:  # 旧调用不传来源时保留已存选择
+        source = load_config()["source"]
     save_json(_config_file(), {"base_url": base_url.strip().rstrip("/"),
                                "model": model.strip(),
                                "custom_prompt": custom_prompt,
-                               "root": root.strip()})
+                               "root": root.strip(),
+                               "source": _norm_source(source)})
     if api_key:  # 空 = 不改旧 key；key 只存 secrets 600，永不回显
         os.makedirs(os.path.dirname(_key_file()), exist_ok=True)
         fd = os.open(_key_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -191,6 +206,8 @@ def load_items() -> List[Dict[str, Any]]:
         _items_loaded = True
         raw = load_json_or(_items_file(), [])
         _items = [r for r in raw if isinstance(r, dict)] if isinstance(raw, list) else []
+        for r in _items:  # 旧清单无 source 字段，一律云端
+            r["source"] = _norm_source(r.get("source"))
     return _items
 
 
@@ -198,8 +215,10 @@ def _save_items() -> None:
     save_json(_items_file(), _items)
 
 
-def _item_id(path: str) -> str:
-    return hashlib.sha1(path.encode()).hexdigest()[:16]
+def _item_id(path: str, source: str = "cloud") -> str:
+    # 云端保持旧 id 算法兼容已存清单；本地加前缀防同路径撞 id
+    key = path if _norm_source(source) == "cloud" else f"local:{path}"
+    return hashlib.sha1(key.encode()).hexdigest()[:16]
 
 
 def default_root() -> str:
@@ -216,15 +235,37 @@ def default_root() -> str:
     return "/onedrive/yello"
 
 
-async def scan(root: str = "") -> Dict[str, Any]:
-    """扫描云端树，刷新乱码清单（保留已有拟名/状态）。"""
+def _merge_scan(source: str, found: List[Dict[str, Any]],
+                skipped: int) -> int:
+    """把本次扫描结果并入清单：只替换同来源条目，另一来源保留；
+    同路径已有拟名/状态沿用。返回本来源条目数。"""
+    global _items
+    old = {(r.get("source"), r["path"]): r for r in load_items()}
+    items = []
+    for f in found:
+        prev = old.get((source, f["path"]), {})
+        items.append({"id": _item_id(f["path"], source), "source": source,
+                      "path": f["path"], "name": f["name"],
+                      "size": int(f.get("size") or 0),
+                      "category": f["category"],
+                      "status": prev.get("status") or "pending",
+                      "suggested": prev.get("suggested") or "",
+                      "error": prev.get("error") or "",
+                      "updated": prev.get("updated") or 0})
+    _items = [r for r in load_items() if r.get("source") != source] + items
+    _save_items()
+    return len(items)
+
+
+async def scan_cloud(root: str = "") -> Dict[str, Any]:
+    """扫描云端树，刷新云端乱码清单（保留本地条目与已有拟名/状态）。"""
     from services.openlist_service import _openlist_tree_index
     root = (root or default_root()).strip()
     idx = await _openlist_tree_index(root, block=True, timeout=120)
     if not idx or not idx.get("ok"):
-        return {"ok": False, "message": "云端扫描失败（OpenList 未就绪或超时）"}
-    old = {r["path"]: r for r in load_items()}
-    items, skipped = [], 0
+        return {"ok": False, "source": "cloud",
+                "message": "云端扫描失败（OpenList 未就绪或超时）"}
+    found, skipped = [], 0
     for path, size in sorted((idx.get("files") or {}).items()):
         name = posixpath.basename(path)
         cat = classify_name(name)
@@ -232,18 +273,53 @@ async def scan(root: str = "") -> Dict[str, Any]:
             if posixpath.splitext(name)[1].lower() in VIDEO_EXTS:
                 skipped += 1
             continue
-        prev = old.get(path, {})
-        items.append({"id": _item_id(path), "path": path, "name": name,
-                      "size": int(size or 0), "category": cat,
-                      "status": prev.get("status") or "pending",
-                      "suggested": prev.get("suggested") or "",
-                      "error": prev.get("error") or "",
-                      "updated": prev.get("updated") or 0})
-    global _items
-    _items = items
-    _save_items()
-    return {"ok": True, "root": root, "total": len(items),
+        found.append({"path": path, "name": name, "size": size,
+                      "category": cat})
+    total = _merge_scan("cloud", found, skipped)
+    return {"ok": True, "source": "cloud", "root": root, "total": total,
             "skipped_normal": skipped, "complete": bool(idx.get("complete"))}
+
+
+def local_root() -> str:
+    return paths.downloads()
+
+
+def scan_local(root: str = "") -> Dict[str, Any]:
+    """扫描本地下载落地目录（downloads/tg，递归），刷新本地乱码清单。"""
+    base = os.path.abspath(root or local_root())
+    if not os.path.isdir(base):
+        return {"ok": False, "source": "local",
+                "message": f"本地下载目录不存在：{base}"}
+    found, skipped = [], 0
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames
+                             if not os.path.islink(os.path.join(dirpath, d)))
+        for name in sorted(filenames):
+            if os.path.splitext(name)[1].lower() not in VIDEO_EXTS:
+                continue
+            cat = classify_name(name)
+            if cat is None:
+                skipped += 1
+                continue
+            full = os.path.join(dirpath, name)
+            try:
+                size = os.path.getsize(full)
+            except OSError:
+                continue
+            found.append({"path": full, "name": name, "size": size,
+                          "category": cat})
+    total = _merge_scan("local", found, skipped)
+    return {"ok": True, "source": "local", "root": base, "total": total,
+            "skipped_normal": skipped, "complete": True}
+
+
+async def scan(root: str = "", source: str = "",
+               local_dir: str = "") -> Dict[str, Any]:
+    """按来源扫描；source 空时用配置里存的选择（默认云端）。"""
+    src = _norm_source(source) if str(source or "").strip()         else load_config()["source"]
+    if src == "local":
+        return scan_local(local_dir)
+    return await scan_cloud(root)
 
 
 # ---------------- 抽帧与模型 ----------------
@@ -263,15 +339,22 @@ async def _duration(bin_path: str, src: str) -> float:
         return 0.0
 
 
-async def extract_montage(remote_path: str) -> List[bytes]:
-    """直链 Range 分段抽 4 帧拼 2x2 图；拼图失败退回多张单帧。临时文件用完删。"""
-    from services.openlist_service import openlist_stream_url
-    res = await openlist_stream_url(remote_path)
-    url = ""
-    if isinstance(res, dict):
-        url = str(res.get("url") or "")
-        if url == str(res.get("directUrl") or ""):
-            url = ""
+async def extract_montage(remote_path: str,
+                          source: str = "cloud") -> List[bytes]:
+    """抽 4 帧拼 2x2 图；拼图失败退回多张单帧。临时文件用完删。
+
+    云端走直链 Range 分段抽帧不整下；本地直接对落地文件 ffmpeg。
+    """
+    if _norm_source(source) == "local":
+        url = remote_path if os.path.isfile(remote_path) else ""
+    else:
+        from services.openlist_service import openlist_stream_url
+        res = await openlist_stream_url(remote_path)
+        url = ""
+        if isinstance(res, dict):
+            url = str(res.get("url") or "")
+            if url == str(res.get("directUrl") or ""):
+                url = ""
     bin_path = ffmpeg_bin()
     if not url or not bin_path:
         return []
@@ -313,6 +396,72 @@ async def extract_montage(remote_path: str) -> List[bytes]:
         return out
 
 
+def _models_url(base_url: str) -> str:
+    base = str(base_url or "").strip().rstrip("/")
+    for suffix in ("/chat/completions", "/models"):
+        if base.lower().endswith(suffix):
+            base = base[: -len(suffix)].rstrip("/")
+            break
+    return base + "/models" if base else ""
+
+
+def parse_models(data: Any) -> List[str]:
+    """OpenAI 兼容 /models 响应 → 模型 id 列表（去重排序）。"""
+    rows = data.get("data") if isinstance(data, dict) else data
+    ids = []
+    for row in rows or []:
+        mid = row.get("id") if isinstance(row, dict) else row
+        mid = str(mid or "").strip()
+        if mid and mid not in ids:
+            ids.append(mid)
+    return sorted(ids)
+
+
+async def fetch_models(base_url: str = "",
+                       api_key: Optional[str] = None) -> Dict[str, Any]:
+    """服务端代调 GET {base_url}/models 拉模型列表；key 不回显。
+
+    base_url/api_key 留空时用已存配置/secrets 的 key。
+    """
+    cfg = load_config()
+    url = _models_url(base_url or cfg["base_url"])
+    if not url:
+        return {"ok": False, "models": [],
+                "message": "先填 base_url 再拉取模型"}
+    key = (api_key or "").strip() or _api_key()
+    headers = {"Accept": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.HTTPError as e:
+        return {"ok": False, "models": [],
+                "message": f"拉取模型失败：连不上 {url}（{type(e).__name__}）"}
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            err = resp.json()
+            detail = str((err.get("error") or {}).get("message")
+                         or err.get("message") or "")[:160]
+        except Exception:
+            detail = resp.text.strip()[:160]
+        return {"ok": False, "models": [],
+                "message": f"拉取模型失败：HTTP {resp.status_code}"
+                           + (f" {detail}" if detail else "")
+                           + "（检查 base_url 与 api_key）"}
+    try:
+        models = parse_models(resp.json())
+    except Exception:
+        return {"ok": False, "models": [],
+                "message": "拉取模型失败：响应不是 JSON 模型列表"}
+    if not models:
+        return {"ok": False, "models": [],
+                "message": "拉取模型失败：接口返回空模型列表"}
+    return {"ok": True, "models": models,
+            "message": f"拉到 {len(models)} 个模型，下拉选择后保存配置"}
+
+
 async def call_model(images: List[bytes], old_name: str) -> str:
     cfg = load_config()
     if not cfg["base_url"] or not cfg["model"]:
@@ -342,11 +491,29 @@ def _disk_paused() -> bool:
         return False
 
 
-async def _process_one(item: Dict[str, Any], taken: set) -> None:
+def _taken_names(items: List[Dict[str, Any]], item: Dict[str, Any]) -> set:
+    """同来源同目录已占用的名字（防重名只在会撞的范围内算）。"""
+    src, parent = _norm_source(item.get("source")), posixpath.dirname(
+        item["path"].replace(os.sep, "/"))
+    taken = set()
+    for r in items:
+        if _norm_source(r.get("source")) != src:
+            continue
+        if posixpath.dirname(r["path"].replace(os.sep, "/")) != parent:
+            continue
+        taken.add(r["name"].lower())
+        if r.get("suggested"):
+            taken.add(r["suggested"].lower())
+    return taken
+
+
+async def _process_one(item: Dict[str, Any]) -> None:
     item["status"] = "running"
     _save_items()
     try:
-        images = await asyncio.wait_for(extract_montage(item["path"]), timeout=180)
+        images = await asyncio.wait_for(
+            extract_montage(item["path"], item.get("source") or "cloud"),
+            timeout=180)
         if not images:
             raise RuntimeError("抽帧失败")
         raw = await call_model(images, item["name"])
@@ -354,8 +521,8 @@ async def _process_one(item: Dict[str, Any], taken: set) -> None:
         name = sanitize_suggestion(raw, ext)
         if not name:
             raise RuntimeError("模型拒答或输出不可用，可重试或换模型/提示词")
-        item["suggested"] = dedupe_name(name, taken)
-        taken.add(item["suggested"].lower())
+        item["suggested"] = dedupe_name(
+            name, _taken_names(load_items(), item))
         item["status"] = "suggested"
         item["error"] = ""
     except Exception as e:  # 失败不阻塞队列
@@ -368,8 +535,6 @@ async def _process_one(item: Dict[str, Any], taken: set) -> None:
 async def _queue_run() -> None:
     _queue_state["running"] = True
     try:
-        taken = {r["name"].lower() for r in load_items()}
-        taken |= {r["suggested"].lower() for r in load_items() if r.get("suggested")}
         for item in list(load_items()):
             if item["status"] not in ("pending", "failed"):
                 continue
@@ -378,7 +543,7 @@ async def _queue_run() -> None:
                 await asyncio.sleep(30)
             _queue_state["paused_disk"] = False
             _queue_state["current"] = item["name"]
-            await _process_one(item, taken)  # 并发 1 逐个
+            await _process_one(item)  # 并发 1 逐个，云端/本地混排兼容
             await asyncio.sleep(1)
     finally:
         _queue_state.update(running=False, current="", paused_disk=False)
@@ -402,22 +567,41 @@ def queue_status() -> Dict[str, Any]:
 
 # ---------------- 确认改名 ----------------
 
-def sync_ledger(old_path: str, new_path: str, new_name: str) -> Tuple[int, int]:
-    """台账同步：archive_jobs + storage_index。返回 (jobs, index) 更新数。"""
+def sync_ledger(old_path: str, new_path: str, new_name: str,
+                source: str = "cloud") -> Tuple[int, int]:
+    """台账同步：archive_jobs + storage_index。返回 (jobs, index) 更新数。
+
+    云端改 remote_path；本地改 local_path（含已下载台账），
+    storage_index 里存的是哪种路径就改哪种。
+    """
+    src = _norm_source(source)
+    old_name = posixpath.basename(old_path.replace(os.sep, "/"))
     jobs_changed = 0
     try:
-        from core.state import _ARCHIVE_JOBS, _archive_save
-        old_name = posixpath.basename(old_path)
-        for j in _ARCHIVE_JOBS.values():
-            if str(j.get("remote_path") or "").replace("\\", "/").lower() == old_path.lower():
-                j["remote_path"] = new_path
+        from core import state as core_state
+        field = "local_path" if src == "local" else "remote_path"
+        for j in core_state._ARCHIVE_JOBS.values():
+            if str(j.get(field) or "").replace("\\", "/").lower() == \
+                    old_path.replace(os.sep, "/").lower():
+                j[field] = new_path
                 if str(j.get("filename") or "") == old_name:
                     j["filename"] = new_name
                 if str(j.get("raw_filename") or "") == old_name:
                     j["raw_filename"] = new_name
                 jobs_changed += 1
         if jobs_changed:
-            _archive_save()
+            core_state._archive_save()
+        if src == "local":  # 已下载台账的 local_path/filename 一并跟上
+            reg_changed = 0
+            for row in core_state._DOWNLOADED_REGISTRY.values():
+                if str(row.get("local_path") or "").lower() == old_path.lower():
+                    row["local_path"] = new_path
+                    if str(row.get("filename") or "") == old_name:
+                        row["filename"] = new_name
+                    reg_changed += 1
+            if reg_changed:
+                core_state._downloaded_registry_save()
+                jobs_changed += reg_changed
     except Exception as e:
         log.warning("rename 台账 archive_jobs 同步失败: %s", e)
     index_changed = 0
@@ -427,6 +611,11 @@ def sync_ledger(old_path: str, new_path: str, new_name: str) -> Tuple[int, int]:
         for uid, row in list(storage_index._rows.items()):
             if str(row.get("path") or "").lower() == old_path.lower():
                 storage_index.remember(uid, new_path, name=new_name)
+                index_changed += 1
+            elif src == "local" and str(row.get("local_path") or "").lower() == old_path.lower():
+                row["local_path"] = new_path
+                if str(row.get("name") or "") == old_name:
+                    row["name"] = new_name
                 index_changed += 1
         if index_changed:
             storage_index.save(force=True)
@@ -444,6 +633,9 @@ async def confirm_rename(item_id: str, new_name: str) -> Dict[str, Any]:
     clean = sanitize_suggestion(new_name, ext)
     if not clean:
         return {"ok": False, "message": "新文件名不合法"}
+    src = _norm_source(item.get("source"))
+    if src == "local":
+        return _confirm_local(item, clean)
     parent = posixpath.dirname(item["path"])
     new_path = posixpath.join(parent, clean)
     import importlib
@@ -459,9 +651,37 @@ async def confirm_rename(item_id: str, new_name: str) -> Dict[str, Any]:
     code, _data, msg = ol._openlist_env(resp)
     if resp.status_code != 200 or code != 200:
         return {"ok": False, "message": f"改名失败: {msg or code}"}
-    jobs, index = sync_ledger(item["path"], new_path, clean)
+    jobs, index = sync_ledger(item["path"], new_path, clean, "cloud")
     item.update(path=new_path, name=clean, suggested="", status="done",
                 error="", updated=int(time.time()))
     _save_items()
     return {"ok": True, "newPath": new_path, "updatedJobs": jobs,
             "updatedIndex": index, "message": f"已改名「{clean}」"}
+
+
+def _confirm_local(item: Dict[str, Any], clean: str) -> Dict[str, Any]:
+    """本地确认改名：同目录冲突预检 → os.rename（不覆盖、不删除）→ 台账同步。"""
+    old_path = item["path"]
+    if not os.path.isfile(old_path):
+        return {"ok": False, "message": "本地文件已不存在，请重新扫描"}
+    parent = os.path.dirname(old_path)
+    new_path = os.path.join(parent, clean)
+    if os.path.normcase(new_path) == os.path.normcase(old_path):
+        return {"ok": False, "message": "新名与原名相同"}
+    try:
+        taken = {n.lower() for n in os.listdir(parent)}
+    except OSError as e:
+        return {"ok": False, "message": f"改名失败: {e}"}
+    if clean.lower() in taken:
+        return {"ok": False, "message": f"同目录已有「{clean}」，请换名"}
+    try:
+        os.rename(old_path, new_path)
+    except OSError as e:
+        return {"ok": False, "message": f"改名失败: {e}"}
+    jobs, index = sync_ledger(old_path, new_path, clean, "local")
+    item.update(path=new_path, name=clean, suggested="", status="done",
+                error="", updated=int(time.time()))
+    _save_items()
+    return {"ok": True, "source": "local", "newPath": new_path,
+            "updatedJobs": jobs, "updatedIndex": index,
+            "message": f"已改名「{clean}」"}
