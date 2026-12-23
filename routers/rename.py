@@ -14,7 +14,7 @@ router = APIRouter()
 async def rename_page(request: Request):
     # base.html 需要 alerts/alert_count/会话状态等公共上下文，必须走 _ctx，
     # 只传 request 会 jinja2 UndefinedError 整页 500。
-    ctx = await _ctx(request, "rename", "library")
+    ctx = await _ctx(request, "rename", "rename")
     return templates.TemplateResponse("rename.html", ctx)
 
 
