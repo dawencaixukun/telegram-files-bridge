@@ -325,6 +325,16 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             except Exception as _de:  # noqa: BLE001
                 log.debug("归档完成入队衍生品失败: %s", _de)
             notify_archive_success(job)
+            # 删本地前预抽帧存服务器缓存：之后云端文件白图/无图直接读
+            # 抽帧图，不必再走直链分段抽。失败不影响归档结果。
+            try:
+                from services.thumb_frame_service import preextract_for_archive
+                await preextract_for_archive(
+                    str(job.get("unique_id") or ""),
+                    _resolve_host_local_path(str(job.get("local_path") or "")),
+                    filename=str(job.get("filename") or ""))
+            except Exception as _fe:  # noqa: BLE001
+                log.debug("归档预抽帧失败: %s", _fe)
             if job.get("delete_local"):
                 await _delete_local_file_by_job(job)
         except asyncio.CancelledError:
