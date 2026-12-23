@@ -108,5 +108,33 @@ class ConfirmRenameTest(unittest.TestCase):
                 self.assertEqual(mode & 0o777, 0o600)
 
 
+class RenamePageRenderTest(unittest.TestCase):
+    def test_page_renders_with_common_ctx(self):
+        # 回归：/rename 只传 request 时 base.html 的 alerts 未定义整页 500。
+        from routers import rename as rename_router
+
+        async def fake_ctx(request, page_id="", active_nav="", **kw):
+            return {"request": request, "page_id": page_id,
+                    "active_nav": active_nav, "alerts": [], "alert_count": 0,
+                    "session_state": "ok", "session_dot_class": "ok",
+                    "session_label": "", "session_sub": "", "tg_state": "ok",
+                    "tg_dot_class": "ok", "tg_label": "", "tg_sub": "",
+                    "tg_accounts": [], "running_count": 0,
+                    "local_unarchived": 0, "isolated_count": 0,
+                    "done_today": 0, "now_fmt": "00:00", "stats": {},
+                    "recent_tasks": [], "tasks": []}
+
+        class FakeRequest:
+            scope = {"type": "http", "method": "GET", "path": "/rename",
+                     "headers": [], "query_string": b"", "server": ("t", 80),
+                     "scheme": "http", "client": ("t", 1), "root_path": ""}
+            url = "http://t/rename"
+
+        with mock.patch.object(rename_router, "_ctx", fake_ctx):
+            resp = asyncio.run(rename_router.rename_page(FakeRequest()))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("乱码命名", resp.body.decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

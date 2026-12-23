@@ -5,13 +5,17 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from core.templates import templates
 from services import rename_service as rs
+from services.task_service import _ctx
 
 router = APIRouter()
 
 
 @router.get("/rename", response_class=HTMLResponse)
 async def rename_page(request: Request):
-    return templates.TemplateResponse("rename.html", {"request": request})
+    # base.html 需要 alerts/alert_count/会话状态等公共上下文，必须走 _ctx，
+    # 只传 request 会 jinja2 UndefinedError 整页 500。
+    ctx = await _ctx(request, "rename", "library")
+    return templates.TemplateResponse("rename.html", ctx)
 
 
 @router.get("/api/rename/config")
