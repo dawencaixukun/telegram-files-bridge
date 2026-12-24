@@ -42,6 +42,17 @@ class ClassifyTest(unittest.TestCase):
             # 纯小写随机串
             "rrzaihanm.mp4": "random",
             "xqzvbnmk.mp4": "random",
+            # hashtag 堆叠：>=2 个标签、无实质标题（真实样本）
+            "推特 #一口白桃七 #白丝 #骑乘..._2.mp4": "hashtag",
+            "#一口白桃七 #白丝 #骑乘.mp4": "hashtag",
+            "推特 #白丝 #骑乘.mp4": "hashtag",
+            "#白丝#骑乘.mp4": "hashtag",
+            "视频 #白丝 #高跟鞋 (1).mp4": "hashtag",
+            # 单标签且无实质描述
+            "#白丝.mp4": "hashtag",
+            "推特 #白丝.mp4": "hashtag",
+            "白丝 #白丝.mp4": "hashtag",
+            "台北娜娜 #白丝.mp4": "hashtag",
         }
         for name, cat in cases.items():
             self.assertEqual(rs.classify_name(name), cat, name)
@@ -59,6 +70,15 @@ class ClassifyTest(unittest.TestCase):
                      # 通用前缀/file_id 后带实质描述不误判
                      "文件-台北娜娜红色高跟鞋.mp4", "我的视频-台北娜娜.mp4",
                      "文件 AgADHQYAAl8nyEc-台北娜娜.mp4",
+                     # 作者-描述标题带标签后缀不误判（单/多标签）
+                     "台北娜娜-红色高跟鞋 #白丝.mp4",
+                     "台北娜娜-红色高跟鞋 #白丝 #高跟鞋.mp4",
+                     "台北娜娜-红色高跟鞋#白丝.mp4",
+                     "jennypinky-黄色碎花内衣 #碎花.mp4",
+                     # 足够长的实质描述带标签后缀不误判
+                     "白色蕾丝连体衣展示 #白丝.mp4",
+                     # 已备注人名+序号带标签后缀跳过
+                     "优优1 #白丝.mp4", "台北娜娜2 #白丝.mp4",
                      "notes.txt"):
             self.assertIsNone(rs.classify_name(name), name)
 
