@@ -86,5 +86,47 @@ class BlankDetectTest(unittest.TestCase):
         self.assertFalse(tf._is_video("a.zip", "application/zip", "document"))
 
 
+class CloudFrameThumbTest(unittest.TestCase):
+    def setUp(self):
+        tf._cloud_inflight.clear()
+        tf._cloud_failed.clear()
+
+    def test_non_video_and_empty_not_scheduled(self):
+        async def run():
+            self.assertFalse(tf.schedule_cloud_frame("/onedrive/a.zip"))
+            self.assertFalse(tf.schedule_cloud_frame(""))
+            self.assertIsNone(await tf.cloud_frame_thumb("/onedrive/a.txt"))
+        asyncio.run(run())
+
+    def test_cloud_frame_extracts_and_caches(self):
+        data = _jpeg(noise=True)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf.paths, "cache",
+                                   lambda name="": os.path.join(td, name)), \
+                 mock.patch.object(tf, "_cloud_direct_url",
+                                   new=mock.AsyncMock(return_value="https://x/v.mp4")), \
+                 mock.patch.object(tf, "extract_best_frame",
+                                   new=mock.AsyncMock(return_value=(data, 42.0))):
+                got = asyncio.run(tf.cloud_frame_thumb("/onedrive/yello/a.mp4"))
+                self.assertEqual(got, data)
+                # 第二次命中缓存，不再抽帧
+                got2 = asyncio.run(tf.cloud_frame_thumb("/onedrive/yello/a.mp4"))
+                self.assertEqual(got2, data)
+                self.assertEqual(tf.extract_best_frame.await_count, 1)
+
+    def test_cloud_frame_failure_cooldown(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf.paths, "cache",
+                                   lambda name="": os.path.join(td, name)), \
+                 mock.patch.object(tf, "_cloud_direct_url",
+                                   new=mock.AsyncMock(return_value="")):
+                got = asyncio.run(tf.cloud_frame_thumb("/onedrive/yello/b.mp4"))
+                self.assertIsNone(got)
+                # 冷却期内不重复入队
+                async def again():
+                    return tf.schedule_cloud_frame("/onedrive/yello/b.mp4")
+                self.assertFalse(asyncio.run(again()))
+
+
 if __name__ == "__main__":
     unittest.main()

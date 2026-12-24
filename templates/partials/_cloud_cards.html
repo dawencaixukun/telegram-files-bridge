@@ -12,8 +12,8 @@
             {# 首选：TG /preview（经 bridge 代理）。网盘原生 thumb 的签名可能已过期
                （OneDrive 等），或 URL 被浏览器 ORB 拦截；/preview 直接读 TG 缩略图
                更稳。原生 thumb 保留为 data-fb-src，仅在 /preview 失败时兜底。 #}
-            <img class="t-bg" src="{{ _fb if _fb else f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% endif %}>
-            <img class="t-fg" src="{{ _fb if _fb else f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% endif %}>
+            <img class="t-bg" src="{{ _fb if _fb else f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
+            <img class="t-fg" src="{{ _fb if _fb else f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
             {% elif f.thumb_uid and f.telegramId %}
             {# 全尺寸缩略图（320px 级，经 bridge /preview 代理 + 浏览器私有缓存一天）；
                chat/msg 供 /preview 在缩略图未就绪时经 GetMessage 定位补下载 #}
@@ -26,6 +26,11 @@
             {% elif f.thumb %}
             {# 兜底：无 thumbnailUniqueId 时退回 minithumbnail（40px 级，模糊但聊胜于无） #}
             <img class="t-fg" src="data:image/jpeg;base64,{{ f.thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
+            {% elif f._frame_thumb_url %}
+            {# 三路缩略图全缺：云端直链分段抽帧补图（后台队列+缓存，抽不到
+               404 由 thumbFallback 降级占位，下次打开命中缓存） #}
+            <img class="t-bg" src="{{ f._frame_thumb_url }}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+            <img class="t-fg" src="{{ f._frame_thumb_url }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
             {% else %}
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
             <span class="t-ext">{{ (f.filename.rsplit('.', 1)[-1] if '.' in f.filename else '文件') | upper }}</span>

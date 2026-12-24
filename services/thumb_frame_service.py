@@ -425,6 +425,110 @@ async def frame_replacement(uid: str, chat: Any = None,
         return None
 
 
+# ---------------- 云端归档无图补帧 ----------------
+# 云端卡片三路缩略图（TG /preview、网盘原生 thumb、minithumbnail）全缺时
+# 落扩展名占位。这里按云端路径补：直链 Range 分段抽帧（不整下、不依赖
+# 任何视觉 API 配置），结果进同一 frame_thumbs 缓存（1000 条/200MB 上限）。
+# 后台队列并发 2 + 同路径去重 + 队列上限，页面渲染只入队不等；
+# 抽帧失败记冷却 1 小时，避免每次打开页面都重试打 OpenList/ffmpeg。
+_CLOUD_SEM = asyncio.Semaphore(2)
+_CLOUD_QUEUE_MAX = 120
+_CLOUD_FAIL_COOLDOWN = 3600.0
+_cloud_inflight: Dict[str, asyncio.Task] = {}
+_cloud_failed: Dict[str, float] = {}
+
+
+def cloud_frame_key(remote_path: str) -> str:
+    return "cloudpath:" + str(remote_path or "").strip()
+
+
+def cached_cloud_frame(remote_path: str) -> Optional[bytes]:
+    if not str(remote_path or "").strip():
+        return None
+    return cached_frame(cloud_frame_key(remote_path))
+
+
+async def _run_cloud_frame(remote_path: str, local_path: str = "") -> Optional[bytes]:
+    key = cloud_frame_key(remote_path)
+    try:
+        async with _CLOUD_SEM:
+            hit = cached_frame(key)
+            if hit:
+                return hit
+            frame: Optional[Tuple[bytes, float]] = None
+            if local_path and os.path.isfile(local_path):
+                frame = await extract_best_frame(local_path, 0)
+            if frame is None:
+                url = await _cloud_direct_url(remote_path)
+                if url:
+                    frame = await extract_best_frame(url, 0)
+            if frame is None:
+                _cloud_failed[key] = time.monotonic()
+                return None
+            _store_cache(key, frame[0])
+            _cloud_failed.pop(key, None)
+            log.info("thumb frame: 云端无图补帧 %s（std=%.1f, %d 字节）",
+                     remote_path[-48:], frame[1], len(frame[0]))
+            return frame[0]
+    except Exception:
+        _cloud_failed[key] = time.monotonic()
+        return None
+
+
+def schedule_cloud_frame(remote_path: str, filename: str = "",
+                         local_path: str = "") -> bool:
+    """无图云端视频入队后台抽帧；已缓存/冷却中/队列满返回 False。
+
+    同步函数（页面渲染路径调用）：只入队，不等结果、不阻塞页面。
+    须在事件循环内调用。
+    """
+    rp = str(remote_path or "").strip()
+    if not rp or not _is_video(filename or rp):
+        return False
+    if cached_cloud_frame(rp):
+        return False
+    key = cloud_frame_key(rp)
+    if key in _cloud_inflight:
+        return True
+    failed_at = _cloud_failed.get(key)
+    if failed_at is not None and (time.monotonic() - failed_at) < _CLOUD_FAIL_COOLDOWN:
+        return False
+    if len(_cloud_inflight) >= _CLOUD_QUEUE_MAX:
+        return False
+    try:
+        task = asyncio.get_running_loop().create_task(
+            _run_cloud_frame(rp, local_path))
+    except RuntimeError:
+        return False
+    _cloud_inflight[key] = task
+    task.add_done_callback(lambda _t, k=key: _cloud_inflight.pop(k, None))
+    return True
+
+
+async def cloud_frame_thumb(remote_path: str, filename: str = "",
+                            local_path: str = "",
+                            wait_timeout: float = 25.0) -> Optional[bytes]:
+    """云端补帧图字节：缓存命中直出；未命中入队并等一小会儿
+    （只等这张 <img> 请求，不阻塞页面），超时返回 None 退占位，
+    后台继续抽，下次打开命中缓存。"""
+    rp = str(remote_path or "").strip()
+    if not rp or not _is_video(filename or rp):
+        return None
+    hit = cached_cloud_frame(rp)
+    if hit:
+        return hit
+    if not schedule_cloud_frame(rp, filename, local_path):
+        return cached_cloud_frame(rp)
+    task = _cloud_inflight.get(cloud_frame_key(rp))
+    if task is None:
+        return cached_cloud_frame(rp)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task),
+                                      timeout=max(0.1, wait_timeout))
+    except Exception:
+        return cached_cloud_frame(rp)
+
+
 async def preextract_for_archive(uid: str, local_path: str,
                                  filename: str = "", mime: str = "") -> bool:
     """归档完成、删本地前预抽帧存缓存；非视频/已缓存直接跳过。"""

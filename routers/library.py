@@ -12,7 +12,8 @@ import asyncio
 import posixpath
 from typing import Any, Dict, List
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
+from urllib.parse import quote as _url_quote
 import services.openlist_service as _openlist_mod
 import services.archive_service as _archive_mod
 from core import paths
@@ -152,6 +153,50 @@ async def library_local(request: Request, category: str = ""):
     return templates.TemplateResponse("library_local.html", ctx)
 
 
+def _attach_cloud_frame_thumb(rows: List[Dict[str, Any]]) -> None:
+    """给云端行挂抽帧补图地址；三路缩略图全缺的视频行入队后台抽帧。
+
+    已有缩略图（TG /preview、网盘 thumb、minithumbnail）的行只挂地址作
+    加载失败兜底，不入队、不动现有图。入队只发生在实际渲染的行上
+    （首屏/加载更多各 60 张），不整库预抽。
+    """
+    for row in rows:
+        rp = str(row.get("cloud_path") or "")
+        if not rp or rp == "—" or row.get("status") == "missing":
+            continue
+        row["_frame_thumb_url"] = "/library/cloud/frame-thumb?path=" + _url_quote(rp, safe="")
+        if not row.get("ol_thumb") and not row.get("thumb_uid") and not row.get("thumb"):
+            try:
+                schedule_cloud_frame(rp, str(row.get("filename") or ""),
+                                     str(row.get("localPath") or ""))
+            except Exception:
+                pass
+
+
+@router.get("/library/cloud/frame-thumb")
+async def library_cloud_frame_thumb(path: str = ""):
+    """云端无图视频的抽帧补图：直链 Range 分段抽帧 + frame_thumbs 缓存。
+
+    path 只接受归档台账里真实存在的 remote_path（防任意云端路径抽帧）；
+    抽不到/冷却中返回 404，前端降级扩展名占位。
+    """
+    want = str(path or "").strip()
+    job = None
+    if want:
+        for j in list(_ARCHIVE_JOBS.values()):
+            if j.get("state") == "done" and str(j.get("remote_path") or "") == want:
+                job = j
+                break
+    if job is None:
+        return Response(status_code=404)
+    data = await cloud_frame_thumb(want, str(job.get("filename") or ""),
+                                   str(job.get("local_path") or ""))
+    if not data:
+        return Response(status_code=404)
+    return Response(content=data, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/library/cloud", response_class=HTMLResponse)
 async def library_cloud(request: Request):
     # 云端归档 = bridge 实际上传到 OpenList 的文件（归档日志为源，尽力经
@@ -174,6 +219,8 @@ async def library_cloud(request: Request):
     # 按网盘分组（口径见 _cloud_groups_full）：每组先只渲染前 CLOUD_PAGE_SIZE 张，
     # 其余由「加载更多」经 /partials/cloud-cards 追加进来。
     drive_groups = _cloud_groups_for_page(_cloud_groups_full(cloud_files, mounts))
+    for _g in drive_groups:
+        _attach_cloud_frame_thumb(_g["files"])
 
     ctx.update({
         "cloud_files": cloud_files,
@@ -217,6 +264,7 @@ async def partial_cloud_cards(request: Request, drive: str = "", key: int = 0,
         offset = 0
     rows = group["files"]
     page = rows[offset:offset + limit]
+    _attach_cloud_frame_thumb(page)
     return templates.TemplateResponse("partials/_cloud_cards_batch.html", {
         "request": request,
         "files": page,
