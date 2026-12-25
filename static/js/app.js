@@ -1434,13 +1434,17 @@ window.__csrfToken = csrfToken;
       cdRenderMeta(cloudDetail.detail);
     }
     if (btn) { btn.disabled = false; btn.textContent = '重新抽一批'; }
-    if (status) status.textContent = '候选已抽好，点一张设为封面（共 ' + d.items.length + ' 张）';
+    if (status) {
+      var remain = d.expires_at ? Math.max(0, Math.round((d.expires_at * 1000 - Date.now()) / 60000)) : 0;
+      status.textContent = '候选已抽好，点一张放大看全图再确认（共 ' + d.items.length + ' 张）' +
+        (remain ? '；' + remain + ' 分钟内没选自动删除' : '');
+    }
     if (!grid) return;
     while (grid.firstChild) grid.removeChild(grid.firstChild);
     d.items.forEach(function (it) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'cd-cand';
-      b.title = '设为封面（' + cdFmtDuration(it.seek) + ' 处）';
+      b.title = '放大预览（' + cdFmtDuration(it.seek) + ' 处）';
       var img = document.createElement('img');
       img.src = it.url; img.alt = '候选帧 ' + cdFmtDuration(it.seek);
       img.loading = 'eager'; img.decoding = 'async';
@@ -1453,7 +1457,7 @@ window.__csrfToken = csrfToken;
         bl.className = 'cd-blank'; bl.textContent = '疑似白/黑帧';
         b.appendChild(bl);
       }
-      b.onclick = function () { window.__cloudDetailPickCover(b, it.index); };
+      b.onclick = function () { window.__cdOpenLightbox(b, it); };
       grid.appendChild(b);
     });
   }
@@ -1470,8 +1474,8 @@ window.__csrfToken = csrfToken;
       return;
     }
     if (window.__cdCoverTimer) { clearInterval(window.__cdCoverTimer); window.__cdCoverTimer = null; }
-    if (btn) { btn.disabled = false; btn.textContent = d.state === 'failed' ? '重新抽多帧选封面' : '抽多帧选封面'; }
-    if (status && d.state === 'failed') status.textContent = d.error || '抽帧未成功，再点一次试试';
+    if (btn) { btn.disabled = false; btn.textContent = (d.state === 'failed' || d.state === 'expired') ? '重新抽多帧选封面' : '抽多帧选封面'; }
+    if (status && (d.state === 'failed' || d.state === 'expired')) status.textContent = d.error || '抽帧未成功，再点一次试试';
   }
   window.__cloudDetailCoverStatus = function () {
     if (!cloudDetail) return;
@@ -1497,6 +1501,24 @@ window.__csrfToken = csrfToken;
         if (btn) { btn.disabled = false; btn.textContent = '抽多帧选封面'; }
         if (status) status.textContent = '启动抽帧失败，网络错误';
       });
+  };
+  window.__cdOpenLightbox = function (btn, it) {
+    var lb = cdEl('cdLightbox'), img = cdEl('cdLightImg'), seek = cdEl('cdLightSeek');
+    if (!lb || !img) { window.__cloudDetailPickCover(btn, it.index); return; }
+    window.__cdPendingPick = { btn: btn, index: it.index };
+    img.src = it.url;
+    if (seek) seek.textContent = cdFmtDuration(it.seek) + ' 处' + (it.blank ? '（疑似白/黑帧）' : '');
+    lb.style.display = 'grid';
+  };
+  window.__cdCloseLightbox = function () {
+    var lb = cdEl('cdLightbox');
+    if (lb) lb.style.display = 'none';
+    window.__cdPendingPick = null;
+  };
+  window.__cdConfirmPick = function () {
+    var p = window.__cdPendingPick;
+    window.__cdCloseLightbox();
+    if (p) window.__cloudDetailPickCover(p.btn, p.index);
   };
   window.__cloudDetailPickCover = function (btn, index) {
     if (!cloudDetail || !cloudDetail.token) return;
