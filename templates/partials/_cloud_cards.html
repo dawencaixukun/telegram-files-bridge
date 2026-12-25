@@ -9,9 +9,10 @@
              data-frame-url="{{ f._frame_thumb_url or '' }}"
              data-has-thumb="{{ '1' if f._has_thumb else '0' }}"
              data-frame-selectable="{{ '1' if f._frame_selectable else '0' }}"
+             data-job-id="{{ f.id }}"
              :class="{'frame-selected': frameSelectMode && frameSelected[$el.dataset.cloudPath]}"
              x-show="matches($el)">
-          <div class="t-img">
+          <div class="t-img cloud-detail-open" title="查看详情 / 选封面" onclick="window.__openCloudDetail(this, event)">
             {% if f._frame_selectable %}
             <label class="frame-check" x-show="frameSelectMode" x-cloak
                    title="选择抽帧补图" @click.stop>
@@ -68,7 +69,7 @@
             <span class="pill pending" style="display:none;" data-ret-pill data-cloud-path="{{ f.cloud_path }}"><span class="p-dot"></span>取回中</span>
           </div>
           <div class="t-body">
-            <div class="t-name" title="{{ f.filename }}">{{ f.filename }}</div>
+            <div class="t-name cloud-detail-open" title="{{ f.filename }}" onclick="window.__openCloudDetail(this, event)">{{ f.filename }}</div>
             <div class="t-meta">
               <span class="tnum">{{ f.size }}</span> ·
               <span class="tnum">{{ f.archived_time }}</span>
