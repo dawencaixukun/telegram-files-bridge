@@ -260,12 +260,23 @@ def load_config() -> Dict[str, Any]:
             "source": _norm_source(cfg.get("source"))}
 
 
-def save_config(base_url: str, model: str, custom_prompt: str,
-                root: str, api_key: Optional[str] = None,
+def save_config(base_url: Optional[str] = None, model: Optional[str] = None,
+                custom_prompt: Optional[str] = None,
+                root: Optional[str] = None, api_key: Optional[str] = None,
                 source: Optional[str] = None,
                 local_root: Optional[str] = None) -> None:
+    # 部分保存：None = 保留已存值。视觉模型在设置页、扫描目录在乱码页，
+    # 两处各存各的字段，互不覆盖；显式传空字符串才是清空。
     old = load_config()
-    if source is None:  # 旧调用不传来源时保留已存选择
+    if base_url is None:
+        base_url = old["base_url"]
+    if model is None:
+        model = old["model"]
+    if custom_prompt is None:
+        custom_prompt = old["custom_prompt"]
+    if root is None:
+        root = old["root"]
+    if source is None:
         source = old["source"]
     if local_root is None:  # 云端/本地目录各记各的，互不覆盖
         local_root = old["local_root"]
