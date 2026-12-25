@@ -105,8 +105,21 @@ def _local_rows(tasks_list: List[Dict[str, Any]], openlist_ready: bool) -> List[
     # 上传/查重/删除本地逻辑，保留 _enrich_archive 算出来的按钮状态即可。
     for f in _downloads_orphan_rows(known):
         rows.append(_enrich_archive(f, openlist_ready, _ai))
+    _meta = cloud_card_meta([str(r.get("_unique_id") or "") for r in rows])
     for row in rows:
         _attach_local_thumb(row)
+        _m = _meta.get(str(row.get("_unique_id") or "")) or {}
+        _dur = int(_m.get("duration") or 0)
+        row["_dur_label"] = (f"{_dur // 3600}:{_dur % 3600 // 60:02d}:{_dur % 60:02d}"
+                             if _dur >= 3600 else
+                             f"{_dur // 60:02d}:{_dur % 60:02d}") if _dur else ""
+        _w, _h = int(_m.get("width") or 0), int(_m.get("height") or 0)
+        _short = min(_w, _h) if (_w and _h) else 0
+        row["_res_label"] = (f"{_short}P" if _short in (240, 360, 480, 540, 720, 1080, 1440, 2160)
+                             else (f"{_w}×{_h}" if _w and _h else ""))
+        _fn = str(row.get("filename") or "")
+        row["_ext_label"] = _fn.rsplit(".", 1)[-1].upper() if "." in _fn else ""
+        row["_is_video"] = _is_video(_fn)
     return rows
 
 
@@ -160,13 +173,32 @@ def _attach_cloud_frame_thumb(rows: List[Dict[str, Any]]) -> None:
     加载失败兜底，不入队、不动现有图。入队只发生在实际渲染的行上
     （首屏/加载更多各 60 张），不整库预抽。
     """
+    _meta = cloud_card_meta([str(r.get("uniqueId") or "") for r in rows])
     for row in rows:
         rp = str(row.get("cloud_path") or "")
         if not rp or rp == "—" or row.get("status") == "missing":
             continue
+        _m = _meta.get(str(row.get("uniqueId") or "")) or {}
+        _dur = int(_m.get("duration") or 0)
+        row["_dur_label"] = (f"{_dur // 3600}:{_dur % 3600 // 60:02d}:{_dur % 60:02d}"
+                             if _dur >= 3600 else
+                             f"{_dur // 60:02d}:{_dur % 60:02d}") if _dur else ""
+        _h = int(_m.get("height") or 0)
+        _w = int(_m.get("width") or 0)
+        _short = min(_w, _h) if (_w and _h) else 0
+        row["_res_label"] = (f"{_short}P" if _short in (240, 360, 480, 540, 720, 1080, 1440, 2160)
+                             else (f"{_w}×{_h}" if _w and _h else ""))
+        _fn = str(row.get("filename") or rp)
+        row["_ext_label"] = (_fn.rsplit(".", 1)[-1].upper()
+                             if "." in _fn else "")
+        row["_dir_label"] = str(row.get("cloud_dir") or "").strip("/") + "/" \
+            if str(row.get("cloud_dir") or "").strip("/") else ""
         row["_frame_thumb_url"] = "/library/cloud/frame-thumb?path=" + _url_quote(rp, safe="")
-        row["_has_thumb"] = bool(row.get("ol_thumb") or row.get("thumb_uid")
-                                 or row.get("thumb"))
+        # 已补帧缓存是用户明确补/强制重抽的结果，刷新后必须优先显示它；
+        # 否则卡片又落回网盘/TG 缩略图分支（签名过期/白帧时像补图消失）。
+        row["_frame_cached"] = has_cached_cloud_frame(rp)
+        row["_has_thumb"] = bool(row["_frame_cached"] or row.get("ol_thumb")
+                                 or row.get("thumb_uid") or row.get("thumb"))
         row["_frame_selectable"] = _is_video(str(row.get("filename") or rp))
         if not row["_has_thumb"]:
             try:
@@ -249,6 +281,174 @@ async def library_cloud_frame_batch_status(batch_id: str):
         return JSONResponse({"ok": False, "message": "批次不存在或已过期"},
                             status_code=404)
     return JSONResponse({"ok": True, **status})
+
+def _cloud_thumb_source(row: Dict[str, Any]) -> str:
+    """详情页缩略图来源标注（与卡片渲染优先序一致）。"""
+    if row.get("_frame_cached"):
+        return "抽帧封面"
+    if row.get("thumb_uid") and row.get("telegramId"):
+        return "TG 缩略图"
+    if row.get("ol_thumb"):
+        return "网盘缩略图"
+    if row.get("thumb"):
+        return "TG 小缩略图"
+    if row.get("_frame_thumb_url"):
+        return "抽帧补图"
+    return "无"
+
+
+def _cloud_preview_url(row: Dict[str, Any]) -> str:
+    """详情大图地址，优先序与卡片模板一致（已选封面/补帧缓存第一）。"""
+    if row.get("_frame_cached") and row.get("_frame_thumb_url"):
+        return str(row["_frame_thumb_url"])
+    if row.get("thumb_uid") and row.get("telegramId"):
+        url = (f"/preview/{row['telegramId']}/{row['thumb_uid']}"
+               f"?chat={row.get('chatId') or ''}&msg={row.get('messageId') or ''}")
+        if row.get("thumb_heal"):
+            url += "&heal=1"
+        return url
+    if row.get("ol_thumb"):
+        return str(row["ol_thumb"])
+    if row.get("thumb"):
+        return "data:image/jpeg;base64," + str(row["thumb"])
+    return str(row.get("_frame_thumb_url") or "")
+
+
+@router.get("/library/cloud/detail")
+async def library_cloud_detail(path: str = ""):
+    """云端视频详情弹窗数据：路径只接受台账或归档目录内文件。"""
+    want = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    src = _cloud_frame_source(want)
+    if src is None:
+        return JSONResponse({"ok": False, "message": "文件不在云端归档范围内"},
+                            status_code=404)
+    rows = await _cloud_archive_rows()
+    row = next((r for r in rows
+                if str(r.get("cloud_path") or "").lower() == want.lower()),
+               None)
+    if row is None:
+        # 台账外文件扫描还没合并进来时，用路径合成最小行，详情照常打开
+        row = {"id": "", "filename": src[0] or posixpath.basename(want),
+               "size": "", "size_bytes": 0, "cloud_path": want,
+               "cloud_dir": posixpath.dirname(want) or "/",
+               "remote_dir": posixpath.dirname(want),
+               "drive": _cloud_drive_of(want), "status": "archived",
+               "archived_time": "OpenList 上传", "openlist_url": "",
+               "source": "openlist", "in_ledger": False, "uniqueId": ""}
+    else:
+        row = dict(row)
+    _attach_cloud_frame_thumb([row])
+    in_ledger = row.get("in_ledger")
+    if in_ledger is None:
+        in_ledger = not str(row.get("id") or "").startswith("cloud:")
+    duration = cloud_detail_duration(str(row.get("uniqueId") or ""))
+    return JSONResponse({"ok": True, "detail": {
+        "filename": row.get("filename") or posixpath.basename(want),
+        "size": row.get("size") or "",
+        "size_bytes": int(row.get("size_bytes") or row.get("sizeBytes") or 0),
+        "duration": duration,
+        "cloud_path": want,
+        "cloud_dir": row.get("cloud_dir") or posixpath.dirname(want) or "/",
+        "remote_dir": row.get("remote_dir") or posixpath.dirname(want),
+        "drive": row.get("drive") or "",
+        "status": row.get("status") or "archived",
+        "archived_time": row.get("archived_time") or "",
+        "in_ledger": bool(in_ledger),
+        "source_label": "台账内" if in_ledger else "台账外（OpenList 上传）",
+        "thumb_source": _cloud_thumb_source(row),
+        "preview_url": _cloud_preview_url(row),
+        "frame_url": row.get("_frame_thumb_url") or "",
+        "frame_cached": bool(row.get("_frame_cached")),
+        "is_video": bool(row.get("_frame_selectable")),
+        "openlist_url": row.get("openlist_url") or "",
+        "job_id": str(row.get("id") or ""),
+    }})
+
+
+def _cover_status_payload(rp: str, st: Dict[str, Any]) -> Dict[str, Any]:
+    token = st.get("token") or ""
+    items = [{**it, "url": "/library/cloud/cover/candidate?token="
+              + _url_quote(token, safe="") + "&index=" + str(it["index"])}
+             for it in st.get("items") or []]
+    return {"ok": True, "state": st.get("state") or "none", "token": token,
+            "duration": st.get("duration") or 0,
+            "batch": st.get("batch") or 0, "items": items,
+            "expires_at": st.get("expires_at") or 0,
+            "error": st.get("error") or ""}
+
+
+@router.post("/library/cloud/cover/candidates")
+async def library_cloud_cover_candidates(request: Request):
+    """启动后台抽 6 帧封面候选，立即返回；可关弹窗/离开页面。
+
+    force=true 为重新抽一批（batch 错开画面）；进行中不重复抽，
+    已有候选且非 force 直接返回已有网格。
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    rp = posixpath.normpath("/" + str(body.get("path") or "").strip().lstrip("/"))
+    src = _cloud_frame_source(rp)
+    if src is None or not _is_video(src[0] or rp):
+        return JSONResponse({"ok": False, "message": "该文件不可抽帧选封面"},
+                            status_code=400)
+    try:
+        batch = max(0, min(int(body.get("batch") or 0), 99))
+    except (TypeError, ValueError):
+        batch = 0
+    st = start_cloud_cover_job(rp, src[0], src[1], batch=batch,
+                               force=bool(body.get("force")))
+    return JSONResponse(_cover_status_payload(rp, st))
+
+
+@router.get("/library/cloud/cover/status")
+async def library_cloud_cover_status(path: str = ""):
+    """查候选任务状态（打开详情/轮询用）：none/running/done/failed。"""
+    rp = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    if _cloud_frame_source(rp) is None:
+        return JSONResponse({"ok": False, "message": "文件不在云端归档范围内"},
+                            status_code=404)
+    return JSONResponse(_cover_status_payload(rp, cover_job_status(rp)))
+
+
+@router.get("/library/cloud/cover/candidate")
+async def library_cloud_cover_candidate(token: str = "", index: int = 0):
+    data = cover_candidate_frame(token, index)
+    if not data:
+        return Response(status_code=404)
+    return Response(content=data, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=1800"})
+
+
+@router.post("/library/cloud/cover/select")
+async def library_cloud_cover_select(request: Request):
+    """点选候选设为封面：写入 frame_thumbs 缓存，卡片刷新优先显示。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    rp = posixpath.normpath("/" + str(body.get("path") or "").strip().lstrip("/"))
+    if _cloud_frame_source(rp) is None:
+        return JSONResponse({"ok": False, "message": "文件不在云端归档范围内"},
+                            status_code=404)
+    try:
+        index = int(body.get("index"))
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "message": "未选择候选帧"},
+                            status_code=400)
+    if not select_cloud_cover(rp, str(body.get("token") or ""), index):
+        return JSONResponse({"ok": False,
+                             "message": "候选不存在，请重新抽一批"},
+                            status_code=410)
+    return JSONResponse({"ok": True, "message": "已设为封面",
+                         "frame_url": "/library/cloud/frame-thumb?path="
+                         + _url_quote(rp, safe="")})
+
 
 @router.get("/library/cloud", response_class=HTMLResponse)
 async def library_cloud(request: Request):
