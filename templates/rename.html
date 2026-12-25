@@ -6,40 +6,18 @@
 {% block content %}
 <div class="rn-chips">
   <span class="rn-chip"><svg class="icon"><use href="#ic-grid"/></svg>抽 4 帧拼图拟名</span>
-  <span class="rn-chip"><svg class="icon"><use href="#ic-key"/></svg>Key 存 secrets (600) 不回显</span>
+  <a class="rn-chip" href="/settings"><svg class="icon"><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
   <span class="rn-chip"><svg class="icon"><use href="#ic-check"/></svg>逐个确认 · 不删文件</span>
   <span class="rn-chip rn-chip-key" id="rn-key-pill"><span class="p-dot"></span><span id="rn-key-pill-text">未存 api_key</span></span>
 </div>
 <div class="card rn-config mb-4">
   <div class="rn-config-head">
     <span class="rn-config-icon"><svg class="icon"><use href="#ic-cog"/></svg></span>
-    <h2 class="card-title">视觉模型配置 <span class="rn-config-sub">OpenAI 兼容</span></h2>
-    <button class="rn-collapse" type="button" id="rn-collapse-btn" onclick="rnToggleConfig()"><span id="rn-collapse-text">收起配置</span><svg class="icon" id="rn-collapse-icon"><use href="#ic-chevron"/></svg></button>
+    <h2 class="card-title">扫描设置</h2>
+    <button class="rn-collapse" type="button" id="rn-collapse-btn" onclick="rnToggleConfig()"><span id="rn-collapse-text">收起</span><svg class="icon" id="rn-collapse-icon"><use href="#ic-chevron"/></svg></button>
   </div>
   <div id="rn-config-body">
     <div class="rn-grid">
-      <div class="field rn-field">
-        <label for="rn-base">接口地址 <span class="rn-label-en">base_url</span></label>
-        <input id="rn-base" class="input" placeholder="如 https://magpie.example.com/v1">
-        <span class="hint">OpenAI 兼容接口地址，拉取模型与拟名都走它</span>
-      </div>
-      <div class="field rn-field">
-        <div class="rn-label-row"><label for="rn-key">API 密钥 <span class="rn-label-en">api_key</span></label><span class="rn-tag">secrets (600)</span></div>
-        <div class="rn-key-wrap">
-          <input id="rn-key" class="input" type="password" placeholder="留空不改已存 key" autocomplete="off">
-          <button class="rn-eye" type="button" title="显示/隐藏" onclick="rnToggleKey()"><svg class="icon"><use href="#ic-eye" id="rn-eye-use"/></svg></button>
-        </div>
-        <span class="hint">不回显，留空保留已存 Key</span>
-      </div>
-      <div class="field rn-field">
-        <label for="rn-model">模型名称 <span class="rn-label-en">model</span></label>
-        <div class="rn-model-row">
-          <input id="rn-model" class="input" list="rn-model-list" placeholder="可手动输入或拉取选择">
-          <datalist id="rn-model-list"></datalist>
-          <button class="btn sm rn-fetch" type="button" onclick="rnFetchModels()">拉取模型</button>
-        </div>
-        <span class="hint">支持下拉选择已拉取模型，也可直接手动修改</span>
-      </div>
       <div class="field rn-field">
         <div class="rn-label-row"><label for="rn-root">云端扫描目录</label><span class="rn-tag">云端来源用</span></div>
         <div class="rn-model-row">
@@ -57,27 +35,10 @@
         <span class="hint">只扫选定目录（含子目录），限定在下载目录范围内</span>
       </div>
     </div>
-    <div class="rn-error" id="rn-error" hidden>
-      <svg class="icon"><use href="#ic-alert"/></svg>
-      <span id="rn-error-text"></span>
-      <button class="btn xs rn-example" type="button" onclick="rnFillExample()">填入示例地址</button>
-    </div>
-    <button class="rn-prompt-row" type="button" onclick="rnTogglePrompt()">
-      <svg class="icon rn-prompt-chevron" id="rn-prompt-chevron"><use href="#ic-chevron"/></svg>
-      <span>自定义提示词（高级）</span>
-      <span class="rn-tag rn-prompt-state" id="rn-prompt-state">当前：默认提示词</span>
-    </button>
-    <div id="rn-prompt-body" hidden>
-      <div class="field rn-field">
-        <textarea id="rn-prompt" class="input" rows="5" oninput="rnPromptState()"></textarea>
-        <span class="hint">留空用默认；可按你的模型脾气自行添加/改写</span>
-      </div>
-      <p class="set-mini" id="rn-default"></p>
-    </div>
   </div>
   <div class="rn-config-foot" id="rn-config-foot">
-    <span class="set-mini" id="rn-key-status">未存 api_key，保存后仅本机留存</span>
-    <button class="btn sm primary" onclick="rnSave()"><svg class="icon"><use href="#ic-check"/></svg>保存配置</button>
+    <span class="set-mini" id="rn-key-status">未配置视觉模型，去设置页填写</span>
+    <button class="btn sm primary" onclick="rnSave()"><svg class="icon"><use href="#ic-check"/></svg>保存目录</button>
   </div>
 </div>
 <div class="row rn-actions">
@@ -109,39 +70,19 @@ function rnCsrf(){return window.__csrfToken?window.__csrfToken():''}
 async function rnPost(url,body){var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':rnCsrf()},body:JSON.stringify(body||{})});return r.json()}
 function rnMsg(t){document.getElementById('rn-msg').textContent=t}
 async function rnLoadCfg(){var d=await (await fetch('/api/rename/config')).json();var c=d.config||{};
- document.getElementById('rn-base').value=c.base_url||'';document.getElementById('rn-model').value=c.model||'';
  document.getElementById('rn-root').value=c.root||'';document.getElementById('rn-local-root').value=c.local_root||'';
  var src=c.source==='local'?'local':'cloud';
- document.querySelectorAll('input[name=rn-source]').forEach(function(r){r.checked=r.value===src});document.getElementById('rn-prompt').value=c.custom_prompt||'';
- document.getElementById('rn-default').textContent='默认提示词：'+(c.default_prompt||'');
- rnKeyState(!!c.has_key);rnModeTag();rnPromptState()}
-async function rnSave(){var d=await rnPost('/api/rename/config',{base_url:rnBase(),model:document.getElementById('rn-model').value,api_key:document.getElementById('rn-key').value,root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource(),custom_prompt:document.getElementById('rn-prompt').value});rnMsg(d.message||'');rnLoadCfg()}
-function rnBase(){return document.getElementById('rn-base').value}
+ document.querySelectorAll('input[name=rn-source]').forEach(function(r){r.checked=r.value===src});
+ rnKeyState(!!c.has_key);rnModeTag()}
+async function rnSave(){var d=await rnPost('/api/rename/config',{root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource()});rnMsg(d.message||'');rnLoadCfg()}
 function rnKeyState(has){document.getElementById('rn-key-pill-text').textContent=has?'已存 api_key':'未存 api_key';
  document.getElementById('rn-key-pill').classList.toggle('ok',has);
- document.getElementById('rn-key-status').textContent=has?'已存 api_key，保存后仅本机留存':'未存 api_key，保存后仅本机留存'}
+ document.getElementById('rn-key-status').textContent=has?'已存 api_key，保存后仅本机留存':'未配置视觉模型，去设置页填写'}
 function rnModeTag(){}
-function rnPromptState(){var v=document.getElementById('rn-prompt').value.trim();
- document.getElementById('rn-prompt-state').textContent='当前：'+(v?'自定义提示词':'默认提示词')}
 function rnToggleConfig(){var b=document.getElementById('rn-config-body'),f=document.getElementById('rn-config-foot'),open=b.hidden;
- b.hidden=f.hidden=!open;document.getElementById('rn-collapse-text').textContent=open?'收起配置':'展开配置';
+ b.hidden=f.hidden=!open;document.getElementById('rn-collapse-text').textContent=open?'收起':'展开';
  document.getElementById('rn-collapse-icon').style.transform=open?'rotate(180deg)':''}
-function rnTogglePrompt(){var b=document.getElementById('rn-prompt-body');b.hidden=!b.hidden;
- document.getElementById('rn-prompt-chevron').style.transform=b.hidden?'rotate(-90deg)':''}
-function rnToggleKey(){var i=document.getElementById('rn-key'),show=i.type==='password';
- i.type=show?'text':'password';document.getElementById('rn-eye-use').setAttribute('href',show?'#ic-eye-off':'#ic-eye')}
-function rnFillExample(){document.getElementById('rn-base').value='https://magpie.example.com/v1';
- document.getElementById('rn-error').hidden=true;document.getElementById('rn-base').focus()}
-async function rnFetchModels(){rnMsg('拉取模型中…');document.getElementById('rn-error').hidden=true;
- var d=await rnPost('/api/rename/models',{base_url:rnBase(),api_key:document.getElementById('rn-key').value});
- if(!d.ok){var m=d.message||'拉取模型失败';rnMsg(m);
-  document.getElementById('rn-error-text').textContent='拉取模型失败：'+m;
-  document.getElementById('rn-error').hidden=false;return}
- var cur=document.getElementById('rn-model').value;
- document.getElementById('rn-model-list').innerHTML=d.models.map(function(m){return '<option value="'+esc(m)+'">'}).join('');
- if(!cur&&d.models.length)document.getElementById('rn-model').value=d.models[0];
- rnMsg(d.message||'')}
-function rnSource(){var r=document.querySelector('input[name=rn-source]:checked');return r?r.value:'cloud'}
+async function rnSource(){var r=document.querySelector('input[name=rn-source]:checked');return r?r.value:'cloud'}
 async function rnScan(){rnMsg('扫描中…');var d=await rnPost('/api/rename/scan',{root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource()});rnMsg(d.ok?((d.source==='local'?'本地':'云端')+' '+(d.root||'')+' 乱码 '+d.total+' 个，正常命名跳过 '+d.skipped_normal+' 个'):d.message);rnList()}
 async function rnStart(){var d=await rnPost('/api/rename/start');rnMsg(d.message||'');rnList()}
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -174,7 +115,7 @@ async function rnBrowse(path){var list=document.getElementById('rn-dir-list');
  list.innerHTML=rows||'<p class="set-mini">此目录下没有子目录，可直接选定此目录。</p>'}
 function rnDirConfirm(){if(!rnDirPath)return;
  document.getElementById(rnDirSource==='local'?'rn-local-root':'rn-root').value=rnDirPath;
- rnDirClose();rnMsg('已选定'+(rnDirSource==='local'?'本地':'云端')+'扫描目录：'+rnDirPath+'（保存配置后记住）')}
+ rnDirClose();rnMsg('已选定'+(rnDirSource==='local'?'本地':'云端')+'扫描目录：'+rnDirPath+'（保存目录后记住）')}
 rnLoadCfg();rnList();setInterval(rnList,5000);
 </script>
 {% endblock %}

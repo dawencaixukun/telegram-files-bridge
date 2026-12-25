@@ -26,13 +26,13 @@ async def rename_config_get():
 @router.post("/api/rename/config")
 async def rename_config_save(request: Request):
     body = await request.json()
-    rs.save_config(str(body.get("base_url") or ""), str(body.get("model") or ""),
-                   str(body.get("custom_prompt") or ""),
-                   str(body.get("root") or ""),
+    def _opt(k):  # 字段缺席 = 不改已存值（设置页/乱码页各存一半）
+        return str(body.get(k)) if body.get(k) is not None else None
+    rs.save_config(_opt("base_url"), _opt("model"), _opt("custom_prompt"),
+                   _opt("root"),
                    str(body.get("api_key") or "") or None,
-                   source=str(body.get("source") or "") or None,
-                   local_root=(str(body.get("local_root"))
-                               if body.get("local_root") is not None else None))
+                   source=_opt("source") or None,
+                   local_root=_opt("local_root"))
     return {"ok": True, "message": "已保存（api_key 不回显，留空不改旧 key）"}
 
 
