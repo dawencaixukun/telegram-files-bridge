@@ -22,22 +22,27 @@
               <span>补图</span>
             </label>
             {% endif %}
-            {% if f.ol_thumb %}
+            {% if f._frame_cached and f._frame_thumb_url %}
+            {# 已有抽帧补图缓存：优先于网盘/TG 缩略图，刷新后与批量补图
+               成功时 JS 换上的图同源，不再落回过期签名/白帧分支 #}
+            <img class="t-bg" src="{{ f._frame_thumb_url }}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+            <img class="t-fg" src="{{ f._frame_thumb_url }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
+            {% elif f.ol_thumb %}
             {% set _fb = ("/preview/" ~ f.telegramId ~ "/" ~ f.thumb_uid ~ "?chat=" ~ f.chatId ~ "&msg=" ~ f.messageId ~ ("&heal=1" if f.thumb_heal else "")) if (f.thumb_uid and f.telegramId) else "" %}
             {# 首选：TG /preview（经 bridge 代理）。网盘原生 thumb 的签名可能已过期
                （OneDrive 等），或 URL 被浏览器 ORB 拦截；/preview 直接读 TG 缩略图
                更稳。原生 thumb 保留为 data-fb-src，仅在 /preview 失败时兜底。 #}
-            <img class="t-bg" src="{{ _fb if _fb else f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
-            <img class="t-fg" src="{{ _fb if _fb else f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f.ol_thumb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
+            <img class="t-bg" src="{{ _fb if _fb else f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f._frame_thumb_url or f.ol_thumb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
+            <img class="t-fg" src="{{ _fb if _fb else f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _fb %} data-fb-src="{{ f._frame_thumb_url or f.ol_thumb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
             {% elif f.thumb_uid and f.telegramId %}
             {# 全尺寸缩略图（320px 级，经 bridge /preview 代理 + 浏览器私有缓存一天）；
                chat/msg 供 /preview 在缩略图未就绪时经 GetMessage 定位补下载 #}
             {# t-bg / t-fg 两层：上层整帧 contain（全图不裁），下层同图模糊铺底填留白。
                两层同一个 URL，浏览器只回源一次（/preview 带 private max-age=86400）。 #}
             <img class="t-bg" src="/preview/{{ f.telegramId }}/{{ f.thumb_uid }}?chat={{ f.chatId }}&amp;msg={{ f.messageId }}{% if f.thumb_heal %}&amp;heal=1{% endif %}"
-                 alt="" aria-hidden="true" loading="lazy" decoding="async">
+                 alt="" aria-hidden="true" loading="lazy" decoding="async"{% if f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
             <img class="t-fg" src="/preview/{{ f.telegramId }}/{{ f.thumb_uid }}?chat={{ f.chatId }}&amp;msg={{ f.messageId }}{% if f.thumb_heal %}&amp;heal=1{% endif %}"
-                 alt="{{ f.filename }}" loading="lazy" decoding="async">
+                 alt="{{ f.filename }}" loading="lazy" decoding="async"{% if f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
             {% elif f.thumb %}
             {# 兜底：无 thumbnailUniqueId 时退回 minithumbnail（40px 级，模糊但聊胜于无） #}
             <img class="t-fg" src="data:image/jpeg;base64,{{ f.thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async">

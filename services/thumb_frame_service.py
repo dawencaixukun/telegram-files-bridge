@@ -449,6 +449,18 @@ def cached_cloud_frame(remote_path: str) -> Optional[bytes]:
     return cached_frame(cloud_frame_key(remote_path))
 
 
+def has_cached_cloud_frame(remote_path: str) -> bool:
+    """云端补帧缓存是否存在（只 stat 不读字节，供卡片渲染判优先源）。"""
+    rp = str(remote_path or "").strip()
+    if not rp:
+        return False
+    try:
+        p = _cache_path(cloud_frame_key(rp))
+        return os.path.isfile(p) and os.path.getsize(p) > 0
+    except Exception:
+        return False
+
+
 async def _run_cloud_frame(remote_path: str, local_path: str = "",
                            force: bool = False) -> Optional[bytes]:
     key = cloud_frame_key(remote_path)
