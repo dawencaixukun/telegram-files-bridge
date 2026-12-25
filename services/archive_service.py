@@ -106,6 +106,8 @@ def _enrich_archive(f: Dict[str, Any], openlist_ready: bool,
     if local_exists and isinstance(arch_view, dict) and arch_view.get("localDeleted"):
         arch_view["localDeleted"] = False
         arch_view["localReappeared"] = True
+    if isinstance(f.get("archive"), dict) and f["archive"].get("remotePath"):
+        f["archive"]["openlist_url"] = _openlist_direct_url(f["archive"]["remotePath"])
     f["arch_btn"] = _arch_button_view(f, openlist_ready, local_exists)
     # 已归档到网盘的文件，缩略图直接问网盘要（取不到就空串，模板退回 TG）。
     _arch_view = f.get("archive") or {}

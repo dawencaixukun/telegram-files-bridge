@@ -53,32 +53,34 @@
     </span>
   </div>
   <div class="t-body">
-    {# 链接后的文字就是用户起的名字，卡片名优先显示它，链接本身退到 tooltip #}
-    <div class="t-name" title="{{ l.text or l.title }}">{{ l.note or l.title }}</div>
+    <div class="vc-title-row">
+      <div class="t-name" title="{{ l.text or l.title }}">{{ l.note or l.title }}</div>
+      <button type="button" class="vc-detail-link" title="查看资产详情"
+              onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">详细</button>
+    </div>
     {% if l.desc %}<div class="lk-desc">{{ l.desc }}</div>{% endif %}
     <div class="vc-chips">
-      <span class="vc-chip">{{ l.site or l.host }}</span>
-      {% if l.date_str %}<span class="vc-chip tnum">{{ l.date_str }}</span>{% endif %}
+      <span class="vc-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-globe"/></svg>{{ l.site or l.host }}</span>
+      {% if l.date_str %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>{{ l.date_str }}</span>{% endif %}
+      {% if l.archive and l.archive.sizeText %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>{{ l.archive.sizeText }}</span>{% endif %}
     </div>
-    <div class="t-foot">
-      {% if l.downloadable %}
-      {% if l.archived %}
-      {# 已归档 = 终态：解析入口直接置灰，杜绝「再解析一次又下一遍」（用户 m04699） #}
-      <button type="button" class="cap-btn" disabled title="链接里的视频{{ '已下载过' if l.archive and l.archive.state == 'downloaded' else '已归档' }}（{{ l.archive.filename or l.archive.remotePath }}），已自动屏蔽，不会重复下载">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-check"/></svg><span>{{ '已下载' if l.archive and l.archive.state == 'downloaded' else '已归档' }}</span>
+    <div class="vc-primary">
+      <button type="button" class="btn vc-btn-light" title="在浏览器打开原链接"
+              onclick="event.stopPropagation(); window.__browseLinkOpen(this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg><span>打开</span>
+      </button>
+      {% if l.downloadable and not l.archived %}
+      <button type="button" class="btn vc-btn-deep" title="解析链接里的视频（多于一个会弹窗让你挑）"
+              onclick="event.stopPropagation(); window.__browseLinkResolve(this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span>解析</span>
+      </button>
+      {% elif l.archived %}
+      <button type="button" class="btn vc-btn-deep" disabled title="已自动屏蔽，不会重复下载">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>{{ '已下载' if l.archive and l.archive.state == 'downloaded' else '已归档' }}</span>
       </button>
       {% else %}
-      {# 「解析」先问后端要候选：单条直接下，多条弹窗让用户挑（相册/图集） #}
-      <button type="button" class="cap-btn cap-dl" title="解析链接里的视频（多于一个会弹窗让你挑）"
-              onclick="event.stopPropagation(); window.__browseLinkResolve(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-download"/></svg><span>解析</span>
-      </button>
+      <button type="button" class="btn vc-btn-deep" disabled><span>仅展示</span></button>
       {% endif %}
-      {% endif %}
-      <button type="button" class="cap-btn" title="在浏览器打开原链接"
-              onclick="event.stopPropagation(); window.__browseLinkOpen(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-external"/></svg><span>打开</span>
-      </button>
     </div>
   </div>
 </div>
