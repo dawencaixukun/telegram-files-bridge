@@ -22,6 +22,7 @@ import hashlib
 import io
 import math
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -31,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core import paths
 from services.thumb_common import VIDEO_EXTS, ffmpeg_bin, grab_frame
 from core.logging import log
-from core.state_io import load_json, save_json
+from core.state_io import load_json, load_json_or, save_json
 
 # ---- 判定阈值（保守）----
 # 灰度 0..255。纯白帧 mean≈255 std≈0；纯黑 mean≈0 std≈0；纯色片头
@@ -649,12 +650,13 @@ async def preextract_for_archive(uid: str, local_path: str,
 # ---------------- 云端详情：多帧候选选封面 ----------------
 # 详情弹窗里一次抽 6 帧均匀候选，用户点哪张哪张就是封面：写入同一
 # frame_thumbs 缓存（cloudpath 键），卡片刷新优先显示抽帧图的既有逻辑
-# 直接生效。候选只存内存（token 会话，30 分钟过期、最多 20 个），
-# 不落盘、不进缓存上限；重启后候选失效，用户重新抽一批即可。
+# 直接生效。抽帧后台化：点「抽多帧」即启动后台任务，可关弹窗/离开页面；
+# 候选落 cache/cover_candidates/<sha1(path)>/（meta.json + frame-*.jpg），
+# 重启不丢，回来打开详情直接看到网格再选。同一视频进行中不重复抽；
+# 最多保留 50 个视频的候选，超限删最旧。重启时未抽完的标 failed 可重抽。
 _COVER_COUNT = 6
-_COVER_SESSION_TTL = 1800.0
-_COVER_SESSION_MAX = 20
-_cover_sessions: Dict[str, Dict[str, Any]] = {}
+_COVER_JOB_MAX = 50
+_cover_tasks: Dict[str, asyncio.Task] = {}
 
 
 def candidate_seek_points(duration: Any, batch: int = 0,
@@ -754,68 +756,149 @@ async def extract_candidate_frames(src: str, duration: Any = 0,
     return [r for r in results if r]
 
 
-def _prune_cover_sessions() -> None:
-    now = time.monotonic()
-    for tok in [t for t, s in _cover_sessions.items()
-                if now - float(s.get("created") or 0) > _COVER_SESSION_TTL]:
-        _cover_sessions.pop(tok, None)
-    while len(_cover_sessions) > _COVER_SESSION_MAX:
-        _cover_sessions.pop(next(iter(_cover_sessions)), None)
+def _cover_key(remote_path: str) -> str:
+    return hashlib.sha1(str(remote_path).encode("utf-8", "replace")).hexdigest()
 
 
-async def cloud_cover_candidates(remote_path: str, filename: str = "",
-                                 local_path: str = "",
-                                 batch: int = 0) -> Dict[str, Any]:
-    """为云端视频抽一批封面候选，返回 {token,duration,items:[{index,seek,blank}]}。
+def _cover_dir(remote_path: str) -> str:
+    return os.path.join(paths.cache("cover_candidates"), _cover_key(remote_path))
 
-    本地副本在盘优先本地抽；否则现取 OpenList 直链 Range 分段抽，不整下。
-    抽不到返回 items=[]（不抛错，前端提示换一批/稍后再试）。
+
+def _cover_meta(remote_path: str) -> Optional[Dict[str, Any]]:
+    meta = load_json_or(os.path.join(_cover_dir(remote_path), "meta.json"), None)
+    if not isinstance(meta, dict) or meta.get("path") != remote_path:
+        return None
+    # 重启后内存任务没了但 meta 还 running = 已中断，标失败可重抽
+    if meta.get("state") == "running" and remote_path not in _cover_tasks:
+        meta["state"] = "failed"
+        meta["error"] = "抽帧被服务重启中断，可重新抽"
+    return meta
+
+
+def _save_cover_meta(remote_path: str, meta: Dict[str, Any]) -> None:
+    d = _cover_dir(remote_path)
+    os.makedirs(d, exist_ok=True)
+    meta["updated"] = time.time()
+    save_json(os.path.join(d, "meta.json"), meta)
+
+
+def _prune_cover_jobs() -> None:
+    base = paths.cache("cover_candidates")
+    try:
+        dirs = [os.path.join(base, n) for n in os.listdir(base)]
+    except OSError:
+        return
+    dirs = [d for d in dirs if os.path.isdir(d)]
+    dirs.sort(key=lambda d: os.path.getmtime(d))
+    for d in dirs[:-_COVER_JOB_MAX] if len(dirs) > _COVER_JOB_MAX else []:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def cover_job_status(remote_path: str) -> Dict[str, Any]:
+    """候选任务状态：none/running/done/failed + items（done 时）。"""
+    rp = str(remote_path or "").strip()
+    meta = _cover_meta(rp) if rp else None
+    if not meta:
+        return {"state": "none", "token": _cover_key(rp) if rp else "",
+                "duration": 0.0, "batch": 0, "items": []}
+    items = []
+    if meta.get("state") == "done":
+        items = [{"index": it["index"], "seek": it["seek"],
+                  "blank": bool(it.get("blank"))}
+                 for it in meta.get("items") or []]
+    return {"state": meta.get("state") or "none", "token": _cover_key(rp),
+            "duration": float(meta.get("duration") or 0),
+            "batch": int(meta.get("batch") or 0), "items": items,
+            "error": meta.get("error") or ""}
+
+
+async def _run_cover_job(rp: str, filename: str, local_path: str,
+                         batch: int) -> None:
+    try:
+        src = local_path if (local_path and os.path.isfile(local_path)) else ""
+        if not src:
+            src = await _cloud_direct_url(rp)
+        if not src:
+            raise RuntimeError("取不到云端直链")
+        duration = await probe_duration(src)
+        frames = await extract_candidate_frames(src, duration, batch)
+        if not frames:
+            raise RuntimeError("抽帧未成功，稍后再试或换一批")
+        d = _cover_dir(rp)
+        os.makedirs(d, exist_ok=True)
+        items = []
+        for i, f in enumerate(frames):
+            name = f"frame-{i}.jpg"
+            with open(os.path.join(d, name), "wb") as fh:
+                fh.write(f["data"])
+            items.append({"index": i, "seek": f["seek"],
+                          "blank": bool(f["blank"]), "file": name})
+        _save_cover_meta(rp, {"path": rp, "state": "done", "batch": batch,
+                              "duration": duration, "items": items,
+                              "created": time.time()})
+        _prune_cover_jobs()
+        log.info("thumb frame: 封面候选抽完 %s（%d 张）", rp[-48:], len(items))
+    except Exception as exc:
+        _save_cover_meta(rp, {"path": rp, "state": "failed", "batch": batch,
+                              "duration": 0.0, "items": [],
+                              "error": str(exc)[:120],
+                              "created": time.time()})
+    finally:
+        _cover_tasks.pop(rp, None)
+
+
+def start_cloud_cover_job(remote_path: str, filename: str = "",
+                          local_path: str = "", batch: int = 0,
+                          force: bool = False) -> Dict[str, Any]:
+    """启动后台抽候选（立即返回状态）；进行中不重复抽。
+
+    force=True（重新抽一批）才覆盖已有 done 候选；否则已有候选直接返回。
     """
     rp = str(remote_path or "").strip()
     if not rp or not _is_video(filename or rp):
-        return {"token": "", "duration": 0.0, "items": []}
-    src = local_path if (local_path and os.path.isfile(local_path)) else ""
-    if not src:
-        src = await _cloud_direct_url(rp)
-    if not src:
-        return {"token": "", "duration": 0.0, "items": []}
-    duration = await probe_duration(src)
-    frames = await extract_candidate_frames(src, duration, batch)
-    if not frames:
-        return {"token": "", "duration": duration, "items": []}
-    _prune_cover_sessions()
-    token = uuid.uuid4().hex
-    _cover_sessions[token] = {"path": rp, "frames": frames,
-                              "created": time.monotonic()}
-    return {"token": token, "duration": duration,
-            "items": [{"index": i, "seek": f["seek"], "blank": f["blank"]}
-                      for i, f in enumerate(frames)]}
+        return {"state": "failed", "token": "", "duration": 0.0,
+                "batch": batch, "items": [], "error": "该文件不可抽帧选封面"}
+    cur = cover_job_status(rp)
+    if cur["state"] == "running":
+        return cur
+    if cur["state"] == "done" and not force:
+        return cur
+    _save_cover_meta(rp, {"path": rp, "state": "running", "batch": batch,
+                          "duration": cur.get("duration") or 0.0, "items": [],
+                          "created": time.time()})
+    task = asyncio.get_running_loop().create_task(
+        _run_cover_job(rp, filename, local_path, batch))
+    _cover_tasks[rp] = task
+    return cover_job_status(rp)
 
 
 def cover_candidate_frame(token: str, index: int) -> Optional[bytes]:
-    _prune_cover_sessions()
-    sess = _cover_sessions.get(str(token or ""))
-    if not sess:
+    """按 token（=sha1(path)）+ index 读落盘候选帧。"""
+    tok = str(token or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", tok):
         return None
-    frames = sess.get("frames") or []
+    d = os.path.join(paths.cache("cover_candidates"), tok)
+    meta = load_json_or(os.path.join(d, "meta.json"), None)
+    if not isinstance(meta, dict):
+        return None
     try:
         idx = int(index)
     except (TypeError, ValueError):
         return None
-    if idx < 0 or idx >= len(frames):
-        return None
-    return frames[idx].get("data") or None
+    for it in meta.get("items") or []:
+        if it.get("index") == idx:
+            try:
+                with open(os.path.join(d, it["file"]), "rb") as fh:
+                    return fh.read() or None
+            except (OSError, KeyError):
+                return None
+    return None
 
 
 def select_cloud_cover(remote_path: str, token: str, index: int) -> bool:
-    """点选候选设为封面：写入 frame_thumbs 缓存，刷新后卡片优先显示。
-
-    token 必须属于该路径，防拿别的文件候选套到这张卡上。
-    """
+    """点选候选设为封面：写入 frame_thumbs 缓存，刷新后卡片优先显示。"""
     rp = str(remote_path or "").strip()
-    _prune_cover_sessions()
-    sess = _cover_sessions.get(str(token or ""))
-    if not rp or not sess or sess.get("path") != rp:
+    if not rp or token != _cover_key(rp):
         return False
     data = cover_candidate_frame(token, index)
     if not data:
