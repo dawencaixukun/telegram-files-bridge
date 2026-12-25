@@ -193,6 +193,12 @@ async def archive_cancel(request: Request):
 @router.get("/api/archive/failed-summary")
 async def api_archive_failed_summary():
     """获取所有处于 failed 状态的归档任务聚合分类与明细。"""
+    # 告警生成前先与台账对账：同一文件后来已归档成功（同 uid，或同目录+
+    # 同名容忍「 (1)」+同大小的跨任务重归档）的旧失败记录自动收敛，不再误报。
+    try:
+        _archive_supersede_stale_failures()
+    except Exception:  # noqa: BLE001
+        pass
     failed_jobs = [j for j in _ARCHIVE_JOBS.values() if j.get("state") == "failed"]
     failed_jobs.sort(key=lambda x: float(x.get("updated_at") or x.get("created_at") or 0.0), reverse=True)
 
