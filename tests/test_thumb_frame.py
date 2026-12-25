@@ -86,5 +86,132 @@ class BlankDetectTest(unittest.TestCase):
         self.assertFalse(tf._is_video("a.zip", "application/zip", "document"))
 
 
+class CloudFrameThumbTest(unittest.TestCase):
+    def setUp(self):
+        tf._cloud_inflight.clear()
+        tf._cloud_failed.clear()
+
+    def test_non_video_and_empty_not_scheduled(self):
+        async def run():
+            self.assertFalse(tf.schedule_cloud_frame("/onedrive/a.zip"))
+            self.assertFalse(tf.schedule_cloud_frame(""))
+            self.assertIsNone(await tf.cloud_frame_thumb("/onedrive/a.txt"))
+        asyncio.run(run())
+
+    def test_cloud_frame_extracts_and_caches(self):
+        data = _jpeg(noise=True)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf.paths, "cache",
+                                   lambda name="": os.path.join(td, name)), \
+                 mock.patch.object(tf, "_cloud_direct_url",
+                                   new=mock.AsyncMock(return_value="https://x/v.mp4")), \
+                 mock.patch.object(tf, "extract_best_frame",
+                                   new=mock.AsyncMock(return_value=(data, 42.0))):
+                got = asyncio.run(tf.cloud_frame_thumb("/onedrive/yello/a.mp4"))
+                self.assertEqual(got, data)
+                # 第二次命中缓存，不再抽帧
+                got2 = asyncio.run(tf.cloud_frame_thumb("/onedrive/yello/a.mp4"))
+                self.assertEqual(got2, data)
+                self.assertEqual(tf.extract_best_frame.await_count, 1)
+
+    def test_cloud_frame_failure_cooldown(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf.paths, "cache",
+                                   lambda name="": os.path.join(td, name)), \
+                 mock.patch.object(tf, "_cloud_direct_url",
+                                   new=mock.AsyncMock(return_value="")):
+                got = asyncio.run(tf.cloud_frame_thumb("/onedrive/yello/b.mp4"))
+                self.assertIsNone(got)
+                # 冷却期内不重复入队
+                async def again():
+                    return tf.schedule_cloud_frame("/onedrive/yello/b.mp4")
+                self.assertFalse(asyncio.run(again()))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class CloudFrameBatchTest(unittest.TestCase):
+    def setUp(self):
+        tf._cloud_inflight.clear()
+        tf._cloud_failed.clear()
+        tf._cloud_batches.clear()
+
+    def test_batch_progress_and_force_reextract(self):
+        data = _jpeg(noise=True)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf.paths, "cache",
+                                   lambda name="": os.path.join(td, name)), \
+                 mock.patch.object(tf, "_cloud_direct_url",
+                                   new=mock.AsyncMock(return_value="https://x/v.mp4")), \
+                 mock.patch.object(tf, "extract_best_frame",
+                                   new=mock.AsyncMock(return_value=(data, 42.0))):
+                async def run():
+                    st = tf.start_cloud_frame_batch(
+                        [{"path": "/onedrive/yello/a.mp4", "filename": "a.mp4"},
+                         {"path": "/onedrive/yello/a.mp4", "filename": "a.mp4"},
+                         {"path": "/onedrive/yello/b.mp4", "filename": "b.mp4"}])
+                    self.assertEqual(st["total"], 2)  # 去重
+                    for _ in range(100):
+                        cur = tf.cloud_frame_batch_status(st["id"])
+                        if cur["finished"]:
+                            break
+                        await asyncio.sleep(0.02)
+                    self.assertTrue(cur["finished"])
+                    self.assertEqual((cur["done"], cur["failed"]), (2, 0))
+                    # 不强制：命中缓存不再抽
+                    st2 = tf.start_cloud_frame_batch(
+                        [{"path": "/onedrive/yello/a.mp4", "filename": "a.mp4"}])
+                    for _ in range(100):
+                        cur2 = tf.cloud_frame_batch_status(st2["id"])
+                        if cur2["finished"]:
+                            break
+                        await asyncio.sleep(0.02)
+                    self.assertTrue(cur2["items"][0]["cached"])
+                    # 强制：绕缓存重抽
+                    st3 = tf.start_cloud_frame_batch(
+                        [{"path": "/onedrive/yello/a.mp4", "filename": "a.mp4"}],
+                        force=True)
+                    for _ in range(100):
+                        cur3 = tf.cloud_frame_batch_status(st3["id"])
+                        if cur3["finished"]:
+                            break
+                        await asyncio.sleep(0.02)
+                    self.assertEqual(cur3["done"], 1)
+                    self.assertFalse(cur3["items"][0]["cached"])
+                asyncio.run(run())
+                self.assertEqual(tf.extract_best_frame.await_count, 3)
+
+
+class CloudMergeOpenlistOnlyTest(unittest.TestCase):
+    def test_external_files_merged_deduped(self):
+        from services import archive_service as arc
+        ledger = [{
+            "id": "j1", "filename": "a.mp4", "remote_dir": "/onedrive/yello",
+            "remote_path": "/onedrive/yello/a.mp4", "cloud_path": "/onedrive/yello/a.mp4",
+            "status": "archived", "archivedTimestamp": 100.0, "sizeBytes": 10,
+        }, {
+            "id": "j2", "filename": "gone.mp4", "remote_dir": "/onedrive/yello",
+            "remote_path": "/onedrive/yello/gone.mp4", "cloud_path": "/onedrive/yello/gone.mp4",
+            "status": "missing", "archivedTimestamp": 90.0, "sizeBytes": 10,
+        }]
+        idx = {"ok": True, "complete": True,
+               "files": {"/onedrive/yello/a.mp4": 10,
+                         "/onedrive/yello/sub/direct.mp4": 2048},
+               "files_meta": {"/onedrive/yello/sub/direct.mp4":
+                              {"size": 2048, "thumb": "https://x/t.jpg",
+                               "modified": "2026-12-25T01:00:00Z"}}}
+        with mock.patch.dict(arc._ARCHIVE_CONFIG, {"defaultDir": "/onedrive/yello"}), \
+             mock.patch.object(arc, "_openlist_tree_index",
+                               new=mock.AsyncMock(return_value=idx)):
+            out = asyncio.run(arc._merge_openlist_only_rows(list(ledger)))
+        paths = [r["remote_path"] for r in out]
+        self.assertEqual(paths.count("/onedrive/yello/a.mp4"), 1)  # 不重复
+        self.assertIn("/onedrive/yello/sub/direct.mp4", paths)     # 台账外展示
+        self.assertIn("/onedrive/yello/gone.mp4", paths)           # 失效记录保留
+        ext = next(r for r in out if r["remote_path"].endswith("direct.mp4"))
+        self.assertEqual(ext["source"], "openlist")
+        self.assertFalse(ext["in_ledger"])
+        self.assertEqual(ext["status"], "archived")
+        self.assertTrue(ext["ol_thumb"])

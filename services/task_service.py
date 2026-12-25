@@ -349,7 +349,7 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
     download_progress = None
     if dl is not None and size:
         try:
-            download_progress = max(0, min(100, int(float(dl) / float(size) * 100)))
+            download_progress = max(0, min(100.0, round(float(dl) / float(size) * 100, 1)))
         except (TypeError, ValueError, ZeroDivisionError):
             download_progress = None
 
@@ -407,7 +407,7 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
         "filename": _human_name(rec),
         "size": size_str,
         "status": status,
-        "loaded": f"{progress}%" if progress is not None else "—",
+        "loaded": _fmt_size(dl_bytes) if dl_bytes is not None else (f"{progress}%" if progress is not None else "—"),
         "progress": progress if progress is not None else 0,
         # 进度口径：模板据此渲染「已下载 / 已上传」，避免把归档上传进度标成已下载。
         "progress_kind": progress_kind,

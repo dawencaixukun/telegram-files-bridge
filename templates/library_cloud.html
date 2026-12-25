@@ -38,6 +38,12 @@ window.cloudLibrary = function cloudLibrary() {
     transferTargetDir: '',
     transferLoading: false,
     transferProgress: 0,
+    frameSelectMode: false,
+    frameSelected: {},
+    frameForce: false,
+    frameRunning: false,
+    frameProgressText: '',
+    frameProgressPct: 0,
     mountsList: {{ openlist_mounts | tojson if openlist_mounts else '[]' }},
 
 
@@ -247,6 +253,102 @@ window.cloudLibrary = function cloudLibrary() {
       }
     },
 
+
+    toggleFrameSelectMode: function () {
+      this.frameSelectMode = !this.frameSelectMode;
+      if (!this.frameSelectMode) this.frameSelected = {};
+    },
+    toggleFrameSelect: function (path, checked) {
+      var next = Object.assign({}, this.frameSelected);
+      if (checked) next[path] = true; else delete next[path];
+      this.frameSelected = next;
+    },
+    frameSelectedCount: function () { return Object.keys(this.frameSelected).length; },
+    selectFrameCards: function (onlyMissing) {
+      var next = Object.assign({}, this.frameSelected);
+      var cards = document.querySelectorAll('[data-cloud-file][data-frame-selectable="1"]');
+      for (var i = 0; i < cards.length; i++) {
+        if (cards[i].offsetParent === null) continue;
+        if (onlyMissing && cards[i].getAttribute('data-has-thumb') === '1') continue;
+        var path = cards[i].getAttribute('data-cloud-path');
+        if (path) next[path] = true;
+      }
+      this.frameSelected = next;
+    },
+    clearFrameSelect: function () { this.frameSelected = {}; },
+    refreshFrameCards: function (items) {
+      var donePaths = {};
+      (items || []).forEach(function (it) { if (it.state === 'done') donePaths[it.path] = true; });
+      var cards = document.querySelectorAll('[data-cloud-file]');
+      for (var i = 0; i < cards.length; i++) {
+        var path = cards[i].getAttribute('data-cloud-path');
+        if (!donePaths[path]) continue;
+        var url = cards[i].getAttribute('data-frame-url');
+        if (!url) continue;
+        var bust = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now();
+        var imgBox = cards[i].querySelector('.t-img');
+        if (!imgBox) continue;
+        ['t-bg', 't-fg'].forEach(function (cls) {
+          var img = imgBox.querySelector('img.' + cls);
+          if (!img) {
+            img = document.createElement('img');
+            img.className = cls;
+            img.loading = 'lazy'; img.decoding = 'async';
+            if (cls === 't-bg') img.setAttribute('aria-hidden', 'true');
+            imgBox.appendChild(img);
+          }
+          img.removeAttribute('data-fb-src');
+          img.style.display = '';
+          img.src = bust;
+        });
+        cards[i].setAttribute('data-has-thumb', '1');
+      }
+    },
+    startFrameBatch: async function () {
+      var paths = Object.keys(this.frameSelected);
+      if (!paths.length || this.frameRunning) return;
+      this.frameRunning = true;
+      this.frameProgressPct = 0;
+      this.frameProgressText = '提交中…';
+      try {
+        var res = await fetch('/library/cloud/frame-thumb/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({ paths: paths, force: !!this.frameForce })
+        });
+        var data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.message || '提交失败');
+        var self = this;
+        var poll = async function () {
+          var r = await fetch('/library/cloud/frame-thumb/batch/' + data.id,
+                              { headers: { 'Accept': 'application/json' } });
+          var d = await r.json();
+          if (!r.ok || !d.ok) throw new Error(d.message || '进度查询失败');
+          var finished = d.done + d.failed;
+          self.frameProgressPct = d.total ? Math.round(finished * 100 / d.total) : 100;
+          self.frameProgressText = '抽帧补图 ' + finished + '/' + d.total +
+            '（成功 ' + d.done + (d.failed ? '，失败 ' + d.failed : '') + '）';
+          if (d.finished) {
+            self.frameRunning = false;
+            self.refreshFrameCards(d.items);
+            if (window.__toast) window.__toast('抽帧补图完成', d.failed ? 'warning' : 'success',
+              '成功 ' + d.done + ' 个' + (d.failed ? '，失败 ' + d.failed + ' 个' : ''));
+            return;
+          }
+          setTimeout(function () { poll().catch(onErr); }, 1500);
+        };
+        var onErr = function (e) {
+          self.frameRunning = false;
+          self.frameProgressText = '补图中断：' + String(e && e.message || e);
+        };
+        await poll();
+      } catch (e) {
+        this.frameRunning = false;
+        this.frameProgressText = '补图失败：' + String(e && e.message || e);
+        if (window.__toast) window.__toast('抽帧补图失败', 'error', String(e && e.message || e));
+      }
+    },
 
     matches: function (el) {
       if (!el || !el.getAttribute) return true;
@@ -565,6 +667,22 @@ window.cloudLibrary = function cloudLibrary() {
   }
 }
 
+.frame-select-bar { padding:12px 14px; margin-bottom:var(--space-4); }
+.frame-select-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.frame-force { display:inline-flex; align-items:center; gap:6px; font-size:13px; }
+.frame-progress { display:flex; align-items:center; gap:10px; margin-top:10px; font-size:13px; flex-wrap:wrap; }
+.frame-progress-track { flex:1 1 180px; height:8px; border-radius:999px; background:var(--bg-2); overflow:hidden; }
+.frame-progress-fill { height:100%; background:var(--accent,#38bdf8); transition:width .4s ease; }
+.cloud-card .t-img { position:relative; }
+.frame-check { position:absolute; z-index:5; top:8px; left:8px; display:inline-flex; align-items:center; gap:6px;
+  padding:7px 10px; border-radius:999px; background:rgba(0,0,0,.62); color:#fff; font-size:13px; cursor:pointer; }
+.frame-check input { width:18px; height:18px; margin:0; }
+.cloud-card.frame-selected { outline:3px solid var(--accent,#38bdf8); outline-offset:-3px; }
+@media (max-width:640px) {
+  .frame-select-row .btn { flex:1 1 calc(50% - 8px); justify-content:center; }
+  .frame-force { flex:1 1 100%; }
+}
+
 </style>
 
 <div class="cloud-library" x-data="cloudLibrary()">
@@ -576,12 +694,35 @@ window.cloudLibrary = function cloudLibrary() {
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
       清理已失效
     </button>
+    <button type="button" class="btn sm" :class="{'primary': frameSelectMode}"
+            @click="toggleFrameSelectMode()" title="选择视频批量抽帧补缩略图">
+      抽帧补图
+    </button>
     <a class="btn sm" href="/rename" title="扫描乱码命名视频，抽帧拟名确认后改名">乱码命名</a>
     <button type="button" class="btn sm" onclick="window.location.reload()" title="从云端重新拉取最新记录">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
       刷新
     </button>
   </div>
+</div>
+
+<div class="card frame-select-bar" x-show="frameSelectMode" x-cloak>
+  <div class="frame-select-row">
+    <strong>抽帧补图</strong>
+    <span class="tnum" x-text="'已选 ' + frameSelectedCount() + ' 个'"></span>
+    <button type="button" class="btn sm" @click="selectFrameCards(true)">全选无图</button>
+    <button type="button" class="btn sm" @click="selectFrameCards(false)">全选本页</button>
+    <button type="button" class="btn sm ghost" @click="clearFrameSelect()">清空</button>
+    <label class="frame-force"><input type="checkbox" x-model="frameForce"> 已有图也强制重抽</label>
+    <button type="button" class="btn sm primary" :disabled="!frameSelectedCount() || frameRunning"
+            @click="startFrameBatch()" x-text="frameRunning ? '补图中…' : '开始补图'"></button>
+    <button type="button" class="btn sm ghost" @click="toggleFrameSelectMode()">退出选择</button>
+  </div>
+  <div class="frame-progress" x-show="frameProgressText" x-cloak>
+    <div class="frame-progress-track"><div class="frame-progress-fill" :style="'width:' + frameProgressPct + '%'"></div></div>
+    <span x-text="frameProgressText"></span>
+  </div>
+  <div class="hint">只显示已加载卡片可全选；加载更多后可继续选。已有缩略图默认跳过缓存，勾选强制重抽才会重新抽帧。</div>
 </div>
 
 {# 后端存活告警：本页缩略图全部经 /preview 从 Java 后端 :8123 取字节。

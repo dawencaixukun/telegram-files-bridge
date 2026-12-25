@@ -12,7 +12,8 @@ import asyncio
 import posixpath
 from typing import Any, Dict, List
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
+from urllib.parse import quote as _url_quote
 import services.openlist_service as _openlist_mod
 import services.archive_service as _archive_mod
 from core import paths
@@ -152,6 +153,103 @@ async def library_local(request: Request, category: str = ""):
     return templates.TemplateResponse("library_local.html", ctx)
 
 
+def _attach_cloud_frame_thumb(rows: List[Dict[str, Any]]) -> None:
+    """给云端行挂抽帧补图地址；三路缩略图全缺的视频行入队后台抽帧。
+
+    已有缩略图（TG /preview、网盘 thumb、minithumbnail）的行只挂地址作
+    加载失败兜底，不入队、不动现有图。入队只发生在实际渲染的行上
+    （首屏/加载更多各 60 张），不整库预抽。
+    """
+    for row in rows:
+        rp = str(row.get("cloud_path") or "")
+        if not rp or rp == "—" or row.get("status") == "missing":
+            continue
+        row["_frame_thumb_url"] = "/library/cloud/frame-thumb?path=" + _url_quote(rp, safe="")
+        row["_has_thumb"] = bool(row.get("ol_thumb") or row.get("thumb_uid")
+                                 or row.get("thumb"))
+        row["_frame_selectable"] = _is_video(str(row.get("filename") or rp))
+        if not row["_has_thumb"]:
+            try:
+                schedule_cloud_frame(rp, str(row.get("filename") or ""),
+                                     str(row.get("localPath") or ""))
+            except Exception:
+                pass
+
+
+
+def _cloud_frame_source(path: str):
+    """抽帧路径校验：台账 remote_path，或归档扫描根目录内的台账外文件。
+
+    返回 (filename, local_path)；不允许返回 None。防任意云端路径抽帧。
+    """
+    want = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    if want == "/" or ".." in want.split("/"):
+        return None
+    for j in list(_ARCHIVE_JOBS.values()):
+        if j.get("state") == "done" and str(j.get("remote_path") or "") == want:
+            return str(j.get("filename") or ""), str(j.get("local_path") or "")
+    ledger_rows = [{"remote_dir": str(j.get("remote_dir") or "")}
+                   for j in _ARCHIVE_JOBS.values() if j.get("state") == "done"]
+    for root in _archive_mod._cloud_scan_roots(ledger_rows):
+        root = root.rstrip("/")
+        if want == root or want.startswith(root + "/"):
+            return posixpath.basename(want), ""
+    return None
+
+@router.get("/library/cloud/frame-thumb")
+async def library_cloud_frame_thumb(path: str = ""):
+    """云端无图视频的抽帧补图：直链 Range 分段抽帧 + frame_thumbs 缓存。
+
+    path 只接受归档台账里真实存在的 remote_path（防任意云端路径抽帧）；
+    抽不到/冷却中返回 404，前端降级扩展名占位。
+    """
+    want = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    src = _cloud_frame_source(want)
+    if src is None:
+        return Response(status_code=404)
+    data = await cloud_frame_thumb(want, src[0], src[1])
+    if not data:
+        return Response(status_code=404)
+    return Response(content=data, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
+
+@router.post("/library/cloud/frame-thumb/batch")
+async def library_cloud_frame_batch(request: Request):
+    """批量抽帧补图：paths 只接受台账或归档目录内路径（防任意路径），
+    非视频/失效/台账外路径计入 rejected 不入队。force=已有缓存也重抽。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    paths = body.get("paths") if isinstance(body, dict) else None
+    if not isinstance(paths, list) or not paths:
+        return JSONResponse({"ok": False, "message": "未选择视频"}, status_code=400)
+    force = bool(body.get("force"))
+    items, rejected = [], 0
+    for raw in paths[:300]:
+        rp = posixpath.normpath("/" + str(raw or "").strip().lstrip("/"))
+        src = _cloud_frame_source(rp)
+        if src is None or not _is_video(src[0] or rp):
+            rejected += 1
+            continue
+        items.append({"path": rp, "filename": src[0], "local_path": src[1]})
+    if not items:
+        return JSONResponse({"ok": False, "message": "所选文件均不可抽帧",
+                             "rejected": rejected}, status_code=400)
+    status = start_cloud_frame_batch(items, force=force)
+    return JSONResponse({"ok": True, "rejected": rejected, **status})
+
+
+@router.get("/library/cloud/frame-thumb/batch/{batch_id}")
+async def library_cloud_frame_batch_status(batch_id: str):
+    status = cloud_frame_batch_status(batch_id)
+    if status is None:
+        return JSONResponse({"ok": False, "message": "批次不存在或已过期"},
+                            status_code=404)
+    return JSONResponse({"ok": True, **status})
+
 @router.get("/library/cloud", response_class=HTMLResponse)
 async def library_cloud(request: Request):
     # 云端归档 = bridge 实际上传到 OpenList 的文件（归档日志为源，尽力经
@@ -174,6 +272,8 @@ async def library_cloud(request: Request):
     # 按网盘分组（口径见 _cloud_groups_full）：每组先只渲染前 CLOUD_PAGE_SIZE 张，
     # 其余由「加载更多」经 /partials/cloud-cards 追加进来。
     drive_groups = _cloud_groups_for_page(_cloud_groups_full(cloud_files, mounts))
+    for _g in drive_groups:
+        _attach_cloud_frame_thumb(_g["files"])
 
     ctx.update({
         "cloud_files": cloud_files,
@@ -217,6 +317,7 @@ async def partial_cloud_cards(request: Request, drive: str = "", key: int = 0,
         offset = 0
     rows = group["files"]
     page = rows[offset:offset + limit]
+    _attach_cloud_frame_thumb(page)
     return templates.TemplateResponse("partials/_cloud_cards_batch.html", {
         "request": request,
         "files": page,

@@ -62,6 +62,13 @@ _GENERIC_RE = re.compile(
     r"新建(?:视频|影片|文件)|新视频|视频|影片|录像|文件|"
     r"untitled(?:\s+video)?|my\s+video|new\s+video)"
     r"[\s_-]*(?:[\(（]\d+[\)）]|\d{1,3})?$", re.I)
+# hashtag 堆叠：#标签 本身不算标题。去掉标签后只剩平台/通用词
+# （如「推特 #一口白桃七 #白丝 #骑乘..._2」）或空无一物即乱码；
+# 作者-描述式实质标题带标签后缀（如「台北娜娜-红色高跟鞋 #白丝」）不误判。
+_HASHTAG_RE = re.compile(r"[#＃][^\s#＃]+")
+_HASHTAG_FILLER = ("推特", "twitter", "微博", "抖音", "小红书", "telegram",
+                   "onlyfans", "视频", "影片", "录像", "文件", "资源",
+                   "搬运", "转载", "分享", "合集", "tg", "x", "of")
 _RARE_BIGRAMS = ("rz", "zr", "nm", "qx", "xq", "xj", "jx", "zj", "jz",
                  "vx", "xv", "xz", "zx", "qb", "qf", "qg", "qk", "qv",
                  "bq", "fq", "gq", "kq", "vq", "bn", "fg", "gj", "hq",
@@ -95,6 +102,46 @@ def _is_lowercase_random(s: str) -> bool:
     return signals >= 2
 
 
+def _meaningful_len(s: str) -> int:
+    return len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", s))
+
+
+def _classify_hashtag(s: str) -> Optional[str]:
+    """含 #标签 时的判定：返回 "hashtag" / None（放行）/ ""（无标签）。
+
+    - 已备注人名+序号（标签外部分）跳过，不碰；
+    - 作者-描述式实质标题、或足够长的描述带标签后缀，放行不误判；
+    - 其余：>=2 个标签堆叠、或单标签且无实质描述，判乱码。
+    """
+    tags = _HASHTAG_RE.findall(s)
+    if not tags:
+        return ""
+    rest = _HASHTAG_RE.sub(" ", s)
+    # 去掉尾部序号/省略号等下载残留：..._2、(2)、_2、-2
+    rest = re.sub(r"[\s._\-—…·]*(?:[\(（]\d+[\)）]|_\d+)?[\s._\-—…·]*$",
+                  "", rest.strip())
+    rest = rest.strip(" \t-_—–·.,，。:：;；()（）[]【】")
+    if _REMARKED_RE.match(rest) and re.search(r"[\u4e00-\u9fff]", rest):
+        return None  # 优优1 #白丝 这类已备注，不碰
+    # 剔除平台/通用填充词后看还剩多少实质内容
+    core = rest
+    for filler in _HASHTAG_FILLER:
+        if filler.isascii():  # x/of/tg 只剔独立词，不啃英文名内部字母
+            core = re.sub(rf"(?<![A-Za-z]){re.escape(filler)}(?![A-Za-z])",
+                          " ", core, flags=re.I)
+        else:
+            core = core.replace(filler, " ")
+    core = core.strip(" \t-_—–·.,，。:：;；()（）[]【】")
+    # 作者-描述：分隔符两侧都有实质内容（填充词已剔，推特-白丝 不算）
+    parts = [p.strip() for p in re.split(r"[-—–]", core) if p.strip()]
+    if len(parts) >= 2 and all(_meaningful_len(p) >= 2 for p in parts[:2]) \
+            and _meaningful_len(core) >= 5:
+        return None
+    if _meaningful_len(core) >= 6:
+        return None  # 足够长的实质描述带标签后缀
+    return "hashtag"
+
+
 def classify_name(name: str) -> Optional[str]:
     """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。"""
     stem, ext = posixpath.splitext(str(name or ""))
@@ -115,6 +162,9 @@ def classify_name(name: str) -> Optional[str]:
         return "tg_file_id"
     if _GENERIC_RE.match(s):
         return "generic"  # 须在已备注跳过前：未命名2 不是人名备注
+    hashtag = _classify_hashtag(s)
+    if hashtag != "":
+        return hashtag  # hashtag 乱码，或实质标题/已备注带标签后缀放行
     if _REMARKED_RE.match(s) and re.search(r"[\u4e00-\u9fff]", s):
         return None  # 优优1 / 台北娜娜2 这类已备注，不碰
     if _HASH_RE.match(s) or _LONG_ID_RE.match(s) or s.lower().startswith("trim_head_"):
