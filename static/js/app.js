@@ -1352,6 +1352,7 @@ window.__csrfToken = csrfToken;
     cloudDetail = { card: card, path: path, filename: filename,
                     batch: 0, token: '', detail: null,
                     scrollY: window.scrollY || 0 };
+    cdStopCoverTimer();   // 清掉上一次打开残留的轮询
     var title = cdEl('cdTitle');
     if (title) { title.textContent = filename || '视频详情'; title.title = filename; }
     var fg = card.querySelector('img.t-fg');
@@ -1401,6 +1402,13 @@ window.__csrfToken = csrfToken;
         var modal = cdEl('cloudDetailModal');
         if (modal && modal.style.display !== 'none') window.__closeCloudDetail();
       }
+    });
+    /* 后台标签页定时器会被浏览器降到 1 分钟一次：切回页面立刻补查一次状态，
+       不用等下一个节拍，也不用来回重开详情。 */
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden || !cloudDetail) return;
+      var modal = cdEl('cloudDetailModal');
+      if (modal && modal.style.display !== 'none') window.__cloudDetailCoverStatus();
     });
   }
   window.__cloudDetailAction = function (action) {
@@ -1464,19 +1472,33 @@ window.__csrfToken = csrfToken;
       grid.appendChild(b);
     });
   }
+  function cdStopCoverTimer() {
+    if (window.__cdCoverTimer) { clearInterval(window.__cdCoverTimer); window.__cdCoverTimer = null; }
+  }
   function cdCoverState(d) {
     var btn = cdEl('cdCoverBtn'), status = cdEl('cdCoverStatus');
-    if (!cloudDetail || !d || !d.ok) return;
-    if (d.state === 'done' && d.items && d.items.length) { cdRenderCandidates(d); return; }
+    if (!cloudDetail || !d) return;
+    if (!d.ok) {
+      // 接口拒绝/校验失败也要复位，否则按钮永远卡在「后台抽帧中…」
+      cdStopCoverTimer();
+      if (btn) { btn.disabled = false; btn.textContent = '抽多帧选封面'; }
+      if (status) status.textContent = d.message || '抽帧状态查询失败，请稍后重试';
+      return;
+    }
+    if (d.state === 'done' && d.items && d.items.length) {
+      cdStopCoverTimer();   // 抽完即停：之前定时器不清理，弹窗开着会一直空轮询
+      cdRenderCandidates(d);
+      return;
+    }
     if (d.state === 'running') {
       if (btn) { btn.disabled = true; btn.textContent = '后台抽帧中…'; }
-      if (status) status.textContent = '后台抽帧中，可关弹窗或离开页面，回来打开详情就能选封面';
+      if (status) status.textContent = '后台抽帧中，完成后这里会自动显示候选；也可关弹窗或离开页面，回来打开详情就能选封面';
       if (!window.__cdCoverTimer) {
         window.__cdCoverTimer = setInterval(window.__cloudDetailCoverStatus, 3000);
       }
       return;
     }
-    if (window.__cdCoverTimer) { clearInterval(window.__cdCoverTimer); window.__cdCoverTimer = null; }
+    cdStopCoverTimer();
     if (btn) { btn.disabled = false; btn.textContent = (d.state === 'failed' || d.state === 'expired') ? '重新抽多帧选封面' : '抽多帧选封面'; }
     if (status && (d.state === 'failed' || d.state === 'expired')) status.textContent = d.error || '抽帧未成功，再点一次试试';
   }
@@ -1484,7 +1506,7 @@ window.__csrfToken = csrfToken;
     if (!cloudDetail) return;
     var path = cloudDetail.path;
     fetch('/library/cloud/cover/status?path=' + encodeURIComponent(path),
-          { headers: { 'Accept': 'application/json' } })
+          { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) { if (cloudDetail && cloudDetail.path === path) cdCoverState(d); })
       .catch(function () {});
@@ -1494,6 +1516,7 @@ window.__csrfToken = csrfToken;
     var btn = cdEl('cdCoverBtn'), status = cdEl('cdCoverStatus');
     var path = cloudDetail.path;
     var force = !!(btn && btn.textContent.indexOf('重新抽一批') >= 0);
+    cdStopCoverTimer();
     if (btn) { btn.disabled = true; btn.textContent = '后台抽帧中…'; }
     if (status) status.textContent = '已启动后台抽帧，可关弹窗或离开页面，回来打开详情就能选封面';
     postJSON('/library/cloud/cover/candidates',
