@@ -106,8 +106,8 @@ class CoverCandidateFlowTest(unittest.TestCase):
 class DetailUiWiringTest(unittest.TestCase):
     def test_card_click_opens_detail(self):
         tpl = (ROOT / "templates/partials/_cloud_cards.html").read_text(encoding="utf-8")
-        self.assertEqual(tpl.count("__openCloudDetail"), 2)  # 缩略图 + 文件名
-        self.assertIn("data-cloud-frame-btn", tpl)           # 单卡补图保留
+        self.assertEqual(tpl.count("__openCloudDetail"), 3)  # 缩略图 + 文件名 + 详细按钮
+        self.assertIn("data-cloud-detail-btn", tpl)
 
     def test_detail_modal_and_candidates_ui(self):
         page = (ROOT / "templates/library_cloud.html").read_text(encoding="utf-8")

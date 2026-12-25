@@ -143,17 +143,15 @@
               </span>
               {% endif %}
 
-              <!-- 2.4 单卡抽帧补图：只补这一张，不用滑回顶部进批量模式 -->
+              <!-- 2.4 详细：打开详情弹窗，抽帧选封面在详情里 -->
               {% if f._frame_selectable %}
-              <button type="button" class="icon-btn xs"
-                      data-cloud-frame-btn
+              <button type="button" class="btn sm"
+                      data-cloud-detail-btn
                       data-cloud-path="{{ f.cloud_path }}"
                       data-filename="{{ f.filename }}"
-                      {% if f.status == 'missing' %}disabled title="文件在云端已不存在，无法补图"{% else %}title="抽帧补图（只补这一张）"{% endif %}
-                      aria-label="抽帧补图 {{ f.filename }}"
-                      onclick="window.__frameCloudFile(this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              </button>
+                      title="查看详情（抽帧选封面）"
+                      aria-label="详细 {{ f.filename }}"
+                      onclick="window.__openCloudDetail(this, event)">详细</button>
               {% endif %}
 
               <!-- 2.5 云端改名（同步 OpenList） -->
