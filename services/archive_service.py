@@ -10,6 +10,8 @@ import time
 import secrets
 import asyncio
 import posixpath
+import hashlib
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from core.config import (
     _fmt_size, _fmt_time, _clean_archive_filename,
@@ -784,6 +786,106 @@ def _archive_save_quiet() -> None:
         log.debug("归档记录落盘失败: %s", e)
 
 
+
+def _cloud_scan_roots(rows: List[Dict[str, Any]]) -> List[str]:
+    """云端展示扫描根：归档默认目录 + 台账涉及的其他归档目录（不在默认目录下的）。"""
+    roots: List[str] = []
+    try:
+        default_dir = str(_archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or "")) or "")
+    except Exception:  # noqa: BLE001
+        default_dir = ""
+    if default_dir and default_dir != "/":
+        roots.append(default_dir)
+    for r in rows:
+        rd = str(r.get("remote_dir") or "").strip()
+        if not rd or rd == "/":
+            continue
+        if any(rd == root or rd.startswith(root.rstrip("/") + "/") for root in roots):
+            continue
+        if rd not in roots:
+            roots.append(rd)
+        if len(roots) >= 6:
+            break
+    return roots
+
+
+def _parse_cloud_modified(raw: str) -> float:
+    txt = str(raw or "").strip()
+    if not txt:
+        return 0.0
+    try:
+        return datetime.fromisoformat(txt.replace("Z", "+00:00")).timestamp()
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+async def _merge_openlist_only_rows(out: List[Dict[str, Any]],
+                                    sync_mode: bool = False) -> List[Dict[str, Any]]:
+    """把归档目录里台账外文件（用户从 OpenList 直接上传）合并展示。
+
+    台账行优先、按 remote_path 去重；台账外文件只生成展示行，不写台账、
+    不影响失效判定/清理。扫描走已有递归树索引（TTL 缓存+后台刷新）；
+    无缓存时最多等 8 秒让首屏就能看到，超时先展示台账行、后台继续爬。
+    """
+    roots = _cloud_scan_roots(out)
+    if not roots:
+        return out
+    known = {str(r.get("remote_path") or "").lower() for r in out
+             if r.get("remote_path")}
+    extra: List[Dict[str, Any]] = []
+    for root in roots:
+        try:
+            idx = await _openlist_tree_index(root, None, block=sync_mode,
+                                             timeout=20.0 if sync_mode else None)
+            if idx is None:
+                # 无缓存：给一小段时间等首轮爬完（单飞，不重复爬）
+                idx = await _openlist_tree_index(root, None, block=True, timeout=8.0)
+        except Exception as e:  # noqa: BLE001
+            log.debug("云端台账外文件扫描跳过(%s): %s", root, e)
+            continue
+        if not idx or not idx.get("ok"):
+            continue
+        meta_map = idx.get("files_meta") or {}
+        for rp, size in (idx.get("files") or {}).items():
+            if str(rp).lower() in known:
+                continue
+            known.add(str(rp).lower())
+            meta = meta_map.get(rp) or {}
+            fn = posixpath.basename(rp)
+            rd = posixpath.dirname(rp)
+            ts = _parse_cloud_modified(str(meta.get("modified") or ""))
+            _url = _openlist_direct_url(rp)
+            extra.append({
+                "id": "cloud:" + hashlib.sha1(rp.encode("utf-8", "replace")).hexdigest()[:16],
+                "unique_id": "", "uniqueId": "",
+                "filename": fn, "raw_filename": fn, "rawFilename": fn,
+                "size": _fmt_size(size), "size_bytes": int(size or 0),
+                "sizeBytes": int(size or 0),
+                "remote_dir": rd, "remoteDir": rd,
+                "remote_path": rp, "remotePath": rp,
+                "cloud_path": rp, "cloudPath": rp,
+                "drive": _cloud_drive_of(rp),
+                "status": "archived",
+                "archived_time": _fmt_time(ts) if ts else "OpenList 上传",
+                "archivedAt": _fmt_time(ts) if ts else "",
+                "archivedTimestamp": ts,
+                "openlist_url": _url, "directUrl": _url, "openlistUrl": _url,
+                "exists": True, "verifyPending": False,
+                "deleteLocal": False, "localDeleted": False, "localPath": "",
+                "ol_thumb": _normalize_thumb_url(str(meta.get("thumb") or "")),
+                "thumb": "", "thumb_uid": "", "thumb_heal": False,
+                "telegramId": "", "chatId": "", "messageId": "",
+                "source": "openlist", "in_ledger": False,
+            })
+    if extra:
+        for r in out:
+            r.setdefault("source", "ledger")
+            r.setdefault("in_ledger", True)
+        out = out + extra
+        out.sort(key=lambda r: float(r.get("archivedTimestamp") or 0.0), reverse=True)
+    return out
+
+
 async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
     """云端归档行。
 
@@ -801,7 +903,7 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
         if key and key not in latest:
             latest[key] = j
     rows = list(latest.values())
-    if not rows:
+    if not rows and not check_remote:
         return []
 
     remote_names: Dict[str, set] = {}
@@ -1017,6 +1119,11 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
             r.setdefault("telegramId", "")
             r.setdefault("chatId", "")
             r.setdefault("messageId", "")
+    if check_remote:
+        try:
+            out = await _merge_openlist_only_rows(out, sync_mode=sync_mode)
+        except Exception as e:  # noqa: BLE001
+            log.debug("云端台账外文件合并跳过: %s", e)
     return out
 
 

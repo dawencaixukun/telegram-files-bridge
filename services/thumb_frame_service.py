@@ -24,6 +24,7 @@ import math
 import os
 import sqlite3
 import time
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import paths
@@ -448,12 +449,13 @@ def cached_cloud_frame(remote_path: str) -> Optional[bytes]:
     return cached_frame(cloud_frame_key(remote_path))
 
 
-async def _run_cloud_frame(remote_path: str, local_path: str = "") -> Optional[bytes]:
+async def _run_cloud_frame(remote_path: str, local_path: str = "",
+                           force: bool = False) -> Optional[bytes]:
     key = cloud_frame_key(remote_path)
     try:
         async with _CLOUD_SEM:
             hit = cached_frame(key)
-            if hit:
+            if hit and not force:
                 return hit
             frame: Optional[Tuple[bytes, float]] = None
             if local_path and os.path.isfile(local_path):
@@ -476,7 +478,7 @@ async def _run_cloud_frame(remote_path: str, local_path: str = "") -> Optional[b
 
 
 def schedule_cloud_frame(remote_path: str, filename: str = "",
-                         local_path: str = "") -> bool:
+                         local_path: str = "", force: bool = False) -> bool:
     """无图云端视频入队后台抽帧；已缓存/冷却中/队列满返回 False。
 
     同步函数（页面渲染路径调用）：只入队，不等结果、不阻塞页面。
@@ -485,19 +487,19 @@ def schedule_cloud_frame(remote_path: str, filename: str = "",
     rp = str(remote_path or "").strip()
     if not rp or not _is_video(filename or rp):
         return False
-    if cached_cloud_frame(rp):
+    if cached_cloud_frame(rp) and not force:
         return False
     key = cloud_frame_key(rp)
     if key in _cloud_inflight:
         return True
     failed_at = _cloud_failed.get(key)
-    if failed_at is not None and (time.monotonic() - failed_at) < _CLOUD_FAIL_COOLDOWN:
+    if not force and failed_at is not None and (time.monotonic() - failed_at) < _CLOUD_FAIL_COOLDOWN:
         return False
     if len(_cloud_inflight) >= _CLOUD_QUEUE_MAX:
         return False
     try:
         task = asyncio.get_running_loop().create_task(
-            _run_cloud_frame(rp, local_path))
+            _run_cloud_frame(rp, local_path, force))
     except RuntimeError:
         return False
     _cloud_inflight[key] = task
@@ -507,7 +509,8 @@ def schedule_cloud_frame(remote_path: str, filename: str = "",
 
 async def cloud_frame_thumb(remote_path: str, filename: str = "",
                             local_path: str = "",
-                            wait_timeout: float = 25.0) -> Optional[bytes]:
+                            wait_timeout: float = 25.0,
+                            force: bool = False) -> Optional[bytes]:
     """云端补帧图字节：缓存命中直出；未命中入队并等一小会儿
     （只等这张 <img> 请求，不阻塞页面），超时返回 None 退占位，
     后台继续抽，下次打开命中缓存。"""
@@ -515,9 +518,9 @@ async def cloud_frame_thumb(remote_path: str, filename: str = "",
     if not rp or not _is_video(filename or rp):
         return None
     hit = cached_cloud_frame(rp)
-    if hit:
+    if hit and not force:
         return hit
-    if not schedule_cloud_frame(rp, filename, local_path):
+    if not schedule_cloud_frame(rp, filename, local_path, force=force):
         return cached_cloud_frame(rp)
     task = _cloud_inflight.get(cloud_frame_key(rp))
     if task is None:
@@ -527,6 +530,86 @@ async def cloud_frame_thumb(remote_path: str, filename: str = "",
                                       timeout=max(0.1, wait_timeout))
     except Exception:
         return cached_cloud_frame(rp)
+
+
+
+# ---------------- 云端批量抽帧补图（页面选择模式） ----------------
+_cloud_batches: Dict[str, Dict[str, Any]] = {}
+_CLOUD_BATCH_MAX_ITEMS = 300
+
+
+def start_cloud_frame_batch(items: List[Dict[str, str]],
+                            force: bool = False) -> Dict[str, Any]:
+    """启动批量补图：items=[{path,filename,local_path}]，路径已由路由层
+    按归档台账校验。2 个 worker 并行（与 _CLOUD_SEM 一致），逐项记状态
+    供前端轮询进度；已缓存且不强制的直接记 done(cached)。"""
+    seen = set()
+    rows = []
+    for it in items[:_CLOUD_BATCH_MAX_ITEMS]:
+        rp = str(it.get("path") or "").strip()
+        if not rp or rp in seen:
+            continue
+        seen.add(rp)
+        rows.append({"path": rp, "filename": str(it.get("filename") or ""),
+                     "local_path": str(it.get("local_path") or ""),
+                     "state": "pending", "cached": False})
+    batch_id = uuid.uuid4().hex[:12]
+    batch = {"id": batch_id, "force": bool(force), "items": rows,
+             "created": time.time(), "finished": False}
+    _cloud_batches[batch_id] = batch
+    # 只保留最近 20 个批次状态，防内存无限涨
+    while len(_cloud_batches) > 20:
+        _cloud_batches.pop(next(iter(_cloud_batches)), None)
+
+    async def _worker(queue: "asyncio.Queue[Dict[str, Any]]") -> None:
+        while True:
+            try:
+                row = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            row["state"] = "running"
+            try:
+                if not force and cached_cloud_frame(row["path"]):
+                    row["state"] = "done"
+                    row["cached"] = True
+                    continue
+                data = await cloud_frame_thumb(
+                    row["path"], row["filename"], row["local_path"],
+                    wait_timeout=90.0, force=force)
+                row["state"] = "done" if data else "failed"
+            except Exception:
+                row["state"] = "failed"
+            finally:
+                queue.task_done()
+
+    async def _run_batch() -> None:
+        queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue()
+        for row in rows:
+            queue.put_nowait(row)
+        await asyncio.gather(_worker(queue), _worker(queue))
+        batch["finished"] = True
+
+    if rows:
+        asyncio.get_running_loop().create_task(_run_batch())
+    else:
+        batch["finished"] = True
+    return cloud_frame_batch_status(batch_id) or {"id": batch_id, "total": 0}
+
+
+def cloud_frame_batch_status(batch_id: str) -> Optional[Dict[str, Any]]:
+    batch = _cloud_batches.get(str(batch_id or ""))
+    if batch is None:
+        return None
+    items = batch["items"]
+    done = sum(1 for r in items if r["state"] == "done")
+    failed = sum(1 for r in items if r["state"] == "failed")
+    running = sum(1 for r in items if r["state"] == "running")
+    return {"id": batch["id"], "force": batch["force"],
+            "total": len(items), "done": done, "failed": failed,
+            "running": running, "pending": len(items) - done - failed - running,
+            "finished": bool(batch["finished"]),
+            "items": [{"path": r["path"], "state": r["state"],
+                       "cached": r["cached"]} for r in items]}
 
 
 async def preextract_for_archive(uid: str, local_path: str,

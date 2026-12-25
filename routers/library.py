@@ -165,13 +165,36 @@ def _attach_cloud_frame_thumb(rows: List[Dict[str, Any]]) -> None:
         if not rp or rp == "—" or row.get("status") == "missing":
             continue
         row["_frame_thumb_url"] = "/library/cloud/frame-thumb?path=" + _url_quote(rp, safe="")
-        if not row.get("ol_thumb") and not row.get("thumb_uid") and not row.get("thumb"):
+        row["_has_thumb"] = bool(row.get("ol_thumb") or row.get("thumb_uid")
+                                 or row.get("thumb"))
+        row["_frame_selectable"] = _is_video(str(row.get("filename") or rp))
+        if not row["_has_thumb"]:
             try:
                 schedule_cloud_frame(rp, str(row.get("filename") or ""),
                                      str(row.get("localPath") or ""))
             except Exception:
                 pass
 
+
+
+def _cloud_frame_source(path: str):
+    """抽帧路径校验：台账 remote_path，或归档扫描根目录内的台账外文件。
+
+    返回 (filename, local_path)；不允许返回 None。防任意云端路径抽帧。
+    """
+    want = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    if want == "/" or ".." in want.split("/"):
+        return None
+    for j in list(_ARCHIVE_JOBS.values()):
+        if j.get("state") == "done" and str(j.get("remote_path") or "") == want:
+            return str(j.get("filename") or ""), str(j.get("local_path") or "")
+    ledger_rows = [{"remote_dir": str(j.get("remote_dir") or "")}
+                   for j in _ARCHIVE_JOBS.values() if j.get("state") == "done"]
+    for root in _archive_mod._cloud_scan_roots(ledger_rows):
+        root = root.rstrip("/")
+        if want == root or want.startswith(root + "/"):
+            return posixpath.basename(want), ""
+    return None
 
 @router.get("/library/cloud/frame-thumb")
 async def library_cloud_frame_thumb(path: str = ""):
@@ -180,22 +203,52 @@ async def library_cloud_frame_thumb(path: str = ""):
     path 只接受归档台账里真实存在的 remote_path（防任意云端路径抽帧）；
     抽不到/冷却中返回 404，前端降级扩展名占位。
     """
-    want = str(path or "").strip()
-    job = None
-    if want:
-        for j in list(_ARCHIVE_JOBS.values()):
-            if j.get("state") == "done" and str(j.get("remote_path") or "") == want:
-                job = j
-                break
-    if job is None:
+    want = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    src = _cloud_frame_source(want)
+    if src is None:
         return Response(status_code=404)
-    data = await cloud_frame_thumb(want, str(job.get("filename") or ""),
-                                   str(job.get("local_path") or ""))
+    data = await cloud_frame_thumb(want, src[0], src[1])
     if not data:
         return Response(status_code=404)
     return Response(content=data, media_type="image/jpeg",
                     headers={"Cache-Control": "private, max-age=86400"})
 
+
+
+@router.post("/library/cloud/frame-thumb/batch")
+async def library_cloud_frame_batch(request: Request):
+    """批量抽帧补图：paths 只接受台账或归档目录内路径（防任意路径），
+    非视频/失效/台账外路径计入 rejected 不入队。force=已有缓存也重抽。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    paths = body.get("paths") if isinstance(body, dict) else None
+    if not isinstance(paths, list) or not paths:
+        return JSONResponse({"ok": False, "message": "未选择视频"}, status_code=400)
+    force = bool(body.get("force"))
+    items, rejected = [], 0
+    for raw in paths[:300]:
+        rp = posixpath.normpath("/" + str(raw or "").strip().lstrip("/"))
+        src = _cloud_frame_source(rp)
+        if src is None or not _is_video(src[0] or rp):
+            rejected += 1
+            continue
+        items.append({"path": rp, "filename": src[0], "local_path": src[1]})
+    if not items:
+        return JSONResponse({"ok": False, "message": "所选文件均不可抽帧",
+                             "rejected": rejected}, status_code=400)
+    status = start_cloud_frame_batch(items, force=force)
+    return JSONResponse({"ok": True, "rejected": rejected, **status})
+
+
+@router.get("/library/cloud/frame-thumb/batch/{batch_id}")
+async def library_cloud_frame_batch_status(batch_id: str):
+    status = cloud_frame_batch_status(batch_id)
+    if status is None:
+        return JSONResponse({"ok": False, "message": "批次不存在或已过期"},
+                            status_code=404)
+    return JSONResponse({"ok": True, **status})
 
 @router.get("/library/cloud", response_class=HTMLResponse)
 async def library_cloud(request: Request):

@@ -5,8 +5,23 @@
              data-cloud-file
              data-filename="{{ f.filename }}" data-drive="{{ f.drive }}"
              data-status="{{ f.status }}" data-remotedir="{{ f.remote_dir or '' }}"
+             data-cloud-path="{{ f.cloud_path }}"
+             data-frame-url="{{ f._frame_thumb_url or '' }}"
+             data-has-thumb="{{ '1' if f._has_thumb else '0' }}"
+             data-frame-selectable="{{ '1' if f._frame_selectable else '0' }}"
+             :class="{'frame-selected': frameSelectMode && frameSelected[$el.dataset.cloudPath]}"
              x-show="matches($el)">
           <div class="t-img">
+            {% if f._frame_selectable %}
+            <label class="frame-check" x-show="frameSelectMode" x-cloak
+                   title="选择抽帧补图" @click.stop>
+              <input type="checkbox" data-frame-check
+                     data-cloud-path="{{ f.cloud_path }}"
+                     :checked="!!frameSelected[$el.dataset.cloudPath]"
+                     @change="toggleFrameSelect($el.dataset.cloudPath, $event.target.checked)">
+              <span>补图</span>
+            </label>
+            {% endif %}
             {% if f.ol_thumb %}
             {% set _fb = ("/preview/" ~ f.telegramId ~ "/" ~ f.thumb_uid ~ "?chat=" ~ f.chatId ~ "&msg=" ~ f.messageId ~ ("&heal=1" if f.thumb_heal else "")) if (f.thumb_uid and f.telegramId) else "" %}
             {# 首选：TG /preview（经 bridge 代理）。网盘原生 thumb 的签名可能已过期
