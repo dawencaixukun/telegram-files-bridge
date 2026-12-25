@@ -402,7 +402,7 @@
      data-local-file-count="{{ files|length }}">
   <div class="card-head u-jcsb local-storage-head">
     <h2 class="card-title">本地存储分布</h2>
-    <span class="pill pending" id="localAutoCleanPill"><span class="p-dot"></span><span id="localAutoCleanText">读取中…</span></span>
+    <a class="pill pending" id="localAutoCleanPill" href="/settings#downloads" style="text-decoration:none;"><span class="p-dot"></span><span id="localAutoCleanText">读取中…</span></a>
   </div>
   <div class="local-storage-figure">
     <span class="local-storage-used tnum" id="localStorageUsed">—</span>
@@ -580,13 +580,23 @@
     Promise.all([wmReq, derReq]).then(function (res) {
       var wm = res[0], der = res[1];
       if (wm && wm.ok) {
+        /* 这里对应的真实开关是设置页的「自动熔断」(diskAutoClean)：
+           只在整盘占用达到高水位时应急清理已归档本地文件并暂停归档，
+           不是定时清缓存。文案按真实触发条件写，避免和「缓存列表 0 个」看起来矛盾。 */
         var auto = !!wm.autoClean;
+        var hiPct = Math.round(Number(wm.highWatermarkPercent) || 85);
+        var loPct = Math.round(Number(wm.lowWatermarkPercent) || 75);
+        var curPct = Number(wm.usagePercent);
+        var curTip = isFinite(curPct) && curPct > 0 ? ('；当前整盘占用 ' + curPct + '%') : '';
         if (pill) pill.className = 'pill ' + (auto ? 'archived' : 'upload');
-        if (pillText) pillText.textContent = auto ? '自动清理已开启' : '自动清理已关闭';
-        if (pill) pill.title = '来自 /api/disk/watermark/status（autoClean=' + (auto ? 'true' : 'false') + '）';
+        if (pillText) pillText.textContent = auto ? ('自动熔断已开启 · ≥' + hiPct + '% 清理') : '自动熔断已关闭';
+        if (pill) pill.title = auto
+          ? ('整盘占用达到 ' + hiPct + '% 时自动清理已归档的本地文件并暂停归档，回落到 ' + loPct + '% 以下恢复' + curTip + '。点击去设置修改')
+          : ('自动熔断已关闭：磁盘占用超过 ' + hiPct + '% 时不会自动清理本地文件' + curTip + '。点击去设置开启');
       } else {
         if (pill) pill.className = 'pill pending';
-        if (pillText) pillText.textContent = '清理状态未知';
+        if (pillText) pillText.textContent = '水位保护状态未知';
+        if (pill) pill.title = '读取 /api/disk/watermark/status 失败，点击去设置查看';
       }
       if (metaEl && der && der.ok) {
         var si = der.storageIndex || {};
@@ -620,7 +630,7 @@
             if (usedEl) usedEl.textContent = fmtBytes(used);
             if (totalEl) totalEl.textContent = '/ ' + fmtBytes(fsTotal);
             if (subEl) {
-              var parts = ['总容量 ' + fmtBytes(fsTotal), '已用 ' + fmtBytes(used), '可用 ' + fmtBytes(free)];
+              var parts = ['整盘总容量 ' + fmtBytes(fsTotal), '已用 ' + fmtBytes(used), '可用 ' + fmtBytes(free)];
               if (appRoot && appTotal > 0) parts.push('应用目录 ' + fmtBytes(appTotal));
               subEl.textContent = parts.join(' · ');
             }
@@ -631,7 +641,7 @@
             var usedBytes = totalBytes - freeBytes;
             if (usedEl) usedEl.textContent = fmtBytes(usedBytes);
             if (totalEl) totalEl.textContent = '/ ' + fmtBytes(totalBytes);
-            if (subEl) subEl.textContent = '总容量 ' + fmtBytes(totalBytes) + ' · 已用 ' + fmtBytes(usedBytes) + ' · 可用 ' + fmtBytes(freeBytes) + '（按水位接口估算）';
+            if (subEl) subEl.textContent = '整盘总容量 ' + fmtBytes(totalBytes) + ' · 已用 ' + fmtBytes(usedBytes) + ' · 可用 ' + fmtBytes(freeBytes) + '（按水位接口估算）';
           } else {
             markUnavailable();
           }
