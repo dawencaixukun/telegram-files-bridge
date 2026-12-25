@@ -1102,12 +1102,27 @@ def _archive_active_of(unique_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _archive_job_pick_key(j: Dict[str, Any]):
+    """同一文件多条归档任务时选哪条代表当前状态。
+
+    不能只取 created_at 最新：实测有文件先归档成功(done)，之后又被重复提交
+    了一条归档任务并取消(cancelled)，最新一条是 cancelled，于是任务列表
+    永远显示「待处理」，而文件其实早已在云端。规则：进行中(queued/
+    uploading)优先（正在重新归档），其次 done（已在云端是既成事实，后续
+    取消/失败的重复任务不推翻它），最后才看 cancelled/failed。同档内取
+    created_at 最新。
+    """
+    state = str(j.get("state") or "")
+    rank = 2 if state in ("queued", "uploading") else (1 if state == "done" else 0)
+    return (rank, j.get("created_at") or 0)
+
+
 def _archive_latest_raw_of(unique_id: str) -> Optional[Dict[str, Any]]:
-    """某文件最新一条归档任务的原始 job。"""
+    """某文件代表当前状态的归档任务原始 job（选取规则见 _archive_job_pick_key）。"""
     latest = None
     for j in _ARCHIVE_JOBS.values():
         if str(j.get("unique_id") or "") == str(unique_id):
-            if latest is None or (j.get("created_at") or 0) > (latest.get("created_at") or 0):
+            if latest is None or _archive_job_pick_key(j) > _archive_job_pick_key(latest):
                 latest = j
     return latest
 
@@ -1129,7 +1144,8 @@ class _ArchiveIndex:
     """一次性归档索引：一次遍历建立，供同一批渲染复用。
 
     语义与逐个全表扫描严格等价：
-    - latest_of(uid)：扫描语义「unique_id 相同且 created_at 最大」→ 直接映射到最新那条。
+    - latest_of(uid)：与慢路径同一选取规则（_archive_job_pick_key：进行中 >
+      done > cancelled/failed，同档取 created_at 最大）。
     - registry_lookup(uid, fn, sz)：反向扫描语义「谁先命中就返回谁」→
       为 uid 命中与文件名命中分别记录其在反序中的位置，取位置更早者。
     """
@@ -1142,7 +1158,7 @@ class _ArchiveIndex:
             # 与慢路径 str(j.get("unique_id") or "") 完全一致（含空串键）
             uid = str(j.get("unique_id") or "")
             cur = by_uid.get(uid)
-            if cur is None or (j.get("created_at") or 0) > (cur.get("created_at") or 0):
+            if cur is None or _archive_job_pick_key(j) > _archive_job_pick_key(cur):
                 by_uid[uid] = j
         self.by_uid = by_uid
 

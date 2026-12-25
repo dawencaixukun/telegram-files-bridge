@@ -31,6 +31,7 @@ htmlcov/
 /tests/*
 !/tests/test_multi_backend.py
 !/tests/test_state_io.py
+!/tests/test_archive_job_pick.py
 
 # Kurigram PoC / 后端 session 产物（等同账号凭据，绝不入库）
 *.session
