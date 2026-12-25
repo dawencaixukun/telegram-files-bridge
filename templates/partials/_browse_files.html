@@ -34,7 +34,15 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
     <span class="t-ext">{{ f.ext }}</span>
     {% endif %}
-    {% if f.dur_str %}<span class="dur-badge tnum">{{ f.dur_str }}</span>{% endif %}
+    <span class="vc-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-file"/></svg>{{ f.ext }}{% if f.res_label %} · {{ f.res_label }}{% endif %}</span>
+    {% if f.dur_str %}<span class="vc-dur tnum">{{ f.dur_str }}</span>{% endif %}
+    {% if f.is_archived and f.cloud_path %}
+    <button type="button" class="vc-play" title="播放" aria-label="播放 {{ f.name }}"
+            onclick="event.stopPropagation(); var c=this.closest('.browse-card'); window.__playCloudVideo(c.dataset.cloudPath, c.dataset.name)">
+      <svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+    </button>
+    <span class="vc-preview-label">视频预览</span>
+    {% endif %}
     <label class="card-check" title="选择" onclick="event.stopPropagation()">
       <input type="checkbox" class="check browse-check" {% if (f.dl == 'completed' or f.is_downloaded) or f.is_archived %}disabled{% endif %}
              aria-label="选择 {{ f.name }}">
@@ -60,10 +68,10 @@
   </div>
   <div class="t-body">
     <div class="t-name" title="{{ f.name }}">{{ f.name }}</div>
-    <div class="t-meta">
-      <span class="badge">{{ f.type_label }}</span>
-      <span class="tnum">{{ f.size_str }}</span> ·
-      <span class="tnum">{{ f.date_str }}</span>
+    <div class="vc-chips">
+      <span class="vc-chip">{{ f.type_label }}</span>
+      {% if f.size_str %}<span class="vc-chip tnum">{{ f.size_str }}</span>{% endif %}
+      {% if f.date_str %}<span class="vc-chip tnum">{{ f.date_str }}</span>{% endif %}
     </div>
     <div class="t-foot">
       {# 底部操作区（已归档）：只保留 OpenList 按钮。

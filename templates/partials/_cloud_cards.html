@@ -67,12 +67,29 @@
             {% endif %}
             {# 取回中状态胶囊（轮询 JS 控制显隐，与旧表格共用同一 data-ret-pill 契约） #}
             <span class="pill pending" style="display:none;" data-ret-pill data-cloud-path="{{ f.cloud_path }}"><span class="p-dot"></span>取回中</span>
+            {% if f._ext_label %}<span class="vc-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-file"/></svg>{{ f._ext_label }}{% if f._res_label %} · {{ f._res_label }}{% endif %}</span>{% endif %}
+            {% if f._dur_label %}<span class="vc-dur tnum">{{ f._dur_label }}</span>{% endif %}
+            {% if f._frame_selectable and f.status != 'missing' %}
+            <button type="button" class="vc-play" title="播放" aria-label="播放 {{ f.filename }}"
+                    onclick="event.stopPropagation(); var c=this.closest('[data-cloud-file]'); window.__playCloudVideo(c.dataset.cloudPath, c.dataset.filename)">
+              <svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            </button>
+            <span class="vc-preview-label">视频预览</span>
+            {% endif %}
           </div>
           <div class="t-body">
-            <div class="t-name cloud-detail-open" title="{{ f.filename }}" onclick="window.__openCloudDetail(this, event)">{{ f.filename }}</div>
-            <div class="t-meta">
-              <span class="tnum">{{ f.size }}</span> ·
-              <span class="tnum">{{ f.archived_time }}</span>
+            <div class="vc-title-row">
+              <div class="t-name cloud-detail-open" title="{{ f.filename }}" onclick="window.__openCloudDetail(this, event)">{{ f.filename }}</div>
+              {% if f._frame_selectable %}
+              <button type="button" class="vc-detail-link" data-cloud-detail-btn
+                      data-cloud-path="{{ f.cloud_path }}" data-filename="{{ f.filename }}"
+                      title="查看详情（抽帧选封面）" onclick="window.__openCloudDetail(this, event)">详细</button>
+              {% endif %}
+            </div>
+            <div class="vc-chips">
+              {% if f.size %}<span class="vc-chip tnum">{{ f.size }}</span>{% endif %}
+              {% if f.archived_time %}<span class="vc-chip tnum">{{ f.archived_time }}</span>{% endif %}
+              {% if f._dir_label %}<span class="vc-chip" title="{{ f.cloud_dir }}">{{ f._dir_label }}</span>{% endif %}
             </div>
 
             {# 跨网盘实时传输进度条 #}
@@ -86,7 +103,7 @@
               </div>
             </div>
 
-            <div class="t-foot cloud-actions-cell">
+            <div class="vc-primary cloud-actions-cell">
               {% if f.openlist_url or (f.cloud_path and f.cloud_path != '—') %}
               <!-- OpenList + 取回 合并为一个紧贴的胶囊按钮组（.pill-btns）：
                    左段只圆左端、右段只圆右端，中间一条细分隔线，整体是一个胶囊。
@@ -142,19 +159,10 @@
               </span>
               {% endif %}
 
-              <!-- 2.4 详细：打开详情弹窗，抽帧选封面在详情里 -->
-              {% if f._frame_selectable %}
-              <button type="button" class="btn sm"
-                      data-cloud-detail-btn
-                      data-cloud-path="{{ f.cloud_path }}"
-                      data-filename="{{ f.filename }}"
-                      title="查看详情（抽帧选封面）"
-                      aria-label="详细 {{ f.filename }}"
-                      onclick="window.__openCloudDetail(this, event)">详细</button>
-              {% endif %}
-
+              </div>
+            <div class="vc-secondary">
               <!-- 2.5 云端改名（同步 OpenList） -->
-              <button type="button" class="icon-btn xs"
+              <button type="button" class="icon-btn"
                       data-cloud-rename-btn
                       data-cloud-path="{{ f.cloud_path }}"
                       data-job-id="{{ f.id }}"
@@ -162,11 +170,11 @@
                       {% if f.status == 'missing' %}disabled title="文件在云端已不存在，无法改名"{% else %}title="重命名（云端与记录同步修改）"{% endif %}
                       aria-label="重命名 {{ f.filename }}"
                       onclick="window.__renameCloudFile(this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span>编辑</span>
               </button>
 
               <!-- 2.6 云端复制 -->
-              <button type="button" class="icon-btn xs"
+              <button type="button" class="icon-btn"
                       data-cloud-copy-btn
                       data-cloud-path="{{ f.cloud_path }}"
                       data-job-id="{{ f.id }}"
@@ -176,11 +184,11 @@
                       {% if f.status == 'missing' %}disabled title="文件在云端已不存在，无法复制"{% else %}title="复制到其他网盘/目录"{% endif %}
                       aria-label="复制 {{ f.filename }}"
                       onclick="window.__copyCloudFile(this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>复制</span>
               </button>
 
               <!-- 2.7 云端移动 -->
-              <button type="button" class="icon-btn xs"
+              <button type="button" class="icon-btn"
                       data-cloud-move-btn
                       data-cloud-path="{{ f.cloud_path }}"
                       data-job-id="{{ f.id }}"
@@ -190,11 +198,11 @@
                       {% if f.status == 'missing' %}disabled title="文件在云端已不存在，无法移动"{% else %}title="移动到其他网盘/目录"{% endif %}
                       aria-label="移动 {{ f.filename }}"
                       onclick="window.__moveCloudFile(this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg><span>移动</span>
               </button>
 
               <!-- 3. 云端删除 -->
-              <button type="button" class="icon-btn xs danger"
+              <button type="button" class="icon-btn vc-danger"
                       data-cloud-delete-btn
                       data-cloud-path="{{ f.cloud_path }}"
                       data-job-id="{{ f.id }}"
@@ -202,7 +210,7 @@
                       title="从云端永久删除文件并清理本地日志记录"
                       aria-label="从云端删除 {{ f.filename }}"
                       onclick="window.__deleteCloudFile(this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><span>删除</span>
               </button>
             </div>
           </div>

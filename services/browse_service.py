@@ -929,7 +929,12 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         dur = extra.get("duration")
         dur_str = ""
         if isinstance(dur, int) and dur > 0:
-            dur_str = f"{dur // 3600}:{dur % 3600 // 60:02d}:{dur % 60:02d}"
+            dur_str = (f"{dur // 3600}:{dur % 3600 // 60:02d}:{dur % 60:02d}"
+                       if dur >= 3600 else f"{dur // 60:02d}:{dur % 60:02d}")
+        _w, _h = int(extra.get("width") or 0), int(extra.get("height") or 0)
+        _short = min(_w, _h) if (_w and _h) else 0
+        res_label = (f"{_short}P" if _short in (240, 360, 480, 540, 720, 1080, 1440, 2160)
+                     else (f"{_w}×{_h}" if _w and _h else ""))
         name = _human_name(rec)
         ext = name.rsplit(".", 1)[-1][:4] if "." in name else "file"
         uid_str = str(rec.get("uniqueId") or "")
@@ -973,6 +978,7 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "dl": str(rec.get("downloadStatus") or "idle"),
             "tr": str(rec.get("transferStatus") or "idle"),
             "dur_str": dur_str,
+            "res_label": res_label,
             "is_archived": is_archived,
             "is_archiving": is_archiving,
             "cloud_path": cloud_path,
