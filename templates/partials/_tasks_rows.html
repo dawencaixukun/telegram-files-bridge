@@ -16,7 +16,7 @@
 {% set _total = tasks_total | default(tasks | length) %}
 {% set _next = _off + (tasks | length) %}
 {% for t in tasks %}
-          <tr class="clickable-row" data-task-id="{{ t.id }}" data-unique-id="{{ t._unique_id or '' }}"
+          <tr class="clickable-row" data-task-id="{{ t.id }}" data-unique-id="{{ t._unique_id or '' }}" data-status="{{ t.status }}"
               data-meta-json='{{ {"displayId": t.id, "uniqueId": t._unique_id, "telegramId": t._telegram_id} | tojson }}'
               onclick="window.__toggleTask(this)">
             <td onclick="event.stopPropagation()"><input type="checkbox" class="check task-check" aria-label="选择任务 {{ t.id }}"></td>

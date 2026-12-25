@@ -666,7 +666,7 @@ async def _openlist_tree_build(token: str, root: str,
     因为没爬完），这样「文件就在第一层子目录里」的常见情形只需 1~2 次列目录。
     """
     root = _tree_norm_root(root)
-    idx: Dict[str, Any] = {"root": root, "by_name": {}, "by_size": {}, "files": {},
+    idx: Dict[str, Any] = {"root": root, "by_name": {}, "by_size": {}, "files": {}, "files_meta": {},
                            "dirs": 0, "ok": True, "complete": False, "ts": time.monotonic()}
     if not token:
         try:
@@ -733,6 +733,11 @@ async def _openlist_tree_build(token: str, root: str,
                 if size > 0:
                     idx["by_size"].setdefault(size, []).append(full)
                 idx["files"][full] = size
+                idx["files_meta"][full] = {
+                    "size": size,
+                    "thumb": str(c.get("thumb") or ""),
+                    "modified": str(c.get("modified") or c.get("updated_at") or ""),
+                }
                 if want and name in want:
                     found.add(name)
         if want and want.issubset(found):
@@ -783,7 +788,7 @@ async def _openlist_tree_refresh(root: str, wanted: Optional[set] = None) -> Dic
             _openlist_tree_build(token, root, wanted), timeout=_OPENLIST_TREE_TIMEOUT)
     except Exception as e:  # noqa: BLE001
         log.debug("递归索引构建失败(%s): %s", root, e)
-        idx = {"root": root, "by_name": {}, "by_size": {}, "files": {},
+        idx = {"root": root, "by_name": {}, "by_size": {}, "files": {}, "files_meta": {},
                "dirs": 0, "ok": False, "complete": False, "ts": time.monotonic()}
     _OPENLIST_TREE[root] = idx
     _OPENLIST_TREE_INFLIGHT.pop(root, None)

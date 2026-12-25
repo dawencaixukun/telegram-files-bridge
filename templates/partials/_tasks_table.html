@@ -82,90 +82,147 @@
   });
 </script>
 <script>
-  // 任务表格自动刷新（历史缺陷：下载速率/进度只在手动刷新整页时更新）。
-  // 策略：仅当本轮渲染存在进行中任务（data-refresh="1"）时启用 5s 轮询，
-  // 队列空闲自动停表，避免空转打后端。
-  // swap 前记录展开行与勾选项，swap 后恢复——否则每 5 秒用户的展开/勾选被重置。
+  // 任务表格无感刷新：2s 拉 rows_only 行片段做行级 diff——
+  // 未变化的行完全不碰（不闪烁、不跳滚动、勾选/展开天然保留），
+  // 下载中的行只原地改进度条宽度（CSS transition 平滑过渡）与速率文字，
+  // 状态变化的行才换单元格内容，新任务插入、消失任务移除。
+  // 旧实现每 5s outerHTML 整表替换，像手动刷新且进度条动画每轮被重建打断。
   (function () {
-    var box = document.getElementById('tasksTable');
-    if (!box) return;
     var TIMER_KEY = '__tasksPollTimer';
+    var ACTIVE = ['download', 'upload', 'verify', 'pending', 'waiting_disk', 'waiting_throttle'];
+    var busy = false;
 
-    function captureState() {
-      var open = [], checked = [];
-      document.querySelectorAll('tr[id^="task-"]').forEach(function (r) {
-        if (r.style.display !== 'none') open.push(r.id);
-      });
-      document.querySelectorAll('.task-check:checked').forEach(function (c) {
-        var row = c.closest('tr[data-task-id]');
-        if (row) checked.push(row.getAttribute('data-task-id'));
-      });
-      return { open: open, checked: checked };
+    function stop() {
+      if (window[TIMER_KEY]) { clearTimeout(window[TIMER_KEY]); window[TIMER_KEY] = null; }
     }
-
-    function restoreState(st) {
-      (st.open || []).forEach(function (id) {
-        var r = document.getElementById(id);
-        if (r) r.style.display = '';
-      });
-      (st.checked || []).forEach(function (tid) {
-        var row = document.querySelector('tr[data-task-id="' + tid + '"]');
-        var cb = row && row.querySelector('.task-check');
-        if (cb) cb.checked = true;
-      });
+    function schedule() {
+      stop();
+      window[TIMER_KEY] = setTimeout(tick, 2000);
     }
-
-    function pollOnce() {
-      // 筛选表单走 htmx hx-get，不会写地址栏；轮询必须手动带上当前筛选值，
-      // 否则自动刷新一轮就把用户选的「状态/来源/日期」过滤清掉了。
+    function hasActive(root) {
+      var rows = root.querySelectorAll('tr[data-task-id][data-status]');
+      for (var i = 0; i < rows.length; i++) {
+        if (ACTIVE.indexOf(rows[i].getAttribute('data-status')) >= 0) return true;
+      }
+      return false;
+    }
+    function syncRow(oldRow, newRow) {
+      var oldBar = oldRow.querySelector('.progress > span');
+      var newBar = newRow.querySelector('.progress > span');
+      if (oldBar && newBar &&
+          oldRow.getAttribute('data-status') === newRow.getAttribute('data-status')) {
+        // 进度快路径：只动宽度与 meta 文字，节点不重建，transition 生效
+        oldBar.style.width = newBar.style.width;
+        var om = oldRow.querySelector('.progress-meta');
+        var nm = newRow.querySelector('.progress-meta');
+        if (om && nm && om.innerHTML !== nm.innerHTML) om.innerHTML = nm.innerHTML;
+        return;
+      }
+      if (oldRow.innerHTML === newRow.innerHTML) return;
+      var cb = oldRow.querySelector('.task-check');
+      var checked = cb ? cb.checked : false;
+      oldRow.innerHTML = newRow.innerHTML;
+      oldRow.setAttribute('data-status', newRow.getAttribute('data-status') || '');
+      var ncb = oldRow.querySelector('.task-check');
+      if (ncb) ncb.checked = checked;
+    }
+    function applyRows(html) {
+      var box = document.getElementById('tasksTable');
+      if (!box) return false;
+      var tbody = box.querySelector('tbody');
+      if (!tbody) return false;
+      var tpl = document.createElement('template');
+      tpl.innerHTML = '<table><tbody>' + html + '</tbody></table>';
+      var src = tpl.content.querySelector('tbody');
+      if (!src) return false;
+      var existing = {};
+      tbody.querySelectorAll('tr[data-task-id]').forEach(function (r) {
+        existing[r.getAttribute('data-task-id')] = r;
+      });
+      var seen = {}, cursor = null;
+      src.querySelectorAll('tr[data-task-id]').forEach(function (nr) {
+        var id = nr.getAttribute('data-task-id');
+        seen[id] = 1;
+        var detail = src.querySelector('tr[id="task-' + id + '"]');
+        var old = existing[id];
+        if (old) {
+          syncRow(old, nr);
+          var od = document.getElementById('task-' + id);
+          if (od && detail && od.innerHTML !== detail.innerHTML) {
+            var disp = od.style.display;
+            od.innerHTML = detail.innerHTML;
+            od.style.display = disp;
+          }
+          cursor = od || old;
+        } else {
+          var clone = document.importNode(nr, true);
+          var anchor = cursor ? cursor.nextSibling : tbody.firstChild;
+          tbody.insertBefore(clone, anchor);
+          cursor = clone;
+          if (detail) {
+            var dc = document.importNode(detail, true);
+            tbody.insertBefore(dc, cursor.nextSibling);
+            cursor = dc;
+          }
+        }
+      });
+      Object.keys(existing).forEach(function (id) {
+        if (!seen[id]) {
+          var d = document.getElementById('task-' + id);
+          if (d) d.remove();
+          existing[id].remove();
+        }
+      });
+      // 加载更多/末尾行：内容变了才换
+      var oldMore = tbody.querySelector('.tasks-more-row, .tasks-end-row');
+      var newMore = src.querySelector('.tasks-more-row, .tasks-end-row');
+      if (oldMore && newMore && oldMore.outerHTML !== newMore.outerHTML) {
+        oldMore.replaceWith(document.importNode(newMore, true));
+        if (window.htmx) htmx.process(tbody);
+      } else if (!oldMore && newMore) {
+        tbody.appendChild(document.importNode(newMore, true));
+        if (window.htmx) htmx.process(tbody);
+      } else if (oldMore && !newMore) {
+        oldMore.remove();
+      }
+      if (window.__syncTaskMeta) window.__syncTaskMeta(tbody);
+      return hasActive(src);
+    }
+    function tick() {
+      var box = document.getElementById('tasksTable');
+      if (!box) { stop(); return; }
+      if (document.hidden || busy) { schedule(); return; }
       var params = new URLSearchParams();
       var form = document.querySelector('form[hx-get="/partials/tasks"]');
       if (form) {
         form.querySelectorAll('input[name], select[name]').forEach(function (el) {
-          if (!el.name) return;
-          if (el.type === 'checkbox' && !el.checked) return;
-          if (el.value) params.set(el.name, el.value);
+          if (el.name && el.value) params.set(el.name, el.value);
         });
       }
-      // 已渲染多少条就重渲染多少条：自动刷新不把「加载更多」出来的页收回去
-      var loaded = document.querySelectorAll('tbody tr[data-task-id]').length;
+      var loaded = box.querySelectorAll('tbody tr[data-task-id]').length;
       params.set('limit', String(Math.max(50, loaded)));
-      var qs = params.toString();
-      var url = '/partials/tasks' + (qs ? '?' + qs : '');
-      var st = captureState();
-      if (window.htmx) {
-        htmx.ajax('GET', url, { target: '#tasksTable', swap: 'outerHTML' })
-          .then(function () { restoreState(st); });
-      }
+      params.set('rows_only', '1');
+      params.set('refresh', '1');  // 绕过 8s 任务缓存，进度不滞后跳变
+      busy = true;
+      fetch('/partials/tasks?' + params.toString(), { headers: { 'HX-Request': 'true' } })
+        .then(function (r) { return r.ok ? r.text() : null; })
+        .then(function (html) {
+          busy = false;
+          if (html === null) { schedule(); return; }
+          if (applyRows(html)) schedule(); else stop();
+        })
+        .catch(function () { busy = false; schedule(); });
     }
-
-    function schedule() {
-      if (window[TIMER_KEY]) clearTimeout(window[TIMER_KEY]);
-      window[TIMER_KEY] = setTimeout(function () {
-        pollOnce();
-        // swap 完成后新容器重新评估是否继续轮询
-        schedule();
-      }, 5000);
+    if (!window.__tasksPollInit) {
+      window.__tasksPollInit = true;
+      // 筛选变更整表 swap 后：新表有活跃任务则重启轮询
+      document.body.addEventListener('htmx:afterSwap', function () {
+        var nb = document.getElementById('tasksTable');
+        if (nb && nb.getAttribute('data-refresh') === '1') schedule();
+      });
+      if (window.__pageOnLeave) window.__pageOnLeave(stop);
     }
-
-    // 启动入口：本容器声明有活跃任务才开表
-    if (box.getAttribute('data-refresh') === '1') {
-      schedule();
-    }
-    // htmx 局部刷新换了新容器：按新容器标记重置定时器（活跃→继续，空闲→停）
-    document.body.addEventListener('htmx:afterSwap', function (evt) {
-      var nb = document.getElementById('tasksTable');
-      if (!nb) return;
-      if (nb.getAttribute('data-refresh') === '1') {
-        schedule();
-      } else if (window[TIMER_KEY]) {
-        clearTimeout(window[TIMER_KEY]);
-        window[TIMER_KEY] = null;
-      }
-    });
-    // 离开页面停表
-    if (window.__pageOnLeave) window.__pageOnLeave(function () {
-      if (window[TIMER_KEY]) { clearTimeout(window[TIMER_KEY]); window[TIMER_KEY] = null; }
-    });
+    var box = document.getElementById('tasksTable');
+    if (box && box.getAttribute('data-refresh') === '1') schedule();
   })();
 </script>
