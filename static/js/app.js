@@ -1374,6 +1374,7 @@ window.__csrfToken = csrfToken;
         if (!cloudDetail || cloudDetail.path !== path) return;
         if (!d || !d.ok) throw new Error((d && d.message) || '详情加载失败');
         cloudDetail.detail = d.detail;
+        window.__cloudDetailCoverStatus();
         if (title) title.textContent = d.detail.filename || filename;
         cdSetPreview(d.detail.preview_url || (fg ? fg.src : ''), d.detail.filename);
         cdRenderMeta(d.detail);
@@ -1383,6 +1384,7 @@ window.__csrfToken = csrfToken;
       });
   };
   window.__closeCloudDetail = function () {
+    if (window.__cdCoverTimer) { clearInterval(window.__cdCoverTimer); window.__cdCoverTimer = null; }
     var modal = cdEl('cloudDetailModal');
     if (modal) { modal.classList.remove('show'); modal.style.display = 'none'; }
     document.body.style.overflow = '';
@@ -1422,53 +1424,78 @@ window.__csrfToken = csrfToken;
     if (btn && !btn.disabled) btn.click();
     else if (window.__toast) window.__toast('该操作当前不可用', 'warning');
   };
+  function cdRenderCandidates(d) {
+    var btn = cdEl('cdCoverBtn'), status = cdEl('cdCoverStatus'), grid = cdEl('cdCandidates');
+    if (!cloudDetail) return;
+    cloudDetail.token = d.token || cloudDetail.token;
+    cloudDetail.batch = (d.batch || 0) + 1;
+    if (d.duration && cloudDetail.detail && !cloudDetail.detail.duration) {
+      cloudDetail.detail.duration = d.duration;
+      cdRenderMeta(cloudDetail.detail);
+    }
+    if (btn) { btn.disabled = false; btn.textContent = '重新抽一批'; }
+    if (status) status.textContent = '候选已抽好，点一张设为封面（共 ' + d.items.length + ' 张）';
+    if (!grid) return;
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    d.items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'cd-cand';
+      b.title = '设为封面（' + cdFmtDuration(it.seek) + ' 处）';
+      var img = document.createElement('img');
+      img.src = it.url; img.alt = '候选帧 ' + cdFmtDuration(it.seek);
+      img.loading = 'eager'; img.decoding = 'async';
+      b.appendChild(img);
+      var seek = document.createElement('span');
+      seek.className = 'cd-seek'; seek.textContent = cdFmtDuration(it.seek);
+      b.appendChild(seek);
+      if (it.blank) {
+        var bl = document.createElement('span');
+        bl.className = 'cd-blank'; bl.textContent = '疑似白/黑帧';
+        b.appendChild(bl);
+      }
+      b.onclick = function () { window.__cloudDetailPickCover(b, it.index); };
+      grid.appendChild(b);
+    });
+  }
+  function cdCoverState(d) {
+    var btn = cdEl('cdCoverBtn'), status = cdEl('cdCoverStatus');
+    if (!cloudDetail || !d || !d.ok) return;
+    if (d.state === 'done' && d.items && d.items.length) { cdRenderCandidates(d); return; }
+    if (d.state === 'running') {
+      if (btn) { btn.disabled = true; btn.textContent = '后台抽帧中…'; }
+      if (status) status.textContent = '后台抽帧中，可关弹窗或离开页面，回来打开详情就能选封面';
+      if (!window.__cdCoverTimer) {
+        window.__cdCoverTimer = setInterval(window.__cloudDetailCoverStatus, 3000);
+      }
+      return;
+    }
+    if (window.__cdCoverTimer) { clearInterval(window.__cdCoverTimer); window.__cdCoverTimer = null; }
+    if (btn) { btn.disabled = false; btn.textContent = d.state === 'failed' ? '重新抽多帧选封面' : '抽多帧选封面'; }
+    if (status && d.state === 'failed') status.textContent = d.error || '抽帧未成功，再点一次试试';
+  }
+  window.__cloudDetailCoverStatus = function () {
+    if (!cloudDetail) return;
+    var path = cloudDetail.path;
+    fetch('/library/cloud/cover/status?path=' + encodeURIComponent(path),
+          { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (cloudDetail && cloudDetail.path === path) cdCoverState(d); })
+      .catch(function () {});
+  };
   window.__cloudDetailCover = function () {
     if (!cloudDetail) return;
-    var btn = cdEl('cdCoverBtn'), status = cdEl('cdCoverStatus'), grid = cdEl('cdCandidates');
-    var path = cloudDetail.path, batch = cloudDetail.batch;
-    if (btn) { btn.disabled = true; btn.textContent = '抽帧中…'; }
-    if (status) status.textContent = '正在抽 6 帧候选（云端直链分段抽，不整下）…';
-    postJSON('/library/cloud/cover/candidates', { path: path, batch: batch })
+    var btn = cdEl('cdCoverBtn'), status = cdEl('cdCoverStatus');
+    var path = cloudDetail.path;
+    var force = !!(btn && btn.textContent.indexOf('重新抽一批') >= 0);
+    if (btn) { btn.disabled = true; btn.textContent = '后台抽帧中…'; }
+    if (status) status.textContent = '已启动后台抽帧，可关弹窗或离开页面，回来打开详情就能选封面';
+    postJSON('/library/cloud/cover/candidates',
+             { path: path, batch: cloudDetail.batch, force: force })
       .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (!cloudDetail || cloudDetail.path !== path) return;
-        if (btn) { btn.disabled = false; btn.textContent = '重新抽一批'; }
-        if (!d || !d.ok || !d.items || !d.items.length) {
-          if (status) status.textContent = (d && d.message) || '抽帧未成功，再点一次试试';
-          return;
-        }
-        cloudDetail.batch = batch + 1;
-        cloudDetail.token = d.token;
-        if (d.duration && cloudDetail.detail && !cloudDetail.detail.duration) {
-          cloudDetail.detail.duration = d.duration;
-          cdRenderMeta(cloudDetail.detail);
-        }
-        if (status) status.textContent = '点一张设为封面（共 ' + d.items.length + ' 张候选）';
-        if (!grid) return;
-        while (grid.firstChild) grid.removeChild(grid.firstChild);
-        d.items.forEach(function (it) {
-          var b = document.createElement('button');
-          b.type = 'button'; b.className = 'cd-cand';
-          b.title = '设为封面（' + cdFmtDuration(it.seek) + ' 处）';
-          var img = document.createElement('img');
-          img.src = it.url; img.alt = '候选帧 ' + cdFmtDuration(it.seek);
-          img.loading = 'eager'; img.decoding = 'async';
-          b.appendChild(img);
-          var seek = document.createElement('span');
-          seek.className = 'cd-seek'; seek.textContent = cdFmtDuration(it.seek);
-          b.appendChild(seek);
-          if (it.blank) {
-            var bl = document.createElement('span');
-            bl.className = 'cd-blank'; bl.textContent = '疑似白/黑帧';
-            b.appendChild(bl);
-          }
-          b.onclick = function () { window.__cloudDetailPickCover(b, it.index); };
-          grid.appendChild(b);
-        });
-      })
+      .then(function (d) { if (cloudDetail && cloudDetail.path === path) cdCoverState(d); })
       .catch(function () {
         if (btn) { btn.disabled = false; btn.textContent = '抽多帧选封面'; }
-        if (status) status.textContent = '抽帧请求失败，网络错误';
+        if (status) status.textContent = '启动抽帧失败，网络错误';
       });
   };
   window.__cloudDetailPickCover = function (btn, index) {

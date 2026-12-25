@@ -36,49 +36,71 @@ class CandidateSeekTest(unittest.TestCase):
 
 class CoverCandidateFlowTest(unittest.TestCase):
     def setUp(self):
-        tf._cover_sessions.clear()
+        tf._cover_tasks.clear()
         tf._cloud_failed.clear()
 
-    def test_candidates_then_select_writes_cover_cache(self):
+    def test_background_job_persists_and_select_writes_cover(self):
         frames = [{"seek": float(i * 10 + 5), "data": b"jpeg-%d" % i,
                    "blank": i == 0} for i in range(6)]
-        with tempfile.TemporaryDirectory() as td:
-            with mock.patch.object(tf.paths, "cache",
-                                   lambda name="": os.path.join(td, name)), \
-                 mock.patch.object(tf, "_cloud_direct_url",
-                                   new=mock.AsyncMock(return_value="https://x/v.mp4")), \
-                 mock.patch.object(tf, "probe_duration",
-                                   new=mock.AsyncMock(return_value=600.0)), \
-                 mock.patch.object(tf, "extract_candidate_frames",
-                                   new=mock.AsyncMock(return_value=frames)):
-                res = asyncio.run(tf.cloud_cover_candidates(
-                    "/onedrive/yello/50.mp4", "50.mp4"))
-                self.assertEqual(len(res["items"]), 6)
-                self.assertEqual(res["duration"], 600.0)
-                self.assertTrue(res["items"][0]["blank"])
-                token = res["token"]
-                self.assertEqual(tf.cover_candidate_frame(token, 3), b"jpeg-3")
-                self.assertIsNone(tf.cover_candidate_frame(token, 99))
-                # token 属于别的路径时不许套用
-                self.assertFalse(tf.select_cloud_cover(
-                    "/onedrive/yello/other.mp4", token, 3))
-                self.assertFalse(tf.has_cached_cloud_frame("/onedrive/yello/50.mp4"))
-                self.assertTrue(tf.select_cloud_cover(
-                    "/onedrive/yello/50.mp4", token, 3))
-                # 写入 frame_thumbs 缓存：卡片刷新优先显示这张
-                self.assertTrue(tf.has_cached_cloud_frame("/onedrive/yello/50.mp4"))
-                self.assertEqual(tf.cached_cloud_frame("/onedrive/yello/50.mp4"),
-                                 b"jpeg-3")
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                with mock.patch.object(tf.paths, "cache",
+                                       lambda name="": os.path.join(td, name)), \
+                     mock.patch.object(tf, "_cloud_direct_url",
+                                       new=mock.AsyncMock(return_value="https://x/v.mp4")), \
+                     mock.patch.object(tf, "probe_duration",
+                                       new=mock.AsyncMock(return_value=600.0)), \
+                     mock.patch.object(tf, "extract_candidate_frames",
+                                       new=mock.AsyncMock(return_value=frames)):
+                    path = "/onedrive/yello/50.mp4"
+                    self.assertEqual(tf.cover_job_status(path)["state"], "none")
+                    st = tf.start_cloud_cover_job(path, "50.mp4")
+                    self.assertEqual(st["state"], "running")
+                    # 进行中不重复抽
+                    st2 = tf.start_cloud_cover_job(path, "50.mp4")
+                    self.assertEqual(st2["state"], "running")
+                    self.assertEqual(len(tf._cover_tasks), 1)
+                    await tf._cover_tasks[path]
+                    st = tf.cover_job_status(path)
+                    self.assertEqual(st["state"], "done")
+                    self.assertEqual(len(st["items"]), 6)
+                    self.assertEqual(st["duration"], 600.0)
+                    token = st["token"]
+                    # 候选落盘：清内存任务后仍在（模拟重启）
+                    tf._cover_tasks.clear()
+                    self.assertEqual(tf.cover_job_status(path)["state"], "done")
+                    self.assertEqual(tf.cover_candidate_frame(token, 3), b"jpeg-3")
+                    self.assertIsNone(tf.cover_candidate_frame(token, 99))
+                    self.assertFalse(tf.select_cloud_cover(
+                        "/onedrive/yello/other.mp4", token, 3))
+                    self.assertTrue(tf.select_cloud_cover(path, token, 3))
+                    self.assertTrue(tf.has_cached_cloud_frame(path))
+                    self.assertEqual(tf.cached_cloud_frame(path), b"jpeg-3")
+                    # 非 force 不重抽已有候选
+                    self.assertEqual(
+                        tf.start_cloud_cover_job(path, "50.mp4")["state"], "done")
+        asyncio.run(run())
 
-    def test_non_video_and_extract_failure(self):
-        res = asyncio.run(tf.cloud_cover_candidates("/onedrive/a.zip", "a.zip"))
-        self.assertEqual(res["items"], [])
-        with mock.patch.object(tf, "_cloud_direct_url",
-                               new=mock.AsyncMock(return_value="")):
-            res = asyncio.run(tf.cloud_cover_candidates(
-                "/onedrive/yello/b.mp4", "b.mp4"))
-        self.assertEqual(res["items"], [])
-        self.assertFalse(tf.select_cloud_cover("/onedrive/yello/b.mp4", "nope", 0))
+    def test_failed_job_and_interrupted_running(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                with mock.patch.object(tf.paths, "cache",
+                                       lambda name="": os.path.join(td, name)), \
+                     mock.patch.object(tf, "_cloud_direct_url",
+                                       new=mock.AsyncMock(return_value="")):
+                    path = "/onedrive/yello/b.mp4"
+                    tf.start_cloud_cover_job(path, "b.mp4")
+                    await tf._cover_tasks[path]
+                    st = tf.cover_job_status(path)
+                    self.assertEqual(st["state"], "failed")
+                    self.assertTrue(st["error"])
+                    # 重启中断：meta running 但无内存任务 -> failed
+                    tf._save_cover_meta(path, {"path": path, "state": "running",
+                                               "batch": 0, "items": []})
+                    self.assertEqual(tf.cover_job_status(path)["state"], "failed")
+        asyncio.run(run())
+        res = tf.start_cloud_cover_job("/onedrive/a.zip", "a.zip")
+        self.assertEqual(res["state"], "failed")
 
 
 class DetailUiWiringTest(unittest.TestCase):
@@ -95,7 +117,7 @@ class DetailUiWiringTest(unittest.TestCase):
         js = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
         for marker in ("__openCloudDetail", "__closeCloudDetail",
                        "__cloudDetailCover", "__cloudDetailPickCover",
-                       "/library/cloud/detail", "/library/cloud/cover/candidates",
+                       "/library/cloud/detail", "/library/cloud/cover/candidates", "/library/cloud/cover/status",
                        "/library/cloud/cover/select", "scrollY"):
             self.assertIn(marker, js)
 
@@ -103,6 +125,7 @@ class DetailUiWiringTest(unittest.TestCase):
         src = (ROOT / "routers/library.py").read_text(encoding="utf-8")
         for route in ('"/library/cloud/detail"',
                       '"/library/cloud/cover/candidates"',
+                      '"/library/cloud/cover/status"',
                       '"/library/cloud/cover/candidate"',
                       '"/library/cloud/cover/select"'):
             self.assertIn(route, src)

@@ -336,9 +336,24 @@ async def library_cloud_detail(path: str = ""):
     }})
 
 
+def _cover_status_payload(rp: str, st: Dict[str, Any]) -> Dict[str, Any]:
+    token = st.get("token") or ""
+    items = [{**it, "url": "/library/cloud/cover/candidate?token="
+              + _url_quote(token, safe="") + "&index=" + str(it["index"])}
+             for it in st.get("items") or []]
+    return {"ok": True, "state": st.get("state") or "none", "token": token,
+            "duration": st.get("duration") or 0,
+            "batch": st.get("batch") or 0, "items": items,
+            "error": st.get("error") or ""}
+
+
 @router.post("/library/cloud/cover/candidates")
 async def library_cloud_cover_candidates(request: Request):
-    """抽 6 帧封面候选（均匀取点；batch 递增换一批错开画面）。"""
+    """启动后台抽 6 帧封面候选，立即返回；可关弹窗/离开页面。
+
+    force=true 为重新抽一批（batch 错开画面）；进行中不重复抽，
+    已有候选且非 force 直接返回已有网格。
+    """
     try:
         body = await request.json()
     except Exception:
@@ -354,18 +369,19 @@ async def library_cloud_cover_candidates(request: Request):
         batch = max(0, min(int(body.get("batch") or 0), 99))
     except (TypeError, ValueError):
         batch = 0
-    result = await cloud_cover_candidates(rp, src[0], src[1], batch=batch)
-    if not result.get("items"):
-        return JSONResponse({"ok": False, "duration": result.get("duration") or 0,
-                             "message": "抽帧未成功，稍后再试或换一批"},
-                            status_code=502)
-    token = result["token"]
-    items = [{**it, "url": "/library/cloud/cover/candidate?token="
-              + _url_quote(token, safe="") + "&index=" + str(it["index"])}
-             for it in result["items"]]
-    return JSONResponse({"ok": True, "token": token,
-                         "duration": result.get("duration") or 0,
-                         "items": items})
+    st = start_cloud_cover_job(rp, src[0], src[1], batch=batch,
+                               force=bool(body.get("force")))
+    return JSONResponse(_cover_status_payload(rp, st))
+
+
+@router.get("/library/cloud/cover/status")
+async def library_cloud_cover_status(path: str = ""):
+    """查候选任务状态（打开详情/轮询用）：none/running/done/failed。"""
+    rp = posixpath.normpath("/" + str(path or "").strip().lstrip("/"))
+    if _cloud_frame_source(rp) is None:
+        return JSONResponse({"ok": False, "message": "文件不在云端归档范围内"},
+                            status_code=404)
+    return JSONResponse(_cover_status_payload(rp, cover_job_status(rp)))
 
 
 @router.get("/library/cloud/cover/candidate")
@@ -397,7 +413,7 @@ async def library_cloud_cover_select(request: Request):
                             status_code=400)
     if not select_cloud_cover(rp, str(body.get("token") or ""), index):
         return JSONResponse({"ok": False,
-                             "message": "候选已过期，请重新抽一批"},
+                             "message": "候选不存在，请重新抽一批"},
                             status_code=410)
     return JSONResponse({"ok": True, "message": "已设为封面",
                          "frame_url": "/library/cloud/frame-thumb?path="
