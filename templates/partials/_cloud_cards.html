@@ -87,9 +87,8 @@
               {% endif %}
             </div>
             <div class="vc-chips">
-              {% if f.size %}<span class="vc-chip tnum">{{ f.size }}</span>{% endif %}
-              {% if f.archived_time %}<span class="vc-chip tnum">{{ f.archived_time }}</span>{% endif %}
-              {% if f._dir_label %}<span class="vc-chip" title="{{ f.cloud_dir }}">{{ f._dir_label }}</span>{% endif %}
+              {% if f.size %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>{{ f.size }}</span>{% endif %}
+              {% if f.archived_time %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>{{ f.archived_time }}</span>{% endif %}
             </div>
 
             {# 跨网盘实时传输进度条 #}
@@ -125,11 +124,11 @@
                    title="在 OpenList 中定位到该文件"
                    aria-label="在 OpenList 中打开 {{ f.filename }}"
                    onclick="return window.__openCloudInOpenList(this, event)"
-                   class="btn sm ghost pill-seg-l">
+                   class="btn vc-btn-light">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg>
                   OpenList
                 </a>
-                <button type="button" class="btn sm primary pill-seg-r"
+                <button type="button" class="btn vc-btn-deep"
                         data-retrieve-btn
                         data-cloud-path="{{ f.cloud_path }}"
                         data-job-id="{{ f.id }}"
@@ -142,11 +141,11 @@
               </span>
               {% else %}
               <span class="pill-btns">
-                <button type="button" class="btn sm ghost pill-seg-l" disabled title="该文件暂无可用云端直达路径">
+                <button type="button" class="btn vc-btn-light" disabled title="该文件暂无可用云端直达路径">
                   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg>
                   OpenList
                 </button>
-                <button type="button" class="btn sm primary pill-seg-r"
+                <button type="button" class="btn vc-btn-deep"
                         data-retrieve-btn
                         data-cloud-path="{{ f.cloud_path }}"
                         data-job-id="{{ f.id }}"

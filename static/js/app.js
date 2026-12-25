@@ -1704,7 +1704,7 @@ window.__csrfToken = csrfToken;
         btn.disabled = false;
         if (d && d.ok) {
           window.__toast('云端文件已删除', 'success', filename);
-          var row = btn.closest('tr, .cloud-card');
+          var row = btn.closest('tr, .cloud-card, .browse-card');
           if (row) row.remove();
         } else {
           window.__toast('云端删除失败', 'error', (d && d.message) || '后端返回错误');

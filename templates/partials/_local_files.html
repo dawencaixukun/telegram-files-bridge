@@ -86,34 +86,53 @@
       </span>
     </div>
     <div class="t-body">
-      <div class="t-name" title="{{ f.filename }}">{{ f.filename }}</div>
-      <div class="vc-chips">
-        {% if f.size %}<span class="vc-chip tnum">{{ f.size }}</span>{% endif %}
-        {% if f.time %}<span class="vc-chip tnum">{{ f.time }}</span>{% endif %}
-        {% if f.source %}<span class="vc-chip">{{ f.source }}</span>{% endif %}
+      <div class="vc-title-row">
+        <div class="t-name" title="{{ f.filename }}">{{ f.filename }}</div>
       </div>
-      <div class="vc-primary card-actions">
-        <button class="btn sm primary" style="flex:1;justify-content:center;"
+      <div class="vc-chips">
+        {% if f.size %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>{{ f.size }}</span>{% endif %}
+        {% if f.time %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>{{ f.time }}</span>{% endif %}
+        {% if f.source %}<span class="vc-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-folder"/></svg>{{ f.source }}</span>{% endif %}
+      </div>
+      <div class="vc-primary">
+        {% if arch and arch.remotePath %}
+        {% if arch.openlist_url or arch.url or arch.openlistUrl %}
+        <a class="btn vc-btn-light" href="{{ arch.openlist_url or arch.url or arch.openlistUrl }}" target="_blank" rel="noopener noreferrer"
+           title="在 OpenList 中打开：{{ arch.remotePath }}" onclick="event.stopPropagation()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg><span>OpenList</span>
+        </a>
+        {% else %}
+        <button type="button" class="btn vc-btn-light" disabled title="已归档：{{ arch.remotePath }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>已归档</span>
+        </button>
+        {% endif %}
+        {% else %}
+        <button type="button" class="btn vc-btn-light" disabled title="尚未归档到云端">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-cloud"/></svg><span>未归档</span>
+        </button>
+        {% endif %}
+        <button type="button" class="btn vc-btn-deep"
                 {% if not ab.enabled %}disabled{% endif %}
                 title="{{ ab.title }}"
                 data-arch-btn data-unique-id="{{ f.unique_id }}"
                 data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
                 data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
-                onclick="event.stopPropagation(); window.__openArchive(this)">{{ ab.label }}</button>
+                onclick="event.stopPropagation(); window.__openArchive(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-archive"/></svg><span>{{ ab.label }}</span>
+        </button>
+      </div>
+      <div class="vc-secondary">
         {% if f._orphan %}
-        <button type="button" class="btn sm" style="padding:6px 10px;"
-                title="重命名下载目录里的文件（插件推送 / m3u8 落地）"
-                aria-label="重命名 {{ f.filename }}"
+        <button type="button" class="icon-btn" title="重命名下载目录里的文件"
                 data-local-rename-btn data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                 onclick="event.stopPropagation(); window.__renameLocalFile(this)">
-          <svg class="icon u-m0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg>编辑
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg><span>编辑</span>
         </button>
         {% endif %}
-        <button type="button" class="btn sm danger" style="padding:6px 10px;"
-                title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"
+        <button type="button" class="icon-btn vc-danger" title="删除本地原文件"
                 data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                 onclick="event.stopPropagation(); window.__deleteLocalOne(this)">
-          <svg class="icon u-m0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-trash"/></svg><span>删除</span>
         </button>
       </div>
     </div>
