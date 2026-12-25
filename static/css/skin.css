@@ -902,3 +902,74 @@ td .mono,
 .u-rel { position:relative; }
 .u-flex-c10 { display:flex;align-items:center;gap:10px; }
 .u-jcsb-c12 { justify-content:space-between;align-items:center;gap:12px; }
+
+/* ---- 全局视频卡参考图同构（必须在 skin 末尾：skin 在 main 后加载，
+   写 main 会被上面 .thumb 暗房覆盖打回旧样，用户截图实证） ---- */
+.thumb-grid, .browse-main .thumb-grid, .cloud-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+}
+.thumb {
+  border-radius: 18px; padding: 10px 10px 6px;
+  background: var(--glass-bg-strong);
+  box-shadow: 0 2px 14px rgba(0,0,0,.14);
+}
+.thumb:hover { transform: none; box-shadow: 0 4px 18px rgba(0,0,0,.18); }
+.thumb .t-img { border-radius: 14px; overflow: hidden; aspect-ratio: 16 / 11; }
+.thumb .t-body { padding: 14px 6px 10px; display: flex; flex-direction: column; flex: 1; }
+.thumb .t-name { font-size: 15px; font-weight: 700; line-height: 1.35; min-height: 0; }
+.vc-badge { position: absolute; z-index: 4; top: 10px; left: 10px;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; border-radius: 9px; background: rgba(255,255,255,.85);
+  color: #333; font-size: 11.5px; font-weight: 600; backdrop-filter: blur(4px); }
+.vc-badge svg { width: 13px; height: 13px; }
+.vc-dur { position: absolute; z-index: 4; top: 10px; right: 10px;
+  padding: 4px 9px; border-radius: 9px; background: rgba(255,255,255,.85);
+  color: #333; font-size: 11.5px; font-weight: 600; }
+.vc-play { position: absolute; z-index: 4; left: 50%; top: 50%;
+  transform: translate(-50%,-50%); width: 44px; height: 44px; border-radius: 50%;
+  border: 0; cursor: pointer; background: rgba(255,255,255,.32); color: #fff;
+  display: grid; place-items: center; backdrop-filter: blur(3px); }
+.vc-play svg { width: 19px; height: 19px; fill: #fff; stroke: none; margin-left: 3px; }
+.vc-preview-label { position: absolute; z-index: 4; left: 10px; bottom: 10px;
+  padding: 4px 11px; border-radius: 9px; background: rgba(255,255,255,.88);
+  color: #333; font-size: 11.5px; font-weight: 600; }
+.thumb .t-badge { top: 10px; right: 10px; z-index: 5; }
+.thumb:has(.vc-dur) .t-badge { top: 42px; }
+.vc-title-row { display: flex; align-items: flex-start; gap: 10px; }
+.vc-title-row .t-name { flex: 1 1 auto; min-width: 0; }
+.vc-detail-link { flex: none; background: none; border: 0; cursor: pointer;
+  padding: 2px 0; color: var(--text-3); font-size: 13px; }
+.vc-detail-link:hover { color: var(--text-1); }
+.vc-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.vc-chip { display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px; max-width: 100%;
+  background: rgba(180,140,80,.14); color: var(--text-2); font-size: 12.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vc-chip svg { width: 14px; height: 14px; flex: none; }
+.vc-primary { display: flex; gap: 10px; margin-top: auto; }
+.vc-primary > * { flex: 1 1 0; min-width: 0; }
+.vc-primary .pill-btns { display: flex; gap: 10px; width: 100%; }
+.vc-primary .pill-btns > * { flex: 1 1 0; }
+.vc-btn-light, .vc-btn-deep {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 46px; padding: 0 14px; border-radius: 12px !important;
+  font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none;
+  border: 1px solid transparent; white-space: nowrap; }
+.vc-btn-light svg, .vc-btn-deep svg { width: 16px; height: 16px; flex: none; }
+.vc-btn-light { background: rgba(180,140,80,.16); color: var(--text-1); }
+.vc-btn-light:hover { background: rgba(180,140,80,.26); }
+.vc-btn-deep { background: #9a5a12; color: #fff; }
+.vc-btn-deep:hover { background: #b06a18; }
+.vc-btn-light:disabled, .vc-btn-deep:disabled { opacity: .55; cursor: default; }
+.vc-secondary { display: flex; align-items: center; gap: 0; flex-wrap: nowrap; justify-content: space-between;
+  border-top: 1px solid var(--border-subtle); margin-top: 14px; padding-top: 8px; }
+.vc-secondary .icon-btn { width: auto; height: 38px; padding: 0 7px; white-space: nowrap;
+  border-radius: 999px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; background: none; border: 0; cursor: pointer; color: var(--text-2); }
+.vc-secondary .icon-btn svg { width: 16px; height: 16px; }
+.vc-secondary .vc-danger { color: var(--err, #ef4444); }
+@media (max-width: 767px) {
+  .thumb-grid, .browse-main .thumb-grid, .cloud-card-grid {
+    grid-template-columns: minmax(0, 1fr) !important; }
+  .thumb .t-img { aspect-ratio: 16 / 12; }
+}

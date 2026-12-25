@@ -106,6 +106,8 @@ def _enrich_archive(f: Dict[str, Any], openlist_ready: bool,
     if local_exists and isinstance(arch_view, dict) and arch_view.get("localDeleted"):
         arch_view["localDeleted"] = False
         arch_view["localReappeared"] = True
+    if isinstance(f.get("archive"), dict) and f["archive"].get("remotePath"):
+        f["archive"]["openlist_url"] = _openlist_direct_url(f["archive"]["remotePath"])
     f["arch_btn"] = _arch_button_view(f, openlist_ready, local_exists)
     # 已归档到网盘的文件，缩略图直接问网盘要（取不到就空串，模板退回 TG）。
     _arch_view = f.get("archive") or {}
@@ -379,6 +381,12 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             # 归档成功 → 延迟刷一次目录快照，让这个新文件的缩略图能走网盘
             # （否则要等下一次有人访问云端页、且过了 90s TTL 才轮到它）。
             if str(job.get("state") or "") == "done" and job.get("remote_dir"):
+                # 本次归档成功可能取代了同文件早先的失败记录（重试/换任务重归档），
+                # 立刻收敛，告警中心不用等下次巡检才消失。
+                try:
+                    _archive_supersede_stale_failures()
+                except Exception:  # noqa: BLE001
+                    pass
                 try:
                     asyncio.get_running_loop().create_task(
                         _refresh_cloud_thumbs_after_archive(str(job.get("remote_dir"))))
@@ -1887,6 +1895,28 @@ async def _archive_resume_pending() -> int:
     return resumed + reverified
 
 
+def _archive_done_match_key(job: Dict[str, Any]) -> Optional[Tuple[str, str, int]]:
+    """跨任务认「同一文件已归档」的指纹：同目录 + 同名（容忍唯一化序号）+ 同大小。
+
+    线上实测（2026-12-25）：m3u8 任务归档失败后，文件以 local:<sha1> 新
+    unique_id 重新归档，目标名被唯一化成「原名 (1).mp4」并成功 done。
+    只按 unique_id 对账认不出这是同一文件，旧失败记录就一直挂在告警中心。
+    大小必须为正且完全一致，避免同名不同文件被误收敛。
+    """
+    size = int(job.get("size_bytes") or 0)
+    name = str(job.get("filename") or "").strip()
+    if size <= 0 or not name:
+        return None
+    stem, ext = posixpath.splitext(name)
+    stem = re.sub(r"\s*[（(]\d+[）)]\s*$", "", stem).strip().lower()
+    if not stem:
+        return None
+    remote_dir = str(job.get("remote_dir") or "").strip().rstrip("/").lower()
+    if not remote_dir and job.get("remote_path"):
+        remote_dir = posixpath.dirname(str(job["remote_path"])).rstrip("/").lower()
+    return (remote_dir, stem + ext.lower(), size)
+
+
 def _archive_supersede_stale_failures() -> int:
     """收敛僵尸失败记录：同一文件后来已归档成功时，旧失败记录不再是「异常」。
 
@@ -1895,13 +1925,23 @@ def _archive_supersede_stale_failures() -> int:
     中心永远显示几十条红色条目，用户点重试只会再跑一遍已完成的归档。
     这里把它们标成 superseded_cancelled（终态、不再是 failed），保留记录本身
     以便追溯，只是不再计入告警。
+
+    对账口径两条，任一命中即收敛：
+      * 同 unique_id 已有 done 记录；
+      * 跨 unique_id：同目录 + 同名（容忍「 (1)」唯一化序号）+ 同大小已有
+        done 记录（失败后换新任务重新归档成功的形态）。
     """
-    done_uids = {
-        str(j.get("unique_id") or "")
-        for j in _ARCHIVE_JOBS.values()
-        if str(j.get("state") or "") == "done" and j.get("unique_id")
-    }
-    if not done_uids:
+    done_uids = set()
+    done_keys = set()
+    for j in _ARCHIVE_JOBS.values():
+        if str(j.get("state") or "") != "done":
+            continue
+        if j.get("unique_id"):
+            done_uids.add(str(j["unique_id"]))
+        key = _archive_done_match_key(j)
+        if key:
+            done_keys.add(key)
+    if not done_uids and not done_keys:
         return 0
     n = 0
     now = time.time()
@@ -1909,7 +1949,8 @@ def _archive_supersede_stale_failures() -> int:
         if str(j.get("state") or "") != "failed":
             continue
         uid = str(j.get("unique_id") or "")
-        if not uid or uid not in done_uids:
+        key = _archive_done_match_key(j)
+        if not ((uid and uid in done_uids) or (key and key in done_keys)):
             continue
         j["state"] = "cancelled"
         j["error"] = ""
