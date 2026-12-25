@@ -56,9 +56,9 @@
     {# 链接后的文字就是用户起的名字，卡片名优先显示它，链接本身退到 tooltip #}
     <div class="t-name" title="{{ l.text or l.title }}">{{ l.note or l.title }}</div>
     {% if l.desc %}<div class="lk-desc">{{ l.desc }}</div>{% endif %}
-    <div class="t-meta">
-      <span class="badge">{{ l.site or l.host }}</span>
-      <span class="tnum">{{ l.date_str }}</span>
+    <div class="vc-chips">
+      <span class="vc-chip">{{ l.site or l.host }}</span>
+      {% if l.date_str %}<span class="vc-chip tnum">{{ l.date_str }}</span>{% endif %}
     </div>
     <div class="t-foot">
       {% if l.downloadable %}

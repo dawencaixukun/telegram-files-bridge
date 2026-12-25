@@ -105,8 +105,21 @@ def _local_rows(tasks_list: List[Dict[str, Any]], openlist_ready: bool) -> List[
     # 上传/查重/删除本地逻辑，保留 _enrich_archive 算出来的按钮状态即可。
     for f in _downloads_orphan_rows(known):
         rows.append(_enrich_archive(f, openlist_ready, _ai))
+    _meta = cloud_card_meta([str(r.get("_unique_id") or "") for r in rows])
     for row in rows:
         _attach_local_thumb(row)
+        _m = _meta.get(str(row.get("_unique_id") or "")) or {}
+        _dur = int(_m.get("duration") or 0)
+        row["_dur_label"] = (f"{_dur // 3600}:{_dur % 3600 // 60:02d}:{_dur % 60:02d}"
+                             if _dur >= 3600 else
+                             f"{_dur // 60:02d}:{_dur % 60:02d}") if _dur else ""
+        _w, _h = int(_m.get("width") or 0), int(_m.get("height") or 0)
+        _short = min(_w, _h) if (_w and _h) else 0
+        row["_res_label"] = (f"{_short}P" if _short in (240, 360, 480, 540, 720, 1080, 1440, 2160)
+                             else (f"{_w}×{_h}" if _w and _h else ""))
+        _fn = str(row.get("filename") or "")
+        row["_ext_label"] = _fn.rsplit(".", 1)[-1].upper() if "." in _fn else ""
+        row["_is_video"] = _is_video(_fn)
     return rows
 
 
@@ -160,10 +173,26 @@ def _attach_cloud_frame_thumb(rows: List[Dict[str, Any]]) -> None:
     加载失败兜底，不入队、不动现有图。入队只发生在实际渲染的行上
     （首屏/加载更多各 60 张），不整库预抽。
     """
+    _meta = cloud_card_meta([str(r.get("uniqueId") or "") for r in rows])
     for row in rows:
         rp = str(row.get("cloud_path") or "")
         if not rp or rp == "—" or row.get("status") == "missing":
             continue
+        _m = _meta.get(str(row.get("uniqueId") or "")) or {}
+        _dur = int(_m.get("duration") or 0)
+        row["_dur_label"] = (f"{_dur // 3600}:{_dur % 3600 // 60:02d}:{_dur % 60:02d}"
+                             if _dur >= 3600 else
+                             f"{_dur // 60:02d}:{_dur % 60:02d}") if _dur else ""
+        _h = int(_m.get("height") or 0)
+        _w = int(_m.get("width") or 0)
+        _short = min(_w, _h) if (_w and _h) else 0
+        row["_res_label"] = (f"{_short}P" if _short in (240, 360, 480, 540, 720, 1080, 1440, 2160)
+                             else (f"{_w}×{_h}" if _w and _h else ""))
+        _fn = str(row.get("filename") or rp)
+        row["_ext_label"] = (_fn.rsplit(".", 1)[-1].upper()
+                             if "." in _fn else "")
+        row["_dir_label"] = str(row.get("cloud_dir") or "").strip("/") + "/" \
+            if str(row.get("cloud_dir") or "").strip("/") else ""
         row["_frame_thumb_url"] = "/library/cloud/frame-thumb?path=" + _url_quote(rp, safe="")
         # 已补帧缓存是用户明确补/强制重抽的结果，刷新后必须优先显示它；
         # 否则卡片又落回网盘/TG 缩略图分支（签名过期/白帧时像补图消失）。

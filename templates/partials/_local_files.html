@@ -70,6 +70,16 @@
       {% else %}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
       {% endif %}
+      {% if f._ext_label %}<span class="vc-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-file"/></svg>{{ f._ext_label }}{% if f._res_label %} · {{ f._res_label }}{% endif %}</span>{% endif %}
+      {% if f._dur_label %}<span class="vc-dur tnum">{{ f._dur_label }}</span>{% endif %}
+      {% if f._is_video and arch and arch.remotePath %}
+      <button type="button" class="vc-play" title="播放" aria-label="播放 {{ f.filename }}"
+              data-cloud-path="{{ arch.remotePath }}" data-filename="{{ f.filename }}"
+              onclick="event.stopPropagation(); window.__playCloudVideo(this.dataset.cloudPath, this.dataset.filename)">
+        <svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+      </button>
+      <span class="vc-preview-label">视频预览</span>
+      {% endif %}
       <span class="t-badge">
         {{ file_pill(f._download_status or 'idle') }}
         {% if arch %}<span class="pill {{ arch.pillCls }}" data-arch-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>{{ arch.pillLabel }}</span>{% endif %}
@@ -77,8 +87,12 @@
     </div>
     <div class="t-body">
       <div class="t-name" title="{{ f.filename }}">{{ f.filename }}</div>
-      <div class="t-meta tnum">{{ f.size }} · {{ f.source }}</div>
-      <div class="row card-actions u-gap6">
+      <div class="vc-chips">
+        {% if f.size %}<span class="vc-chip tnum">{{ f.size }}</span>{% endif %}
+        {% if f.time %}<span class="vc-chip tnum">{{ f.time }}</span>{% endif %}
+        {% if f.source %}<span class="vc-chip">{{ f.source }}</span>{% endif %}
+      </div>
+      <div class="vc-primary card-actions">
         <button class="btn sm primary" style="flex:1;justify-content:center;"
                 {% if not ab.enabled %}disabled{% endif %}
                 title="{{ ab.title }}"
@@ -92,7 +106,7 @@
                 aria-label="重命名 {{ f.filename }}"
                 data-local-rename-btn data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                 onclick="event.stopPropagation(); window.__renameLocalFile(this)">
-          <svg class="icon u-m0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg>
+          <svg class="icon u-m0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg>编辑
         </button>
         {% endif %}
         <button type="button" class="btn sm danger" style="padding:6px 10px;"

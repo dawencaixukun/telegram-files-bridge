@@ -1020,6 +1020,43 @@ def select_cloud_cover(remote_path: str, token: str, index: int) -> bool:
     return True
 
 
+def cloud_card_meta(unique_ids: List[str]) -> Dict[str, Dict[str, int]]:
+    """批量取卡片徽标数据：uid -> {duration, width, height}（索引 extra）。
+
+    一次连接 IN 查询，避免逐卡开 sqlite。查不到的 uid 不在结果里，
+    模板据此隐藏时长/分辨率徽标，不硬编。
+    """
+    uids = [str(u) for u in unique_ids if str(u or "").strip()]
+    if not uids:
+        return {}
+    db = paths.backends(os.path.join("backend-kurigram", "index.db"))
+    if not os.path.isfile(db):
+        return {}
+    import json as _json
+    out: Dict[str, Dict[str, int]] = {}
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
+        conn.row_factory = sqlite3.Row
+        marks = ",".join("?" * len(uids))
+        rows = conn.execute(
+            f"SELECT unique_id, duration, extra FROM files "
+            f"WHERE unique_id IN ({marks})", uids).fetchall()
+        conn.close()
+        for r in rows:
+            try:
+                extra = _json.loads(r["extra"] or "{}")
+            except Exception:
+                extra = {}
+            out[str(r["unique_id"])] = {
+                "duration": int(r["duration"] or 0),
+                "width": int(extra.get("width") or 0),
+                "height": int(extra.get("height") or 0),
+            }
+    except Exception:
+        return {}
+    return out
+
+
 def cloud_detail_duration(unique_id: str) -> float:
     """详情页时长：Kurigram 索引里有就用，没有返回 0（抽候选时 ffprobe 补）。"""
     if not str(unique_id or "").strip():
