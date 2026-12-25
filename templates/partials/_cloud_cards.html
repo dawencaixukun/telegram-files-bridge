@@ -68,7 +68,7 @@
               <span class="tnum">{{ f.size }}</span> ·
               <span class="tnum">{{ f.archived_time }}</span>
             </div>
-            <div class="cloud-path" title="{{ f.cloud_path }}">{{ f.cloud_path }}</div>
+            <div class="cloud-path" title="{{ f.cloud_path }}">{{ f.cloud_dir or "/" }}</div>
 
             {# 跨网盘实时传输进度条 #}
             <div class="cloud-transfer-progress" style="display:none;" data-transfer-bar data-cloud-path="{{ f.cloud_path }}">

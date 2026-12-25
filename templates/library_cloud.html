@@ -219,8 +219,8 @@ window.cloudLibrary = function cloudLibrary() {
                         mc.querySelectorAll('[data-cloud-path]').forEach(function(el) {
                           el.setAttribute('data-cloud-path', newCloudPath);
                         });
-                        var pathSpan = mc.querySelector('.cloud-path span');
-                        if (pathSpan) pathSpan.textContent = newCloudPath;
+                        var pathEl = mc.querySelector('.cloud-path');
+                        if (pathEl) { pathEl.textContent = pollDst || '/'; pathEl.setAttribute('title', newCloudPath); }
                         var olLink = mc.querySelector('a[data-openlist-url]');
                         if (olLink && window.__cloudOpenListUrl) {
                           var nUrl = window.__cloudOpenListUrl(newCloudPath, '');
