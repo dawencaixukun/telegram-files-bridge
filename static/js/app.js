@@ -1577,8 +1577,6 @@ window.__csrfToken = csrfToken;
               }
               var nameEl = card.querySelector('.t-name');
               if (nameEl) { nameEl.textContent = nn; nameEl.title = nn; }
-              var pathEl = card.querySelector('.cloud-path');
-              if (pathEl && np) { pathEl.textContent = np; pathEl.title = np; }
             }
             // 同卡片内其他按钮的 data-cloud-path / data-filename 一并更新，取回/删除照常工作
             if (card) {
