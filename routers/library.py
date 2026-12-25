@@ -165,8 +165,11 @@ def _attach_cloud_frame_thumb(rows: List[Dict[str, Any]]) -> None:
         if not rp or rp == "—" or row.get("status") == "missing":
             continue
         row["_frame_thumb_url"] = "/library/cloud/frame-thumb?path=" + _url_quote(rp, safe="")
-        row["_has_thumb"] = bool(row.get("ol_thumb") or row.get("thumb_uid")
-                                 or row.get("thumb"))
+        # 已补帧缓存是用户明确补/强制重抽的结果，刷新后必须优先显示它；
+        # 否则卡片又落回网盘/TG 缩略图分支（签名过期/白帧时像补图消失）。
+        row["_frame_cached"] = has_cached_cloud_frame(rp)
+        row["_has_thumb"] = bool(row["_frame_cached"] or row.get("ol_thumb")
+                                 or row.get("thumb_uid") or row.get("thumb"))
         row["_frame_selectable"] = _is_video(str(row.get("filename") or rp))
         if not row["_has_thumb"]:
             try:

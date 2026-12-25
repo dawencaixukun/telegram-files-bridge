@@ -114,6 +114,22 @@ class CloudFrameThumbTest(unittest.TestCase):
                 self.assertEqual(got2, data)
                 self.assertEqual(tf.extract_best_frame.await_count, 1)
 
+    def test_has_cached_cloud_frame_for_card_priority(self):
+        # 补图成功刷新消失回归：卡片靠 has_cached 判优先源，键须与缓存一致
+        data = _jpeg(noise=True)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf.paths, "cache",
+                                   lambda name="": os.path.join(td, name)):
+                self.assertFalse(tf.has_cached_cloud_frame("/onedrive/yello/50.mp4"))
+                tf._store_cache(tf.cloud_frame_key("/onedrive/yello/50.mp4"), data)
+                self.assertTrue(tf.has_cached_cloud_frame("/onedrive/yello/50.mp4"))
+                self.assertFalse(tf.has_cached_cloud_frame(""))
+        # 模板须把已缓存抽帧图放在网盘/TG 缩略图分支之前
+        tpl = open(os.path.join(os.path.dirname(__file__), "..",
+                                "templates/partials/_cloud_cards.html"),
+                   encoding="utf-8").read()
+        self.assertLess(tpl.index("_frame_cached"), tpl.index("f.ol_thumb"))
+
     def test_cloud_frame_failure_cooldown(self):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(tf.paths, "cache",
