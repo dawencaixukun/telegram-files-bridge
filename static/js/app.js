@@ -1188,6 +1188,65 @@ window.__csrfToken = csrfToken;
   };
 
   /* ---------------- 云端归档增强：云端删除、失效清理、文件取回与轮询 ---------------- */
+  /* ---- 单卡抽帧补图：不进批量模式，只补这一张、原地刷新 ---- */
+  window.__frameCloudFile = function (btn) {
+    var path = btn.getAttribute('data-cloud-path');
+    if (!path || btn.disabled) return;
+    var card = btn.closest('[data-cloud-file]');
+    btn.disabled = true;
+    btn.classList.add('is-busy');
+    var done = function (ok, msg) {
+      btn.disabled = false;
+      btn.classList.remove('is-busy');
+      if (window.__toast) window.__toast(ok ? '补图完成' : '补图失败',
+                                          ok ? 'success' : 'error', msg || '');
+    };
+    fetch('/library/cloud/frame-thumb/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+      body: JSON.stringify({ paths: [path], force: true })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data || !data.ok) throw new Error((data && data.message) || '提交失败');
+      var poll = function () {
+        fetch('/library/cloud/frame-thumb/batch/' + data.id,
+              { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.ok) throw new Error((d && d.message) || '进度查询失败');
+            if (!d.finished) { setTimeout(poll, 1200); return; }
+            if (!d.done) { done(false, '抽帧未成功，稍后再试'); return; }
+            if (card) {
+              var url = card.getAttribute('data-frame-url');
+              var imgBox = card.querySelector('.t-img');
+              if (url && imgBox) {
+                var bust = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now();
+                ['t-bg', 't-fg'].forEach(function (cls) {
+                  var img = imgBox.querySelector('img.' + cls);
+                  if (!img) {
+                    img = document.createElement('img');
+                    img.className = cls;
+                    img.loading = 'lazy'; img.decoding = 'async';
+                    if (cls === 't-bg') img.setAttribute('aria-hidden', 'true');
+                    imgBox.appendChild(img);
+                  }
+                  img.removeAttribute('data-fb-src');
+                  img.removeAttribute('data-fb');
+                  img.style.display = '';
+                  img.src = bust;
+                });
+                var holder = imgBox.querySelectorAll('svg[data-fb-holder], .t-ext');
+                holder.forEach(function (el) { el.remove(); });
+                card.setAttribute('data-has-thumb', '1');
+              }
+            }
+            done(true);
+          }).catch(function (e) { done(false, String(e && e.message || e)); });
+      };
+      poll();
+    }).catch(function (e) { done(false, String(e && e.message || e)); });
+  };
+
   /* ---- 云端改名：OpenList 与本地记录同步 ---- */
   window.__renameCloudFile = function (btn) {
     var path = btn.getAttribute('data-cloud-path');
