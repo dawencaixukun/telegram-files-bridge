@@ -2,6 +2,7 @@
 """乱码命名测试：判定/提示词/解析/防重名/确认改名台账同步（mock）。"""
 import asyncio
 import os
+import pathlib
 import sys
 import tempfile
 import unittest
@@ -152,6 +153,27 @@ class ConfirmRenameTest(unittest.TestCase):
                 self.assertEqual(cfg["custom_prompt"], "自定义")
                 mode = os.stat(os.path.join(td, "secrets", ".rename_api_key")).st_mode
                 self.assertEqual(mode & 0o777, 0o600)
+
+    def test_partial_save_keeps_other_half(self):
+        # 设置页只存视觉模型、乱码页只存目录/来源，互不覆盖已存值
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, "state", n)), \
+                 mock.patch.object(rs.paths, "secrets",
+                                   lambda n="": os.path.join(td, "secrets", n)):
+                rs.save_config("https://x/v1", "m1", "提示", "/onedrive/yello",
+                               "k", source="local", local_root="/dl")
+                rs.save_config(root="/onedrive/other", source="cloud")
+                cfg = rs.load_config()
+                self.assertEqual((cfg["base_url"], cfg["model"],
+                                  cfg["custom_prompt"]),
+                                 ("https://x/v1", "m1", "提示"))
+                self.assertEqual(cfg["local_root"], "/dl")
+                rs.save_config(base_url="https://y/v1", model="m2")
+                cfg = rs.load_config()
+                self.assertEqual((cfg["root"], cfg["source"]),
+                                 ("/onedrive/other", "cloud"))
+                self.assertTrue(rs.public_config()["has_key"])
 
 
 class LocalSourceTest(unittest.TestCase):
@@ -350,9 +372,17 @@ class RenamePageRenderTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.body.decode("utf-8")
         self.assertIn("乱码命名", body)
-        for label in ("base_url", "api_key", "model", "拉取模型",
-                      "云端（归档目录）", "本地（下载落地目录）"):
+        # 视觉模型三项已移设置页，乱码页只留扫描来源/目录/操作
+        for label in ("云端（归档目录）", "本地（下载落地目录）",
+                      "云端扫描目录", "本地扫描目录", "视觉模型在设置页配置"):
             self.assertIn(label, body)
+        for gone in ('id="rn-base"', 'id="rn-key"', 'id="rn-model"', "拉取模型"):
+            self.assertNotIn(gone, body)
+        settings = (pathlib.Path(__file__).parent.parent
+                    / "templates/settings.html").read_text(encoding="utf-8")
+        for label in ("视觉模型", "base_url", "api_key", "model", "拉取模型",
+                      "自定义提示词", "secrets (600)"):
+            self.assertIn(label, settings)
 
 
 if __name__ == "__main__":

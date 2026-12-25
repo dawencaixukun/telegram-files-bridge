@@ -427,6 +427,65 @@
     </div>
   </div>
 
+  <!-- 视觉模型（乱码命名拟名用）：base_url/api_key/model/自定义提示词 -->
+  <div class="card pad-lg mb-4" x-data="visionModelCard()" x-init="load()" style="order:10;">
+    <div class="card-head u-jcsb-c12">
+      <h2 class="card-title">视觉模型 <span class="rn-config-sub">OpenAI 兼容 · 乱码命名拟名用</span></h2>
+      <span class="pill u-shrink0" :class="hasKey ? 'archived' : 'pending'">
+        <span class="p-dot"></span><span x-text="hasKey ? '已存 api_key' : '未存 api_key'"></span>
+      </span>
+    </div>
+    <div class="rn-grid">
+      <div class="field rn-field">
+        <label for="vm-base">接口地址 <span class="rn-label-en">base_url</span></label>
+        <input id="vm-base" class="input" x-model="baseUrl" placeholder="如 https://magpie.example.com/v1">
+        <span class="hint">OpenAI 兼容接口地址，拉取模型与拟名都走它</span>
+      </div>
+      <div class="field rn-field">
+        <div class="rn-label-row"><label for="vm-key">API 密钥 <span class="rn-label-en">api_key</span></label><span class="rn-tag">secrets (600)</span></div>
+        <div class="rn-key-wrap">
+          <input id="vm-key" class="input" :type="showKey ? 'text' : 'password'" x-model="apiKey" placeholder="留空不改已存 key" autocomplete="off">
+          <button class="rn-eye" type="button" title="显示/隐藏" @click="showKey = !showKey"><svg class="icon"><use :href="showKey ? '#ic-eye-off' : '#ic-eye'"/></svg></button>
+        </div>
+        <span class="hint">不回显，留空保留已存 Key</span>
+      </div>
+      <div class="field rn-field">
+        <label for="vm-model">模型名称 <span class="rn-label-en">model</span></label>
+        <div class="rn-model-row">
+          <input id="vm-model" class="input" x-model="model" list="vm-model-list" placeholder="可手动输入或拉取选择">
+          <datalist id="vm-model-list"><template x-for="m in models" :key="m"><option :value="m"></option></template></datalist>
+          <button class="btn sm rn-fetch" type="button" :disabled="fetching" @click="fetchModels()" x-text="fetching ? '拉取中…' : '拉取模型'">拉取模型</button>
+        </div>
+        <span class="hint">支持下拉选择已拉取模型，也可直接手动修改</span>
+      </div>
+    </div>
+    <div class="rn-error" x-show="error" x-cloak>
+      <svg class="icon"><use href="#ic-alert"/></svg>
+      <span x-text="error"></span>
+      <button class="btn xs rn-example" type="button" @click="fillExample()">填入示例地址</button>
+    </div>
+    <button class="rn-prompt-row" type="button" @click="promptOpen = !promptOpen">
+      <svg class="icon rn-prompt-chevron" :style="promptOpen ? '' : 'transform:rotate(-90deg)'"><use href="#ic-chevron"/></svg>
+      <span>自定义提示词（高级）</span>
+      <span class="rn-tag rn-prompt-state" x-text="'当前：' + (customPrompt.trim() ? '自定义提示词' : '默认提示词')"></span>
+    </button>
+    <div x-show="promptOpen" x-cloak>
+      <div class="field rn-field">
+        <textarea id="vm-prompt" class="input" rows="5" x-model="customPrompt"></textarea>
+        <span class="hint">留空用默认；可按你的模型脾气自行添加/改写</span>
+      </div>
+      <p class="set-mini" x-text="'默认提示词：' + defaultPrompt"></p>
+    </div>
+    <div class="row" style="gap:10px;margin-top:16px;align-items:center;">
+      <button class="btn primary" style="min-width:120px;height:38px;padding:9px 18px;" :disabled="saving" @click="save()">
+        <span x-show="saving" class="spinner"></span>
+        <svg x-show="!saving" class="icon"><use href="#ic-check"/></svg>
+        保存视觉模型
+      </button>
+      <span class="set-mini" x-text="hasKey ? '已存 api_key，保存后仅本机留存' : '未存 api_key，保存后仅本机留存'"></span>
+    </div>
+  </div>
+
   <!-- 归档与自动转存：一行一条设置，只留控件本身，不写说明文字 -->
   <div class="card pad-lg mb-4 set-span-2" x-data="archiveSettingsCard()" x-init="load()" style="order:11;">
     <div class="card-head u-jcsb-c12">
@@ -946,6 +1005,51 @@
           window.__toast('保存失败', 'error', '网络错误：' + e);
           return null;
         });
+      }
+    };
+  }
+
+  function visionModelCard() {
+    return {
+      baseUrl: '', apiKey: '', model: '', models: [], hasKey: false,
+      customPrompt: '', defaultPrompt: '', showKey: false,
+      promptOpen: false, fetching: false, saving: false, error: '',
+      post: function (url, body) {
+        return fetch(url, { method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
+      },
+      load: function () {
+        var self = this;
+        fetch('/api/rename/config', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { var c = (d && d.config) || {};
+            self.baseUrl = c.base_url || ''; self.model = c.model || '';
+            self.customPrompt = c.custom_prompt || '';
+            self.defaultPrompt = c.default_prompt || '';
+            self.hasKey = !!c.has_key;
+          }).catch(function () {});
+      },
+      fetchModels: function () {
+        var self = this; this.fetching = true; this.error = '';
+        this.post('/api/rename/models', { base_url: this.baseUrl, api_key: this.apiKey })
+          .then(function (d) { self.fetching = false;
+            if (!d || !d.ok) { self.error = '拉取模型失败：' + ((d && d.message) || '未知错误'); return; }
+            self.models = d.models || [];
+            if (!self.model && self.models.length) self.model = self.models[0];
+            window.__toast('模型已拉取', 'success', d.message || '');
+          }).catch(function (e) { self.fetching = false; self.error = '拉取模型失败：网络错误 ' + e; });
+      },
+      fillExample: function () { this.baseUrl = 'https://magpie.example.com/v1'; this.error = ''; },
+      save: function () {
+        var self = this; this.saving = true;
+        // 只传视觉模型字段，扫描目录/来源在乱码页各存各的，不覆盖
+        this.post('/api/rename/config', { base_url: this.baseUrl, model: this.model,
+            api_key: this.apiKey, custom_prompt: this.customPrompt })
+          .then(function (d) { self.saving = false;
+            if (d && d.ok) { self.apiKey = ''; window.__toast('视觉模型已保存', 'success', d.message || ''); self.load(); }
+            else window.__toast('保存失败', 'error', (d && d.message) || '');
+          }).catch(function (e) { self.saving = false; window.__toast('保存失败', 'error', '网络错误：' + e); });
       }
     };
   }
