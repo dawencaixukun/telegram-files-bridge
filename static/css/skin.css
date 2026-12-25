@@ -1275,3 +1275,10 @@ tr.selected { background: var(--brand-wash) !important; }
 .pill-btns .pill-seg-r { border-left: 1px solid transparent; }
 .modal-backdrop[hidden] { display: none !important; }
 [hidden] { display: none !important; }
+
+/* ---------- 卡片角标图标尺寸修正 ----------
+   main.css 的 `.thumb .t-img svg`（0,2,1）优先级高于 `.vc-badge svg` / `.vc-play svg`（0,1,1），
+   会把角标里的文件图标与播放三角放大成 34px。这里用同级上下文选择器压回设计尺寸。 */
+.thumb .t-img .vc-badge svg { width: 12px; height: 12px; }
+.thumb .t-img .vc-play svg { width: 18px; height: 18px; margin-left: 2px; }
+.vc-badge-res { font-weight: 700; letter-spacing: 0.02em; }
