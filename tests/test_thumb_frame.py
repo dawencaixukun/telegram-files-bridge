@@ -129,9 +129,9 @@ class CloudFrameThumbTest(unittest.TestCase):
                                 "templates/partials/_cloud_cards.html"),
                    encoding="utf-8").read()
         self.assertLess(tpl.index("_frame_cached"), tpl.index("f.ol_thumb"))
-        # 单卡补图按钮：每张视频卡可直接补，不必滑回顶部进批量模式
-        self.assertIn("data-cloud-frame-btn", tpl)
-        self.assertIn("__frameCloudFile", tpl)
+        # 详细按钮：开详情弹窗，抽帧选封面在详情里
+        self.assertIn("data-cloud-detail-btn", tpl)
+        self.assertIn(">详细</button>", tpl)
         js = open(os.path.join(os.path.dirname(__file__), "..",
                                "static/js/app.js"), encoding="utf-8").read()
         self.assertIn("window.__frameCloudFile", js)
