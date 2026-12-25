@@ -39,7 +39,7 @@
     <span class="t-ext">{{ f.ext }}</span>
     {% endif %}
     {# 毛玻璃角标：扩展名 · 分辨率 / 时长（时长落右下，避开右上状态胶囊） #}
-    <span class="vc-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-file"/></svg>{{ f.ext }}{% if f.res_label %} · {{ f.res_label }}{% endif %}</span>
+    {% if f.res_label %}<span class="vc-badge vc-badge-res tnum">{{ f.res_label }}</span>{% endif %}
     {% if f.dur_str %}<span class="vc-dur tnum">{{ f.dur_str }}</span>{% endif %}
     {% if f.is_archived and f.cloud_path %}
     <button type="button" class="vc-play" title="播放" aria-label="播放 {{ f.name }}"

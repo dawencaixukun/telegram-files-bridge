@@ -1366,6 +1366,8 @@ window.__csrfToken = csrfToken;
     if (coverBtn) { coverBtn.disabled = false; coverBtn.textContent = '抽多帧选封面'; }
     modal.classList.add('show');
     modal.style.display = 'grid';
+    var lbReset = cdEl('cdLightbox');
+    if (lbReset) lbReset.style.display = 'none';
     document.body.style.overflow = 'hidden';
     fetch('/library/cloud/detail?path=' + encodeURIComponent(path),
           { headers: { 'Accept': 'application/json' } })
@@ -1385,6 +1387,7 @@ window.__csrfToken = csrfToken;
   };
   window.__closeCloudDetail = function () {
     if (window.__cdCoverTimer) { clearInterval(window.__cdCoverTimer); window.__cdCoverTimer = null; }
+    if (window.__cdCloseLightbox) window.__cdCloseLightbox();
     var modal = cdEl('cloudDetailModal');
     if (modal) { modal.classList.remove('show'); modal.style.display = 'none'; }
     document.body.style.overflow = '';

@@ -66,7 +66,8 @@
             {% endif %}
             {# 取回中状态胶囊（轮询 JS 控制显隐，与旧表格共用同一 data-ret-pill 契约） #}
             <span class="pill pending" style="display:none;" data-ret-pill data-cloud-path="{{ f.cloud_path }}"><span class="p-dot"></span>取回中</span>
-            {% if f._ext_label %}<span class="vc-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-file"/></svg>{{ f._ext_label }}{% if f._res_label %} · {{ f._res_label }}{% endif %}</span>{% endif %}
+            {# 卡片标题下方已标明视频/文件类型，封面只保留有用的分辨率角标；不再叠 MP4 文件图标 #}
+            {% if f._res_label %}<span class="vc-badge vc-badge-res tnum">{{ f._res_label }}</span>{% endif %}
             {% if f._dur_label %}<span class="vc-dur tnum">{{ f._dur_label }}</span>{% endif %}
             {% if f._frame_selectable and f.status != 'missing' %}
             <button type="button" class="vc-play" title="播放" aria-label="播放 {{ f.filename }}"
