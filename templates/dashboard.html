@@ -4,124 +4,182 @@
 {% block page_id %}dashboard{% endblock %}
 {% block active_nav %}dashboard{% endblock %}
 {% block page_title %}总览{% endblock %}
+{% block page_subtitle %}TG 资源自动归档管理后台{% endblock %}
 
 {% block content %}
-<!-- KPI row：顶部 3 张卡片（累计下载/上传合并卡 + 本地磁盘占用 + 云端归档累计） -->
+{% set _disk = (stats.get('disk') if stats else none) or {'used_gb': 0, 'total_gb': 0, 'pct': 0} %}
+<!-- 顶部 3 张 KPI 卡片：累计下载/上传 · 本地磁盘占用 · 云端归档累计 -->
 <div class="grid g-3 u-mb5">
   {% for k in (stats.get('kpis') if stats else []) %}
   {% set sub_items = k.get('items') %}
   {% set _click = k.get('click') %}
-  <div class="card kpi{% if sub_items %} kpi-dual{% endif %}{% if _click %} kpi-clickable{% endif %}"
-       {% if _click == 'disk' %}role="button" tabindex="0" title="点击查看目录级占用明细"
-       onclick="window.__openDiskBreakdown && window.__openDiskBreakdown(this)"
-       onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.__openDiskBreakdown&&window.__openDiskBreakdown(this);}"{% endif %}>
+  {% if sub_items %}
+  <div class="card kpi kpi-dual">
     <div class="k-head">
       <span class="k-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#{{ k.icon }}"/></svg></span>
       {{ k.label }}
     </div>
-    {% if sub_items %}
     <div class="k-dual-grid">
       {% for item in sub_items %}
+      {% set _c = '#38BDF8' if item.id == 'kpi-dl-total' else '#F59E0B' %}
       <div class="k-dual-col">
         <div class="k-dual-label">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="{{ item.color }}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#{{ item.icon }}"/></svg>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="{{ _c }}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#{{ item.icon }}"/></svg>
           <span>{{ item.label }}</span>
         </div>
         <div class="k-value tnum"{% if item.id %} id="{{ item.id }}"{% endif %}>{{ item.value }}<small>{{ item.unit }}</small></div>
+        <svg class="k-dual-spark" viewBox="0 0 92 28" preserveAspectRatio="none" fill="none" aria-hidden="true">
+          <polyline points="{{ item.points }}" stroke="{{ _c }}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        </svg>
       </div>
       {% endfor %}
     </div>
-    {% else %}
-    <div class="k-value tnum"{% if k.id %} id="{{ k.id }}"{% endif %}{% if k.value_color %} style="color:{{ k.value_color }};"{% endif %}>{{ k.value }}<small>{{ k.unit }}</small></div>
+  </div>
+  {% elif _click == 'disk' %}
+  <div class="card kpi kpi-clickable" role="button" tabindex="0" title="点击查看目录级占用明细"
+       onclick="window.__openDiskBreakdown && window.__openDiskBreakdown(this)"
+       onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.__openDiskBreakdown&&window.__openDiskBreakdown(this);}">
+    <div class="k-head">
+      <span class="k-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#{{ k.icon }}"/></svg></span>
+      {{ k.label }}
+    </div>
+    <div class="k-value tnum" id="kpi-disk-used">{{ _disk.used_gb }}<small>GB / {{ _disk.total_gb }} GB</small></div>
+    <div class="k-bar" aria-hidden="true"><span style="width: {{ [ [_disk.pct, 0] | max, 100 ] | min }}%;"></span></div>
+    <div class="k-foot">
+      <span class="k-sub">已用 {{ _disk.pct }}%</span>
+      <span class="kpi-hint">查看明细 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-arrow-right"/></svg></span>
+    </div>
+  </div>
+  {% else %}
+  <div class="card kpi">
+    <div class="k-head">
+      <span class="k-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#{{ k.icon }}"/></svg></span>
+      {{ k.label }}
+    </div>
+    <div class="k-value tnum"{% if k.id %} id="{{ k.id }}"{% endif %}>{{ k.value }}<small>{{ k.unit }}</small></div>
     <div class="k-foot">
       <span class="delta {{ k.d }}" style="{% if not k.delta %}display:none;{% endif %}">{{ k.delta }}</span>
-      {% if _click == 'disk' %}
-      <span class="kpi-hint" style="font-size:12px;color:var(--text-3);margin-right:auto;">查看明细 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-chevron"/></svg></span>
-      {% endif %}
-      <svg class="spark" width="90" height="30" viewBox="0 0 92 32" fill="none" aria-hidden="true">
-        <polyline points="{{ k.points }}" stroke="{{ k.spark }}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <svg class="spark" width="92" height="30" viewBox="0 0 92 30" fill="none" aria-hidden="true">
+        <polyline points="{{ k.points }}" stroke="{{ k.spark }}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </div>
-    {% endif %}
   </div>
+  {% endif %}
   {% endfor %}
 </div>
 
-<div class="card pad-lg u-mb5">
-  <div class="card-head">
-    <h2 class="card-title">实时速率</h2>
-    <div style="display:flex;gap:16px;">
-      {% for ln in ((stats.get('summary') or [{}])[0].get('lines') if stats and stats.get('summary') else []) %}
-      <span style="display:inline-flex;align-items:center;gap:6px;font-size:13px;">
-        <span style="width:10px;height:10px;border-radius:50%;background:{{ ln.color }};display:inline-block;"></span>
-        <span style="color:var(--text-2);">{{ ln.label }}</span>
-        <b style="color:{{ ln.color }};font-variant-numeric:tabular-nums;" id="summary-speed-{{ ln.speed_key }}">{{ ln.value }}</b>
-      </span>
-      {% endfor %}
+<!-- 实时网络速率：蓝(下载) / 琥珀(上传) 双色发光面积图 -->
+{% set _summary = (stats.get('summary') if stats else []) or [] %}
+{% set _lines = (_summary[0].get('lines') if _summary else []) or [] %}
+{% set _ns = namespace(dl=None, ul=None) %}
+{% for ln in _lines %}
+  {% if ln.speed_key == 'download' %}{% set _ns.dl = ln %}{% elif ln.speed_key == 'upload' %}{% set _ns.ul = ln %}{% endif %}
+{% endfor %}
+<div class="card pad-lg u-mb5" id="speedCard">
+  <div class="card-head u-jcsb" style="margin-bottom: 10px;">
+    <div class="u-flex-c10" style="flex-wrap: wrap; gap: 16px;">
+      <h2 class="card-title">实时网络速率</h2>
+      <div class="speed-legend">
+        {% if _ns.dl %}
+        <span class="lg-item"><span class="lg-dot" style="background:#38BDF8;box-shadow:0 0 8px rgba(56,189,248,.7);"></span><span class="lg-label">下载</span><b class="tnum" style="color:#38BDF8;" id="summary-speed-download">{{ _ns.dl.value }}</b></span>
+        {% endif %}
+        {% if _ns.ul %}
+        <span class="lg-item"><span class="lg-dot" style="background:#F59E0B;box-shadow:0 0 8px rgba(245,158,11,.7);"></span><span class="lg-label">上传</span><b class="tnum" style="color:#F59E0B;" id="summary-speed-upload">{{ _ns.ul.value }}</b></span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="seg" role="tablist" aria-label="速率时间范围">
+      <button type="button" class="active" data-speed-range="live">实时</button>
+      <button type="button" data-speed-range="1h" title="仅实时窗口可用">1小时</button>
+      <button type="button" data-speed-range="24h" title="仅实时窗口可用">24小时</button>
     </div>
   </div>
-  {# 双折线实时图：上传（紫 #a78bfa）+ 下载（青 #22d3ee）同图，全宽展开且两线相互交替高低 #}
-  <svg id="speed-chart" width="100%" height="130" viewBox="0 0 460 130" preserveAspectRatio="none"
-       fill="none" aria-hidden="true" style="display:block;width:100%;overflow:visible;">
-    <defs>
-      <linearGradient id="grad-speed-download" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#7ba0a8" stop-opacity="0.28"/>
-        <stop offset="100%" stop-color="#7ba0a8" stop-opacity="0.0"/>
-      </linearGradient>
-      <linearGradient id="grad-speed-upload" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#c8a45e" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="#c8a45e" stop-opacity="0.0"/>
-      </linearGradient>
-    </defs>
-    <!-- 背景参考标线（水平刻度虚线） -->
-    <line x1="8" y1="32" x2="452" y2="32" stroke="currentColor" stroke-opacity="0.07" stroke-dasharray="4 4" stroke-width="1"/>
-    <line x1="8" y1="68" x2="452" y2="68" stroke="currentColor" stroke-opacity="0.07" stroke-dasharray="4 4" stroke-width="1"/>
-    <line x1="8" y1="104" x2="452" y2="104" stroke="currentColor" stroke-opacity="0.07" stroke-dasharray="4 4" stroke-width="1"/>
-
-    <!-- 渐变面积图层：下载与上传相互高低层叠 -->
-    <polygon id="speed-area-download" fill="url(#grad-speed-download)" points=""/>
-    <polygon id="speed-area-upload" fill="url(#grad-speed-upload)" points=""/>
-
-    {% set s0 = ((stats.get('summary') or [None])[0] if stats else None) %}
-    {% if s0 %}
-    {% for ln in (s0.get('lines') or []) %}
-    <path id="speed-line-{{ ln.speed_key }}"
-          data-speed-key="{{ ln.speed_key }}"
-          data-color="{{ ln.color }}"
-          data-points="{{ ln.points }}"
-          data-raw="{{ ln.raw | join(' ') }}"
-          d="{{ ln.path }}"
-          stroke="{{ ln.color }}" stroke-width="1.8"
-          stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-    {% endfor %}
-    {% endif %}
-  </svg>
+  <div class="speed-chart-wrap">
+    <span class="idle-badge" id="speedIdleBadge"><span class="idle-dot"></span>当前空闲</span>
+    <svg id="speed-chart" width="100%" height="150" viewBox="0 0 460 150" preserveAspectRatio="none"
+         fill="none" aria-hidden="true" style="display:block;width:100%;overflow:visible;">
+      <defs>
+        <linearGradient id="grad-speed-download" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.0"/>
+        </linearGradient>
+        <linearGradient id="grad-speed-upload" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.26"/>
+          <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.0"/>
+        </linearGradient>
+        <filter id="glow-download" x="-20%" y="-40%" width="140%" height="180%">
+          <feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <filter id="glow-upload" x="-20%" y="-40%" width="140%" height="180%">
+          <feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <!-- 水平参考线 -->
+      <line x1="8" y1="30" x2="452" y2="30" stroke="currentColor" stroke-opacity="0.055" stroke-dasharray="3 5" stroke-width="1"/>
+      <line x1="8" y1="72" x2="452" y2="72" stroke="currentColor" stroke-opacity="0.055" stroke-dasharray="3 5" stroke-width="1"/>
+      <line x1="8" y1="114" x2="452" y2="114" stroke="currentColor" stroke-opacity="0.055" stroke-dasharray="3 5" stroke-width="1"/>
+      <!-- 空闲基线（全 0 时展示，不画大面积空白框） -->
+      <line id="speedIdleLine" x1="8" y1="140" x2="452" y2="140" stroke="#38BDF8" stroke-opacity="0.38" stroke-dasharray="4 6" stroke-width="1.4"/>
+      <!-- 渐变面积图层 -->
+      <polygon id="speed-area-download" fill="url(#grad-speed-download)" points=""/>
+      <polygon id="speed-area-upload" fill="url(#grad-speed-upload)" points=""/>
+      {% if _ns.dl %}
+      <path id="speed-line-download" data-speed-key="download" data-color="#38BDF8"
+            data-points="{{ _ns.dl.points }}" data-raw="{{ _ns.dl.raw | join(' ') }}"
+            d="{{ _ns.dl.path }}" stroke="#38BDF8" stroke-width="2.2" filter="url(#glow-download)"
+            stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      {% endif %}
+      {% if _ns.ul %}
+      <path id="speed-line-upload" data-speed-key="upload" data-color="#F59E0B"
+            data-points="{{ _ns.ul.points }}" data-raw="{{ _ns.ul.raw | join(' ') }}"
+            d="{{ _ns.ul.path }}" stroke="#F59E0B" stroke-width="2" filter="url(#glow-upload)"
+            stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      {% endif %}
+    </svg>
+    <div class="speed-axis tnum" aria-hidden="true">
+      <span>−28s</span><span>−21s</span><span>−14s</span><span>−7s</span><span>现在</span>
+    </div>
+  </div>
 </div>
 
-
-<!-- Recent tasks -->
-<div class="card pad-lg ledger">
-  <div class="card-head u-jcsb">
-    <div>
+<!-- 任务动态 -->
+<div class="card pad-lg">
+  <div class="card-head u-jcsb" style="margin-bottom: 6px;">
+    <div class="u-flex-c10" style="flex-wrap: wrap; gap: 14px;">
       <h2 class="card-title">任务动态</h2>
+      <div class="task-filter" role="tablist" aria-label="任务状态筛选">
+        <button type="button" class="fpill active" data-tf="all">全部</button>
+        <button type="button" class="fpill" data-tf="archived">已归档</button>
+        <button type="button" class="fpill" data-tf="download">下载中</button>
+        <button type="button" class="fpill" data-tf="failed">失败</button>
+      </div>
     </div>
-    <a class="btn sm ghost" href="/tasks">查看全部 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-chevron"/></svg></a>
+    <a class="btn sm ghost" href="/tasks">查看全部 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-external"/></svg></a>
   </div>
   <div class="table-wrap">
-    <table>
+    <table class="dash-tasks" id="dashTasksTable">
       <thead>
-        <tr><th>时间</th><th>来源</th><th>文件名</th><th>大小</th><th>状态</th></tr>
+        <tr><th style="width:130px;">时间</th><th style="width:170px;">来源</th><th>文件名</th><th style="width:110px;">大小</th><th style="width:120px;">状态</th></tr>
       </thead>
       <tbody>
         {% for t in recent_tasks %}
-        <tr>
-          <td>{{ t.time }}</td>
-          <td>{{ t.source }}<span class="sub">msg {{ t.msg_id }}</span></td>
-          <td><a class="link" href="/tasks/{{ t.id }}">{{ t.filename }}</a></td>
-          <td>{{ t.size }}</td>
+        <tr data-status="{{ t.status }}" class="dash-task-row">
+          <td class="tnum muted">{{ t.time }}</td>
+          <td>{{ t.source }}<span class="sub tnum">msg {{ t.msg_id }}</span></td>
+          <td>
+            <div class="file-cell">
+              <span class="file-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-video"/></svg></span>
+              <a class="link file-name" href="/tasks/{{ t.id }}">{{ t.filename }}</a>
+            </div>
+          </td>
+          <td class="tnum">{{ t.size }}</td>
           <td>{{ pill(t.status) }}</td>
         </tr>
         {% endfor %}
+        {% if not recent_tasks %}
+        <tr><td colspan="5"><div class="empty" style="padding: 36px 12px;"><div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div><h3>暂无任务动态</h3><p>提交下载或归档后，最近的任务会实时出现在这里。</p></div></td></tr>
+        {% endif %}
+        <tr id="dashEmptyFilterRow" style="display:none;"><td colspan="5"><div class="empty" style="padding: 28px 12px;"><p>当前筛选条件下没有任务。</p></div></td></tr>
       </tbody>
     </table>
   </div>
@@ -130,34 +188,34 @@
 
 {% block js %}
 <script>
-  // 实时速率双平滑曲线：每 2s 轮询 /api/speeds，在同一 SVG（460×130 视区）内
-  // 同时重绘上传（旧金 #c8a45e）与下载（蓝晒青 #7ba0a8）两条 Catmull-Rom 平滑曲线
-  // （替代 polyline 生硬尖角）。曲线只反映真实速率，空闲为贴底平线且静止。
-  // 服务端经 data-raw 下发原始 bps 序列，首屏与轮询共用同一套联合峰值归一化
-  // 几何 + 平滑算法（前后端一致，无跳变）。hx-boost 切页离开时停表防泄漏。
+  // 实时速率双色发光面积图：每 2s 轮询 /api/speeds，在同一 SVG（460×150 视区）内
+  // 重绘下载（晴空蓝 #38BDF8）与上传（琥珀金 #F59E0B）两条 Catmull-Rom 平滑曲线。
+  // 曲线只反映真实速率；空闲（全 0）时展示贴底虚线与「当前空闲」徽章。
   (function () {
-    var W = 460, H = 130, PAD_X = 8, PAD_Y = 14;
+    var W = 460, H = 150, PAD_X = 8, PAD_Y = 18;
     var MAX_PTS = 14;
 
     var lines = [
-      { key: 'upload',   color: '#c8a45e',
-        speedEl: document.getElementById('summary-speed-upload'),
-        pathEl: document.getElementById('speed-line-upload'),
-        area: document.getElementById('speed-area-upload') },
-      { key: 'download', color: '#7ba0a8',
+      { key: 'download', color: '#38BDF8',
         speedEl: document.getElementById('summary-speed-download'),
         pathEl: document.getElementById('speed-line-download'),
         area: document.getElementById('speed-area-download') },
+      { key: 'upload', color: '#F59E0B',
+        speedEl: document.getElementById('summary-speed-upload'),
+        pathEl: document.getElementById('speed-line-upload'),
+        area: document.getElementById('speed-area-upload') },
     ].filter(function (l) { return l.pathEl; });
     if (!lines.length) return;
 
-    // 初始化：直接使用服务端下发的原始 bps 序列（与首屏 path 一一对应）
     lines.forEach(function (l) {
       var raw = (l.pathEl.getAttribute('data-raw') || '').trim();
       l.series = raw ? raw.split(/\s+/).map(parseFloat) : [];
-      while (l.series.length < MAX_PTS) l.series.unshift(0); // 满窗补 0
+      while (l.series.length < MAX_PTS) l.series.unshift(0);
       l.series = l.series.slice(-MAX_PTS);
     });
+
+    var idleBadge = document.getElementById('speedIdleBadge');
+    var idleLine = document.getElementById('speedIdleLine');
 
     // Catmull-Rom → 三次贝塞尔（张力 1/6，与后端 _speed_chart_smooth_path 一致）
     function smoothPath(coords) {
@@ -177,11 +235,13 @@
     }
 
     function redraw() {
-      // 联合峰值归一化：两条线共用同一峰值，保证同量纲可比
       var joint = 0;
       lines.forEach(function (l) {
         l.series.forEach(function (v) { if (v > joint) joint = v; });
       });
+      var idle = joint <= 0;
+      if (idleBadge) idleBadge.classList.toggle('show', idle);
+      if (idleLine) idleLine.style.display = idle ? '' : 'none';
       var usableH = H - 2 * PAD_Y;
       var step = (W - 2 * PAD_X) / (MAX_PTS - 1);
 
@@ -189,20 +249,20 @@
         var coords = l.series.map(function (v, i) {
           return [PAD_X + i * step, (H - PAD_Y) - (v / joint) * usableH];
         });
-        var d = smoothPath(coords);
+        var d = idle ? '' : smoothPath(coords);
         l.pathEl.setAttribute('d', d);
-        if (l.area && coords.length > 1) {
-          var baseBottom = (H - 4).toFixed(1);
-          var ptStr = coords.map(function (c) {
-            return c[0].toFixed(1) + ',' + c[1].toFixed(1);
-          }).join(' ');
+        if (l.area && coords.length > 1 && !idle) {
+          var baseBottom = (H - 6).toFixed(1);
+          var ptStr = coords.map(function (c) { return c[0].toFixed(1) + ',' + c[1].toFixed(1); }).join(' ');
           l.area.setAttribute('points',
             coords[0][0].toFixed(1) + ',' + baseBottom + ' ' + ptStr + ' '
             + coords[coords.length - 1][0].toFixed(1) + ',' + baseBottom);
+        } else if (l.area) {
+          l.area.setAttribute('points', '');
         }
       });
     }
-    redraw(); // 首屏渲染（与轮询重绘同几何同算法，无跳变）
+    redraw();
 
     function push(key, bps) {
       var l = lines.find(function (x) { return x.key === key; });
@@ -213,36 +273,97 @@
 
     var timer = null;
     async function poll() {
-      if (!window.__pollAllowed || !window.__pollAllowed()) return;  // 后台标签页不轮询
+      if (!window.__pollAllowed || !window.__pollAllowed()) return;
       try {
         var r = await fetch('/api/speeds', { headers: { 'X-Requested-With': 'fetch' } });
         if (!r.ok) return;
         var d = await r.json();
-        if (d.upload && typeof d.upload.bps === 'number') {
-          push('upload', d.upload.bps);
-          var el = document.getElementById('summary-speed-upload');
-          if (el) el.textContent = d.upload.label || '0 B/s';
-        }
         if (d.download && typeof d.download.bps === 'number') {
           push('download', d.download.bps);
           var el2 = document.getElementById('summary-speed-download');
           if (el2) el2.textContent = d.download.label || '0 B/s';
         }
+        if (d.upload && typeof d.upload.bps === 'number') {
+          push('upload', d.upload.bps);
+          var el = document.getElementById('summary-speed-upload');
+          if (el) el.textContent = d.upload.label || '0 B/s';
+        }
         redraw();
       } catch (e) { /* 忽略瞬时网络波动 */ }
     }
-
     function start() {
       if (timer) return;
       poll();
       timer = setInterval(poll, 2000);
     }
-    function stop() {
-      if (timer) { clearInterval(timer); timer = null; }
-    }
-
+    function stop() { if (timer) { clearInterval(timer); timer = null; } }
     start();
     if (window.__pageOnLeave) window.__pageOnLeave(stop);
+
+    // 时间范围切换：当前仅实时窗口有真实采样，其余给出明确提示而非伪造曲线
+    document.querySelectorAll('[data-speed-range]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var range = btn.getAttribute('data-speed-range');
+        if (range !== 'live') {
+          if (window.__toast) window.__toast('当前仅提供实时速率窗口', 'info', '1 小时 / 24 小时历史聚合暂未开放');
+          return;
+        }
+        document.querySelectorAll('[data-speed-range]').forEach(function (b) { b.classList.toggle('active', b === btn); });
+      });
+    });
+
+    // 任务动态状态筛选
+    var filterMap = {
+      all: function () { return true; },
+      archived: function (s) { return s === 'archived' || s === 'downloaded' || s === 'completed'; },
+      download: function (s) { return s === 'download' || s === 'upload' || s === 'verify' || s === 'pending'; },
+      failed: function (s) { return s === 'failed' || s === 'isolated'; }
+    };
+    document.querySelectorAll('.task-filter [data-tf]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var tf = btn.getAttribute('data-tf');
+        document.querySelectorAll('.task-filter [data-tf]').forEach(function (b) { b.classList.toggle('active', b === btn); });
+        var shown = 0;
+        document.querySelectorAll('#dashTasksTable tr.dash-task-row').forEach(function (tr) {
+          var ok = (filterMap[tf] || filterMap.all)(tr.getAttribute('data-status') || '');
+          tr.style.display = ok ? '' : 'none';
+          if (ok) shown++;
+        });
+        var emptyRow = document.getElementById('dashEmptyFilterRow');
+        if (emptyRow) emptyRow.style.display = (shown === 0 && document.querySelectorAll('#dashTasksTable tr.dash-task-row').length > 0) ? '' : 'none';
+      });
+    });
   })();
 </script>
+<style>
+  .speed-legend { display: inline-flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .speed-legend .lg-item { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; }
+  .speed-legend .lg-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .speed-legend .lg-label { color: var(--text-3); }
+  .speed-legend b { font-weight: 700; font-size: 13px; }
+  .speed-chart-wrap { position: relative; padding-top: 4px; }
+  .speed-axis { display: flex; justify-content: space-between; padding: 6px 8px 0; font-size: 10.5px; color: var(--text-3); letter-spacing: 0.02em; }
+  .idle-badge {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    display: none; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text-3); font-size: 11.5px; font-weight: 600; z-index: 2;
+  }
+  .idle-badge.show { display: inline-flex; }
+  .idle-badge .idle-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .task-filter { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .task-filter .fpill { height: 28px; padding: 0 12px; font-size: 12px; }
+  .dash-tasks tbody td { padding-top: 13px; padding-bottom: 13px; }
+  .dash-tasks tbody tr:hover { background: rgba(255, 255, 255, 0.035); }
+  .file-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .file-ico {
+    width: 28px; height: 28px; border-radius: 8px; flex: none;
+    display: grid; place-items: center;
+    background: rgba(56, 189, 248, 0.12); color: #38BDF8;
+  }
+  .file-ico svg { width: 14px; height: 14px; }
+  .file-name { font-weight: 500; color: var(--text-1); word-break: break-all; }
+  .file-name:hover { color: #38BDF8; }
+</style>
 {% endblock %}

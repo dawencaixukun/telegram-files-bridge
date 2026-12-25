@@ -1,7 +1,7 @@
 {# ====================================================================
-   base.html — Root layout: glass shell, sidebar, topbar, blocks
-   Blocks: title, page_id, active_nav, ctx_chip, page_header, content,
-           js, body_extra
+   base.html — Root layout: dark geek shell, sidebar, topbar, blocks
+   Blocks: title, page_id, active_nav, page_title, page_subtitle, ctx_chip,
+           page_header, content, js, body_extra
    ==================================================================== #}
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
@@ -28,13 +28,11 @@
      绝不要改回手写固定字符串：改了 CSS/JS 但忘了改版本号，浏览器会一直用
      max-age=86400 的旧缓存，用户刷新也看不到改动（历史缺陷）。 #}
   {% set _v = asset_v() %}
-  {# 站点图标：与 README 顶部 logo 同源（3D 纸飞机图标）。
-     ico 是给标签页/书签的多尺寸位图，png 给 iOS 主屏与 PWA。 #}
   <link rel="icon" href="/static/favicon.ico?v={{ _v.favicon_ico }}" sizes="16x16 32x32 48x48 64x64 128x128">
   <link rel="apple-touch-icon" href="/static/favicon.png?v={{ _v.favicon_png }}">
   <link rel="stylesheet" href="/static/css/tokens.css?v={{ _v.tokens_css }}">
   <link rel="stylesheet" href="/static/css/main.css?v={{ _v.main_css }}">
-  {# skin.css 是「暗房」皮肤层：加载在 main.css 之后，只做覆盖，不改布局逻辑 #}
+  {# skin.css 是「暗夜极客」皮肤层：加载在 main.css 之后，只做覆盖，不改布局逻辑 #}
   <link rel="stylesheet" href="/static/css/skin.css?v={{ _v.skin_css }}">
   {% block head %}{% endblock %}
   {# 基础运行库与通用胶水统一在 head defer 按序加载：
@@ -58,11 +56,11 @@
     <aside class="sidebar" id="sidebar" aria-label="主导航">
       <div class="brand">
         <span class="logo" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 3.2c.4-.2.8.2.7.6l-3.1 16.4c-.1.5-.6.6-1 .3l-4.9-3.7-2.3 2.3c-.3.3-.7.2-.8-.2l-1.3-5.1L3.3 12c-.5-.2-.5-.8 0-1L21.6 3.2zM9.9 13.9l.2 3.1 1.5-1.6-1.7-1.5z"/></svg>
         </span>
         <span>
           <div class="name">TG 归档台</div>
-          <div class="ver">v0.1.0 · 预览</div>
+          <div class="ver">v0.1.0 · Beta</div>
         </span>
       </div>
 
@@ -86,16 +84,16 @@
 
         <div class="nav-group">
           <div class="group-label">资产</div>
-          <a class="nav-item {% if active_page == 'local' %}active{% endif %}" href="/library/local" aria-label="本地在存">
-            <svg class="nav-icon"><use href="#ic-hdd"/></svg><span>本地在存</span>
+          <a class="nav-item {% if active_page == 'local' %}active{% endif %}" href="/library/local" aria-label="本地缓存">
+            <svg class="nav-icon"><use href="#ic-hdd"/></svg><span>本地缓存</span>
             {% if local_unarchived %}<span class="badge accent">{{ local_unarchived }}</span>{% endif %}
           </a>
           <a class="nav-item {% if active_page == 'cloud' %}active{% endif %}" href="/library/cloud" aria-label="云端归档">
             <svg class="nav-icon"><use href="#ic-cloud"/></svg><span>云端归档</span>
             {% if isolated_count %}<span class="badge danger">{{ isolated_count }}</span>{% endif %}
           </a>
-          <a class="nav-item {% if active_nav == 'rename' %}active{% endif %}" href="/rename" aria-label="乱码命名">
-            <svg class="nav-icon"><use href="#ic-edit"/></svg><span>乱码命名</span>
+          <a class="nav-item {% if active_nav == 'rename' %}active{% endif %}" href="/rename" aria-label="批量重命名">
+            <svg class="nav-icon"><use href="#ic-edit"/></svg><span>批量重命名</span>
           </a>
         </div>
 
@@ -111,8 +109,8 @@
 
         <div class="nav-group">
           <div class="group-label">系统</div>
-          <a class="nav-item {% if active_nav == 'settings' %}active{% endif %}" href="/settings" aria-label="设置">
-            <svg class="nav-icon"><use href="#ic-cog"/></svg><span>设置</span>
+          <a class="nav-item {% if active_nav == 'settings' %}active{% endif %}" href="/settings" aria-label="系统设置">
+            <svg class="nav-icon"><use href="#ic-cog"/></svg><span>系统设置</span>
           </a>
         </div>
       </nav>
@@ -122,12 +120,12 @@
           <span class="dot {{ tg_dot_class }}" aria-hidden="true"></span>
           <span class="label"><b>{{ tg_label }}</b>{{ tg_sub }}</span>
         </a>
-        <div class="session-admin" style="font-size:11px;color:var(--text-3);padding:0 var(--space-3);display:flex;flex-direction:column;gap:5px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span>后端连接：{{ session_label }}</span>
+        <div class="session-admin" style="font-size:11px;color:var(--text-3);padding:0 4px;display:flex;flex-direction:column;gap:4px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span>后端：{{ session_label }} · 管理员</span>
             <span class="tnum">{% if running_count %}{{ running_count }} 运行中{% endif %}</span>
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <span>管理台：已登录</span>
             <span class="tnum">{{ now_fmt }}</span>
           </div>
@@ -147,14 +145,24 @@
         <button class="burger" id="burger" aria-label="打开菜单" onclick="window.__toggleDrawer()">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="15" y2="18"/></svg>
         </button>
-        <div class="page-title">{% block page_title %}总览{% endblock %}</div>
-        {% block ctx_chip %}{% endblock %}
+        <div class="page-title-wrap">
+          <div class="page-title">{% block page_title %}总览{% endblock %}</div>
+          <div class="page-sub">{% block page_subtitle %}{% endblock %}</div>
+        </div>
         <div class="spacer"></div>
         <div class="actions">
+          <div class="top-search" role="search" title="全局搜索（Ctrl / ⌘ + K）" onclick="window.__openSpotlightSearch && window.__openSpotlightSearch()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" placeholder="搜索文件或任务..." readonly aria-label="全局搜索" tabindex="-1">
+          </div>
+
+          <span class="latency-pill" id="backendLatency" title="后端接口延迟">
+            <span class="dot" aria-hidden="true"></span><span id="latencyText" class="tnum">-- ms</span>
+          </span>
+
           <div class="user-menu" x-data="{open:false}" :class="{'open': open}"
                @click.outside="open=false" @keydown.escape.window="open=false">
-            <button class="icon-btn" aria-label="告警提醒" @click="open=!open"
-                    style="width:40px;height:40px;">
+            <button class="icon-btn" aria-label="告警提醒" @click="open=!open">
               <svg><use href="#ic-bell"/></svg>
               {% if alert_count %}<span class="dot-badge">{{ alert_count }}</span>{% endif %}
             </button>
@@ -203,7 +211,7 @@
                 <svg><use href="#ic-key"/></svg>修改密码
               </button>
               <button class="dd-item" @click="open=false; location.href='/settings'">
-                <svg><use href="#ic-cog"/></svg>设置
+                <svg><use href="#ic-cog"/></svg>系统设置
               </button>
               <div class="dd-sep"></div>
               <button class="dd-item" @click="open=false; window.__logout()">
@@ -259,8 +267,9 @@
       <symbol id="ic-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
       <symbol id="ic-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
       <symbol id="ic-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
-      <symbol id="ic-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+      <symbol id="ic-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></symbol>
       <symbol id="ic-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></symbol>
+      <symbol id="ic-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></symbol>
       <symbol id="ic-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></symbol>
       <symbol id="ic-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></symbol>
       <symbol id="ic-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
@@ -282,8 +291,62 @@
       <symbol id="ic-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
       <symbol id="ic-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
       <symbol id="ic-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
-      <symbol id="ic-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></symbol>
+      <symbol id="ic-send" viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 3.2c.4-.2.8.2.7.6l-3.1 16.4c-.1.5-.6.6-1 .3l-4.9-3.7-2.3 2.3c-.3.3-.7.2-.8-.2l-1.3-5.1L3.3 12c-.5-.2-.5-.8 0-1L21.6 3.2z"/></symbol>
+      <symbol id="ic-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></symbol>
+      <symbol id="ic-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+      <symbol id="ic-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></symbol>
+      <symbol id="ic-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
+      <symbol id="ic-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+      <symbol id="ic-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+      <symbol id="ic-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.5-.7 1.5-1.5 0-.4-.1-.8-.3-1.1-.2-.3-.3-.7-.3-1.1 0-.8.7-1.5 1.5-1.5H16c3.3 0 6-2.7 6-6 0-5.5-4.5-9.8-10-9.8z"/></symbol>
+      <symbol id="ic-folder-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17l2-9h17l-2 9a2 2 0 0 1-2 1.6H4A2 2 0 0 1 2 17z"/><path d="M2 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v0"/></symbol>
+      <symbol id="ic-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></symbol>
+      <symbol id="ic-sort" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="14" y2="6"/><line x1="3" y1="12" x2="11" y2="12"/><line x1="3" y1="18" x2="8" y2="18"/><polyline points="17 9 20 6 23 9"/><line x1="20" y1="6" x2="20" y2="20"/></symbol>
+      <symbol id="ic-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+      <symbol id="ic-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></symbol>
+      <symbol id="ic-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
+      <symbol id="ic-file-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></symbol>
+      <symbol id="ic-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+      <symbol id="ic-clipboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></symbol>
+      <symbol id="ic-eraser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H7L3 16a2 2 0 0 1 0-3L13 3a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-9 8"/></symbol>
+      <symbol id="ic-rocket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></symbol>
+      <symbol id="ic-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></symbol>
+      <symbol id="ic-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></symbol>
+      <symbol id="ic-broom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 3l-7 7"/><path d="M14 6l4 4"/><path d="M5 21c1-4 3-7 7-9l3 3c-2 4-5 6-9 7z"/></symbol>
     </defs>
   </svg>
+
+  <script>
+    /* 顶栏后端延迟指示：真实探测 /health 往返耗时（不伪造数值） */
+    (function () {
+      var pill = document.getElementById('backendLatency');
+      var txt = document.getElementById('latencyText');
+      if (!pill || !txt || !window.fetch) return;
+      var timer = null;
+      function probe() {
+        if (document.hidden) return;
+        var t0 = performance.now();
+        fetch('/health', { headers: { 'X-Requested-With': 'fetch' }, cache: 'no-store' })
+          .then(function (r) { return r.json().then(function (d) { return { r: r, d: d }; }); })
+          .then(function (res) {
+            var ms = Math.max(1, Math.round(performance.now() - t0));
+            var beOk = !!(res.d && res.d.ok && (!res.d.backend || res.d.backend.ok));
+            txt.textContent = beOk ? (ms + 'ms') : '离线';
+            pill.classList.toggle('is-bad', !beOk);
+            pill.title = beOk ? ('后端接口延迟 ' + ms + 'ms') : '后端不可达';
+            if (!beOk) setTimeout(probe, 3000);
+          })
+          .catch(function () {
+            txt.textContent = '离线';
+            pill.classList.add('is-bad');
+            pill.title = '后端不可达';
+            setTimeout(probe, 3000);
+          });
+      }
+      probe();
+      timer = setInterval(probe, 15000);
+      if (window.__pageOnLeave) window.__pageOnLeave(function () { if (timer) clearInterval(timer); });
+    })();
+  </script>
 </body>
 </html>

@@ -1,97 +1,233 @@
 {% extends "base.html" %}
-{% block title %}本地在存 · TG 归档台{% endblock %}
+{% block title %}本地缓存 · TG 归档台{% endblock %}
 {% block page_id %}library-local{% endblock %}
 {% block active_nav %}library{% endblock %}
 {% block active_page %}local{% endblock %}
-{% block page_title %}本地在存{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">本地在存 · 在盘 {{ local_unarchived }}</span>{% endblock %}
-{% block content %}
+{% block page_title %}本地缓存{% endblock %}
+{% block page_subtitle %}管理服务器本地暂存文件与磁盘空间回收{% endblock %}
+{% block ctx_chip %}<span class="ctx-chip">本地缓存 · 在盘 {{ local_unarchived }}</span>{% endblock %}
+
+{% block head %}
 <style>
-/* ---- 本地在存复选框与卡片高亮 ---- */
-/* 复选框浮层同样压在缩略图上：底色走主题令牌，
-   否则浅色主题下会在亮页面上压出一小块深色方块（与网盘标识同一个毛病）。 */
-.thumb .card-check {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  padding: 3px;
-  border-radius: 6px;
-  background: var(--media-chip-bg, rgba(10, 12, 20, 0.55));
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+/* ---- 本地缓存页：存储分布 / 列表卡片 / 表格 / 批量条 ---- */
+.local-page-actions { margin-bottom: 18px; }
+
+.local-storage-card { padding: 20px 24px; margin-bottom: 18px; }
+.local-storage-head { margin-bottom: 14px; }
+.local-storage-head .card-title { margin: 0; }
+.local-storage-figure { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.local-storage-used {
+  font-family: var(--font-sans);
+  font-size: 34px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.local-storage-total { font-size: 15px; font-weight: 600; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.local-storage-sub { margin-top: 6px; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; line-height: 1.55; }
+
+.local-dist-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 12px;
+  margin-top: 18px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] .local-dist-bar { background: rgba(15, 23, 42, 0.08); }
+.local-dist-seg { height: 100%; min-width: 2px; border-radius: 999px; transition: width 0.45s var(--ease); }
+.local-dist-seg.blue { background: linear-gradient(90deg, #0EA5E9, #38BDF8); box-shadow: 0 0 12px rgba(56, 189, 248, 0.35); }
+.local-dist-seg.gray { background: #64748B; }
+.local-dist-bar.is-empty { background: repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 6px, transparent 6px 12px); }
+
+.local-dist-legend {
   display: flex;
   align-items: center;
-  justify-content: center;
-  z-index: 2;
-  cursor: pointer;
-  opacity: 0.9;
-  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  flex-wrap: wrap;
+  gap: 10px 26px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--text-2);
 }
-.thumb .card-check:hover {
-  opacity: 1;
-  background: var(--media-chip-bg-hover, rgba(10, 12, 20, 0.75));
-}
-.thumb .card-check .check,
-.table-wrap .check {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 17px;
-  height: 17px;
-  margin: 0;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  background: rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 0 0 1px rgba(10, 12, 20, 0.1);
-  cursor: pointer;
-  position: relative;
-  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-.thumb .card-check .check:hover,
-.table-wrap .check:hover {
-  background: rgba(255, 255, 255, 0.28);
-  border-color: rgba(255, 255, 255, 0.8);
-}
-.thumb .card-check .check:checked,
-.table-wrap .check:checked {
-  background: var(--brand, #7c3aed);
-  border-color: rgba(255, 255, 255, 0.75);
-}
-.thumb .card-check .check:checked::after,
-.table-wrap .check:checked::after {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 2px;
-  width: 5px;
-  height: 9px;
-  border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-.thumb .card-check .check:indeterminate,
-.table-wrap .check:indeterminate {
-  background: var(--brand, #7c3aed);
-  border-color: rgba(255, 255, 255, 0.75);
-}
-.thumb .card-check .check:indeterminate::after,
-.table-wrap .check:indeterminate::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 6px;
-  width: 9px;
-  height: 2px;
-  background: #fff;
-}
-.thumb.selected {
-  border-color: var(--brand, #7c3aed);
-  box-shadow: 0 0 0 1.5px var(--brand, #7c3aed), var(--glass-shadow);
-}
-tr.selected {
-  background: var(--brand-wash) !important;
+.local-dist-item { display: inline-flex; align-items: center; gap: 8px; }
+.local-dist-item .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.local-dist-item .dot.blue { background: #38BDF8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.65); }
+.local-dist-item .dot.gray { background: #64748B; }
+.local-dist-item .lbl { color: var(--text-2); }
+.local-dist-item b { color: var(--text-1); font-weight: 700; font-variant-numeric: tabular-nums; }
+.local-dist-meta { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.local-list-card { padding: 20px 24px 18px; }
+.local-list-form { margin: 0; }
+.local-list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap; margin-bottom: 12px; }
+.local-list-head .card-title { margin: 0; }
+.local-list-head-right { display: flex; align-items: center; justify-content: flex-end; gap: 10px 14px; flex-wrap: wrap; margin-left: auto; }
+.local-pills { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.local-cat-pill { position: relative; height: 30px; padding: 0 12px; font-size: 12px; cursor: pointer; user-select: none; }
+.local-cat-pill input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.local-cat-pill .cnt { opacity: 0.72; font-variant-numeric: tabular-nums; }
+.local-search { min-width: 220px; height: 34px; }
+.local-view-seg { flex: none; }
+.local-list-card .local-empty-card,
+.local-list-card .local-search-empty { background: var(--surface-2); border: 1px dashed var(--border); box-shadow: none; border-radius: 14px; }
+.local-filter-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.local-mini-select {
+  width: auto;
+  min-width: 124px;
+  max-width: 190px;
+  height: 32px;
+  padding: 6px 30px 6px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+  background-color: var(--surface-2);
 }
 
-/* ---- 底部浮动批量操作条 (Glassmorphism) ---- */
+.local-result-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.local-result-summary { padding: 6px 12px; }
+.local-selall { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+
+.local-table { width: 100%; min-width: 920px; border-collapse: collapse; }
+.local-table thead th { padding: 10px 12px; }
+.local-table tbody td { padding: 11px 12px; vertical-align: middle; }
+.local-row { cursor: pointer; }
+.local-thumb-cell { width: 56px; padding-right: 4px !important; }
+.local-mini {
+  position: relative;
+  width: 40px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: radial-gradient(120% 120% at 20% 10%, #1C2430 0%, #0E1116 70%);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-3);
+}
+[data-theme="light"] .local-mini { background: var(--surface-2); }
+.local-mini img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.local-mini svg { width: 18px; height: 18px; opacity: 0.62; }
+.local-mini .t-ext {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(11, 13, 16, 0.72);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1.5;
+}
+.local-name-cell { min-width: 180px; max-width: 340px; }
+.local-file-name {
+  font-weight: 600;
+  color: var(--text-1);
+  line-height: 1.45;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.local-file-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.local-ext-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brand-wash);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  color: #7DD3FC;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+[data-theme="light"] .local-ext-chip { color: #0369A1; }
+.local-dur { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3); }
+.local-path-cell { max-width: 230px; }
+.local-path-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+.local-path-pill svg { width: 12px; height: 12px; flex: none; opacity: 0.7; }
+.local-path-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-size-cell { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.local-time-cell { white-space: nowrap; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.local-status-cell { white-space: nowrap; }
+.local-actions-cell { white-space: nowrap; }
+.local-actions { display: inline-flex; align-items: center; gap: 4px; }
+.local-act {
+  height: 32px;
+  min-width: 32px;
+  width: auto;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-decoration: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+.local-act svg { width: 15px; height: 15px; flex: none; }
+.local-act:hover { background: var(--hover-bg); color: var(--text-1); border-color: var(--border); text-decoration: none; }
+.local-act:disabled { opacity: 0.38; cursor: not-allowed; background: transparent; border-color: transparent; }
+.local-act-archive { color: var(--brand); }
+.local-act-archive:hover { background: var(--brand-wash); color: #7DD3FC; border-color: rgba(56, 189, 248, 0.2); }
+.local-act-play { color: var(--text-2); }
+.local-act-play:hover { background: var(--brand-wash); color: var(--brand); border-color: rgba(56, 189, 248, 0.2); }
+.local-act-danger { color: var(--text-3); }
+.local-act-danger:hover { background: var(--err-bg); color: var(--err); border-color: rgba(239, 68, 68, 0.22); }
+.local-search-empty { margin-top: 12px; }
+
+/* 归档异常面板暗色收敛 */
+.local-failure-card {
+  background: rgba(248, 113, 113, 0.06) !important;
+  border: 1px solid rgba(248, 113, 113, 0.22) !important;
+  border-radius: var(--radius-card) !important;
+  margin-bottom: 18px;
+}
+.local-failure-card .failure-item-row { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 10px; }
+.local-failure-card .fail-cat-pill {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.local-failure-card .fail-cat-pill:hover { border-color: var(--border-strong); color: var(--text-1); }
+.local-failure-card .fail-cat-pill.active { background: var(--brand); border-color: transparent; color: var(--brand-ink); }
+
+/* 底部浮动批量操作条：暗色毛玻璃 */
 .floating-batch-bar {
   position: fixed;
   bottom: 28px;
@@ -108,53 +244,69 @@ tr.selected {
 .batch-bar-inner {
   display: flex;
   align-items: center;
-  gap: var(--space-4, 16px);
-  padding: 10px 20px;
-  background: var(--glass-bg-strong, rgba(20, 24, 38, 0.92));
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--glass-border-strong, rgba(255, 255, 255, 0.22));
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
-  border-radius: var(--radius-lg, 14px);
-  color: var(--text-1, #f3f4f6);
+  gap: 16px;
+  padding: 10px 16px 10px 18px;
+  background: rgba(19, 22, 28, 0.86);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  border-radius: 16px;
+  color: var(--text-1);
 }
-.batch-bar-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
+[data-theme="light"] .batch-bar-inner {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: var(--border-strong);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18);
 }
-.batch-bar-info strong {
-  color: var(--brand);
-  font-size: 15px;
-}
-.batch-bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.batch-bar-info { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.batch-bar-info strong { color: var(--brand); font-size: 15px; font-variant-numeric: tabular-nums; }
+.batch-bar-actions { display: flex; align-items: center; gap: 8px; }
+
+@media (max-width: 900px) {
+  .local-dist-meta { margin-left: 0; width: 100%; }
 }
 @media (max-width: 640px) {
-  .floating-batch-bar {
-    width: calc(100% - 32px);
-    left: 16px;
-    transform: none;
-    bottom: 20px;
-  }
-  .batch-bar-inner {
-    justify-content: space-between;
-    padding: 8px 12px;
-    gap: 8px;
-  }
+  .local-storage-card, .local-list-card { padding: 16px; }
+  .local-storage-used { font-size: 28px; }
+  .local-list-head-right { width: 100%; justify-content: flex-start; }
+  .local-search { flex: 1 1 100%; min-width: 0; }
+  .local-mini-select { flex: 1 1 calc(33.333% - 6px); min-width: 0; max-width: none; }
+  .floating-batch-bar { width: calc(100% - 32px); left: 16px; transform: none; bottom: 20px; }
+  .batch-bar-inner { justify-content: space-between; padding: 8px 12px; gap: 8px; }
+  @keyframes batchSlideUp { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 }
 </style>
+{% endblock %}
+
+{% block content %}
+{# 页面上下文真实文件分布：待归档视频 / 其他本地文件（字节） #}
+{% set dist = namespace(pending_video=0, other=0, total=0) %}
+{% for f in files %}
+  {% set _raw_bytes = f.get('size_bytes') if f.get('size_bytes') is not none else f.get('_size_bytes') %}
+  {% set _b = _raw_bytes|int if _raw_bytes is not none else 0 %}
+  {% set dist.total = dist.total + _b %}
+  {% set _a = f.get('archive') %}
+  {% if not (_a and _a.get('state') == 'done') and f.get('_is_video') %}
+    {% set dist.pending_video = dist.pending_video + _b %}
+  {% else %}
+    {% set dist.other = dist.other + _b %}
+  {% endif %}
+{% endfor %}
+{% set _all_count = (unarchived_count|default(files|length)) + (archived_count|default(0)) %}
+
+<div class="page-actions local-page-actions">
+  <button type="button" class="btn primary" onclick="window.__bulkArchiveLocal()" title="将选中的本地文件归档到云端">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-upload"/></svg>
+    归档选中项
+  </button>
+</div>
 
 <!-- 归档异常智能归类与一键批量重试看板 -->
-<div class="card pad-md mb-4 archive-failure-card" id="archiveFailureCard" x-data="archiveFailurePanel()" x-init="load()" x-show="total > 0" style="display:none;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.22);border-radius:var(--radius-lg);margin-bottom:var(--space-4);">
+<div class="card pad-md archive-failure-card local-failure-card" id="archiveFailureCard" x-data="archiveFailurePanel()" x-init="load()" x-show="total > 0" style="display:none;">
   <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
     <div class="u-flex-c10">
-      <span style="font-size:20px;">🚨</span>
+      <span class="icon-orb err" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-alert"/></svg></span>
       <div>
         <div style="font-weight:600;font-size:14px;color:var(--text-1);">
           归档异常告警中心 · 存在 <span class="tnum" style="color:var(--err);font-weight:700;" x-text="total">0</span> 个转存失败任务
@@ -165,7 +317,7 @@ tr.selected {
     <div class="row u-gap8">
       <button type="button" class="btn sm danger" :disabled="busy || !retryableCount" @click="retryAll()" title="重新调度所有失败的归档任务（本地文件已丢失的不可重试）">
         <span x-show="busy" class="spinner"></span>
-        <span x-show="!busy" x-text="retryableCount ? ('⚡ 一键重试全部失败任务') : '无可重试任务'">⚡ 一键重试全部失败任务</span>
+        <span x-show="!busy" x-text="retryableCount ? ('一键重试全部失败任务') : '无可重试任务'">一键重试全部失败任务</span>
         <span x-show="busy">正在重新调度…</span>
       </button>
       <button type="button" class="btn sm ghost" :disabled="busy" @click="dismissAll()"
@@ -184,52 +336,48 @@ tr.selected {
     <button type="button" class="fail-cat-pill" :class="activeCategory==='all'?'active':''" @click="setCategory('all')">
       全部 (<span x-text="total"></span>)
     </button>
-    <!-- 「上传被中断」「云端核验未完成」是新追加的两类：它们是线上 53 条告警的
-         全部内容，此前都落进 unknown 显示「❓ 未知异常」，用户看不出原因。
-         放在最前面，因为它们最常出现且都可一键重试。 -->
     <button type="button" class="fail-cat-pill" :class="activeCategory==='interrupted'?'active':''" @click="setCategory('interrupted')" x-show="categories.interrupted > 0">
-      ⏸️ 上传被中断 (<span x-text="categories.interrupted"></span>)
+      上传被中断 (<span x-text="categories.interrupted"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='verify_pending'?'active':''" @click="setCategory('verify_pending')" x-show="categories.verify_pending > 0">
-      🔎 云端核验未完成 (<span x-text="categories.verify_pending"></span>)
+      云端核验未完成 (<span x-text="categories.verify_pending"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='token_expired'?'active':''" @click="setCategory('token_expired')" x-show="categories.token_expired > 0">
-      🔑 鉴权过期 (<span x-text="categories.token_expired"></span>)
+      鉴权过期 (<span x-text="categories.token_expired"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='storage_full'?'active':''" @click="setCategory('storage_full')" x-show="categories.storage_full > 0">
-      💾 容量超限 (<span x-text="categories.storage_full"></span>)
+      容量超限 (<span x-text="categories.storage_full"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='conflict'?'active':''" @click="setCategory('conflict')" x-show="categories.conflict > 0">
-      ⚠️ 文件冲突 (<span x-text="categories.conflict"></span>)
+      文件冲突 (<span x-text="categories.conflict"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='timeout'?'active':''" @click="setCategory('timeout')" x-show="categories.timeout > 0">
-      🌐 网络超时 (<span x-text="categories.timeout"></span>)
+      网络超时 (<span x-text="categories.timeout"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='unknown'?'active':''" @click="setCategory('unknown')" x-show="categories.unknown > 0">
-      ❓ 未知异常 (<span x-text="categories.unknown"></span>)
+      未知异常 (<span x-text="categories.unknown"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='source_missing'?'active':''" @click="setCategory('source_missing')" x-show="categories.source_missing > 0">
-      🗑️ 本地文件已丢失 (<span x-text="categories.source_missing"></span>)
+      本地文件已丢失 (<span x-text="categories.source_missing"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='remote_changed'?'active':''" @click="setCategory('remote_changed')" x-show="categories.remote_changed > 0">
-      🔄 云端文件已变动 (<span x-text="categories.remote_changed"></span>)
+      云端文件已变动 (<span x-text="categories.remote_changed"></span>)
     </button>
     <button type="button" class="fail-cat-pill" :class="activeCategory==='remote_missing'?'active':''" @click="setCategory('remote_missing')" x-show="categories.remote_missing > 0">
-      🔍 云端对象不存在 (<span x-text="categories.remote_missing"></span>)
+      云端对象不存在 (<span x-text="categories.remote_missing"></span>)
     </button>
   </div>
 
   <!-- 失败任务明细 -->
   <div class="failure-list" style="margin-top:12px;max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
     <template x-for="j in filteredJobs" :key="j.id">
-      <div class="failure-item-row" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--surface-2);border-radius:var(--radius-sm);font-size:12px;gap:8px;">
+      <div class="failure-item-row" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:10px;font-size:12px;gap:8px;">
         <div style="min-width:0;flex:1;">
           <div style="font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="j.filename"></div>
           <div style="color:var(--err);margin-top:2px;font-size:11px;" x-text="j.categoryLabel + ' · ' + j.error"></div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
           <span class="sub tnum" x-text="j.size"></span>
-          <!-- 胶囊按钮组（与 OpenList 胶囊同几何）：左段重试（永久失败禁用），右段删除（随时可点，只删记录不动文件） -->
           <span class="pill-btns">
             <button type="button" class="btn xs ghost pill-seg-l" :disabled="j.retryable === false"
                     :title="j.retryable === false ? (j.suggestedFix || '该失败无法通过重试修复') : (j.retryMode === 'verify' ? '只重新核对云端大小，不会重新上传' : '单项重试')"
@@ -246,61 +394,90 @@ tr.selected {
   </div>
 </div>
 
-<div x-data="{view:'grid'}">
-  <!-- Filter + view toggle：htmx 局部刷新 #localFiles；
-       来源聊天选项来自真实账号聊天列表（chat_sources），不再硬编码 mock 聊天名 -->
-  <div class="card local-filter-card u-mb5">
-    <div class="row local-filter-row u-jcsb">
-      <form class="row local-filter-form" style="gap:var(--space-3);flex:1;" hx-get="/partials/local-files" hx-target="#localFiles" hx-swap="innerHTML" hx-trigger="change">
-        <div class="field" style="margin:0;min-width:130px;">
-          <label>分类</label>
-          <select class="select" name="category" aria-label="归档分类">
-            <option value="" {% if not selected_category %}selected{% endif %}>全部资产</option>
-            <option value="unarchived" {% if selected_category == 'unarchived' %}selected{% endif %}>⚡ 未归档</option>
-            <option value="archived" {% if selected_category == 'archived' %}selected{% endif %}>📦 已归档</option>
-          </select>
-        </div>
-        <div class="field" style="margin:0;min-width:130px;">
-          <label>来源聊天</label>
-          <select class="select" name="source" aria-label="来源聊天">
-            <option value="">全部</option>
-            {% for s in chat_sources %}<option value="{{ s.title }}">{{ s.title }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="field" style="margin:0;min-width:130px;">
-          <label>类型</label>
-          <select class="select" name="type" aria-label="文件类型">
-            <option value="">全部</option>
-            <option value="video">视频</option>
-            <option value="photo">图片</option>
-            <option value="audio">音频</option>
-            <option value="document">文档</option>
-          </select>
-        </div>
-        <div class="field" style="margin:0;min-width:120px;">
-          <label>大小</label>
-          <select class="select" name="size" aria-label="文件大小">
-            <option value="">全部</option>
-            <option value="lt100mb">&lt;100MB</option>
-            <option value="100mb-500mb">100-500MB</option>
-            <option value="gt1gb">&gt;1GB</option>
-          </select>
-        </div>
-      </form>
-      <div class="seg local-view-seg">
-        <button :class="view==='grid'?'active':''" @click="view='grid'" aria-label="网格视图">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-grid"/></svg>网格
-        </button>
-        <button :class="view==='table'?'active':''" @click="view='table'" aria-label="表格视图">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-list"/></svg>表格
-        </button>
-      </div>
-    </div>
+<!-- 本地存储分布：真实磁盘 / 衍生品 / 页面文件上下文 -->
+<div class="card pad-lg local-storage-card" id="localStorageCard"
+     data-pending-video-bytes="{{ dist.pending_video }}"
+     data-other-bytes="{{ dist.other }}"
+     data-local-total-bytes="{{ dist.total }}"
+     data-local-file-count="{{ files|length }}">
+  <div class="card-head u-jcsb local-storage-head">
+    <h2 class="card-title">本地存储分布</h2>
+    <span class="pill pending" id="localAutoCleanPill"><span class="p-dot"></span><span id="localAutoCleanText">读取中…</span></span>
   </div>
+  <div class="local-storage-figure">
+    <span class="local-storage-used tnum" id="localStorageUsed">—</span>
+    <span class="local-storage-total tnum" id="localStorageTotal">/ —</span>
+  </div>
+  <div class="local-storage-sub" id="localStorageSub">正在读取磁盘占用…</div>
+  <div class="local-dist-bar" id="localDistBar" role="img" aria-label="本地存储分布"></div>
+  <div class="local-dist-legend">
+    <span class="local-dist-item"><span class="dot blue"></span><span class="lbl">待归档视频</span><b class="tnum" id="legendPendingVideo">—</b></span>
+    <span class="local-dist-item"><span class="dot gray"></span><span class="lbl">其他</span><b class="tnum" id="legendOther">—</b></span>
+    <span class="local-dist-meta" id="localDerivMeta"></span>
+  </div>
+</div>
 
-  <!-- 结果区（数量条 + 网格/表格 + 空态，筛选时被 /partials/local-files 局部替换） -->
-  <div id="localFiles">
-    {% include "partials/_local_files.html" %}
+<!-- 缓存文件列表 -->
+<div x-data="{view:'table'}">
+  <div class="card pad-lg local-list-card">
+    <form id="localFilterForm" class="local-list-form"
+          hx-get="/partials/local-files" hx-target="#localFiles" hx-swap="innerHTML" hx-trigger="change">
+      <div class="local-list-head">
+        <h2 class="card-title">缓存文件列表</h2>
+        <div class="local-list-head-right">
+          <div class="local-pills" role="tablist" aria-label="缓存文件分类">
+            <label class="fpill local-cat-pill {% if not selected_category %}active{% endif %}" data-category="">
+              <input type="radio" name="category" value="" {% if not selected_category %}checked{% endif %}>
+              全部 <span class="cnt tnum">({{ _all_count }})</span>
+            </label>
+            <label class="fpill local-cat-pill {% if selected_category == 'unarchived' %}active{% endif %}" data-category="unarchived">
+              <input type="radio" name="category" value="unarchived" {% if selected_category == 'unarchived' %}checked{% endif %}>
+              待归档 <span class="cnt tnum">({{ unarchived_count|default(0) }})</span>
+            </label>
+            <label class="fpill local-cat-pill {% if selected_category == 'archived' %}active{% endif %}" data-category="archived">
+              <input type="radio" name="category" value="archived" {% if selected_category == 'archived' %}checked{% endif %}>
+              已同步 <span class="cnt tnum">({{ archived_count|default(0) }})</span>
+            </label>
+          </div>
+          <label class="search-box local-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-search"/></svg>
+            <input type="search" id="localSearch" placeholder="搜索本地缓存..." aria-label="搜索本地缓存文件" autocomplete="off" spellcheck="false" onchange="event.stopPropagation()">
+          </label>
+          <div class="seg local-view-seg" role="tablist" aria-label="视图切换">
+            <button type="button" :class="view==='grid'?'active':''" @click="view='grid'" aria-label="网格视图">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-grid"/></svg>网格
+            </button>
+            <button type="button" :class="view==='table'?'active':''" @click="view='table'" aria-label="表格视图">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-list"/></svg>表格
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="local-filter-toolbar toolbar">
+        <select class="select local-mini-select" name="source" aria-label="来源聊天">
+          <option value="">全部来源</option>
+          {% for s in chat_sources %}<option value="{{ s.title }}">{{ s.title }}</option>{% endfor %}
+        </select>
+        <select class="select local-mini-select" name="type" aria-label="文件类型">
+          <option value="">全部类型</option>
+          <option value="video">视频</option>
+          <option value="photo">图片</option>
+          <option value="audio">音频</option>
+          <option value="document">文档</option>
+        </select>
+        <select class="select local-mini-select" name="size" aria-label="文件大小">
+          <option value="">全部大小</option>
+          <option value="lt100mb">&lt;100MB</option>
+          <option value="100mb-500mb">100-500MB</option>
+          <option value="gt1gb">&gt;1GB</option>
+        </select>
+      </div>
+    </form>
+
+    <!-- 结果区（数量条 + 网格/表格 + 空态，筛选时被 /partials/local-files 局部替换） -->
+    <div id="localFiles">
+      {% include "partials/_local_files.html" %}
+    </div>
   </div>
 
   <!-- 底部浮动批量操作条 -->
@@ -326,4 +503,189 @@ tr.selected {
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block js %}
+<script>
+(function () {
+  function fmtBytes(bytes) {
+    var n = Number(bytes) || 0;
+    if (n <= 0) return '0 B';
+    var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    var i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    if (i === 0) return Math.round(n) + ' B';
+    if (i === 1) return Math.round(n) + ' KB';
+    if (n >= 100) return Math.round(n) + ' ' + units[i];
+    return n.toFixed(1) + ' ' + units[i];
+  }
+
+  /* ---- 本地存储分布：读取真实接口，接口不可用时保留页面文件真实合计 ---- */
+  var card = document.getElementById('localStorageCard');
+  if (card) {
+    var pendingVideo = Number(card.getAttribute('data-pending-video-bytes')) || 0;
+    var otherLocal = Number(card.getAttribute('data-other-bytes')) || 0;
+    var bar = document.getElementById('localDistBar');
+    var legendPending = document.getElementById('legendPendingVideo');
+    var legendOther = document.getElementById('legendOther');
+    var usedEl = document.getElementById('localStorageUsed');
+    var totalEl = document.getElementById('localStorageTotal');
+    var subEl = document.getElementById('localStorageSub');
+    var pill = document.getElementById('localAutoCleanPill');
+    var pillText = document.getElementById('localAutoCleanText');
+    var metaEl = document.getElementById('localDerivMeta');
+
+    var renderLegend = function (pending, other) {
+      if (legendPending) legendPending.textContent = fmtBytes(pending);
+      if (legendOther) legendOther.textContent = fmtBytes(other);
+      if (!bar) return;
+      bar.innerHTML = '';
+      var total = pending + other;
+      if (total <= 0) {
+        bar.classList.add('is-empty');
+        bar.setAttribute('aria-label', '本地缓存占用为 0');
+        return;
+      }
+      bar.classList.remove('is-empty');
+      if (pending > 0) {
+        var s1 = document.createElement('span');
+        s1.className = 'local-dist-seg blue';
+        s1.style.width = (pending / total * 100).toFixed(2) + '%';
+        s1.title = '待归档视频 ' + fmtBytes(pending);
+        bar.appendChild(s1);
+      }
+      if (other > 0) {
+        var s2 = document.createElement('span');
+        s2.className = 'local-dist-seg gray';
+        s2.style.width = (other / total * 100).toFixed(2) + '%';
+        s2.title = '其他 ' + fmtBytes(other);
+        bar.appendChild(s2);
+      }
+      bar.setAttribute('aria-label', '待归档视频 ' + fmtBytes(pending) + '，其他 ' + fmtBytes(other));
+    };
+
+    renderLegend(pendingVideo, otherLocal);
+
+    var markUnavailable = function (msg) {
+      if (usedEl) usedEl.textContent = '—';
+      if (totalEl) totalEl.textContent = '/ —';
+      if (subEl) subEl.textContent = msg || '磁盘接口暂不可用，图例为页面缓存文件真实合计';
+    };
+
+    var wmReq = fetch('/api/disk/watermark/status', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    var derReq = fetch('/api/derivatives/stats', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+
+    Promise.all([wmReq, derReq]).then(function (res) {
+      var wm = res[0], der = res[1];
+      if (wm && wm.ok) {
+        var auto = !!wm.autoClean;
+        if (pill) pill.className = 'pill ' + (auto ? 'archived' : 'upload');
+        if (pillText) pillText.textContent = auto ? '自动清理已开启' : '自动清理已关闭';
+        if (pill) pill.title = '来自 /api/disk/watermark/status（autoClean=' + (auto ? 'true' : 'false') + '）';
+      } else {
+        if (pill) pill.className = 'pill pending';
+        if (pillText) pillText.textContent = '清理状态未知';
+      }
+      if (metaEl && der && der.ok) {
+        var si = der.storageIndex || {};
+        var dq = der.derivatives || {};
+        var bits = [];
+        if (typeof si.withThumb === 'number' && typeof si.entries === 'number') {
+          bits.push('缩略图索引 ' + si.withThumb + '/' + si.entries + ' 条');
+        }
+        if (typeof dq.pending === 'number') bits.push('衍生队列待处理 ' + dq.pending + ' 项');
+        if (bits.length) metaEl.textContent = bits.join(' · ');
+      }
+
+      var appRoot = (wm && wm.ok && wm.appRoot) ? String(wm.appRoot) : '';
+      var bdUrl = '/api/disk/breakdown' + (appRoot ? ('?path=' + encodeURIComponent(appRoot)) : '');
+      return fetch(bdUrl, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; })
+        .then(function (bd) {
+          var appTotal = (bd && bd.ok && appRoot) ? (Number(bd.total) || 0) : 0;
+          var other = otherLocal;
+          if (appTotal > 0) {
+            /* 应用目录真实总量扣除待归档视频后归入“其他”（含缓存/索引/运行数据） */
+            other = Math.max(otherLocal, Math.max(0, appTotal - pendingVideo));
+          }
+          renderLegend(pendingVideo, other);
+
+          if (bd && bd.ok && Number(bd.fsTotal) > 0) {
+            var fsTotal = Number(bd.fsTotal);
+            var used = Number(bd.used) || 0;
+            var free = Number(bd.free) || 0;
+            if (usedEl) usedEl.textContent = fmtBytes(used);
+            if (totalEl) totalEl.textContent = '/ ' + fmtBytes(fsTotal);
+            if (subEl) {
+              var parts = ['总容量 ' + fmtBytes(fsTotal), '已用 ' + fmtBytes(used), '可用 ' + fmtBytes(free)];
+              if (appRoot && appTotal > 0) parts.push('应用目录 ' + fmtBytes(appTotal));
+              subEl.textContent = parts.join(' · ');
+            }
+          } else if (wm && wm.ok && typeof wm.usagePercent === 'number' && typeof wm.freeGB === 'number' && wm.usagePercent < 100) {
+            var pct = Math.max(0, Math.min(99.9, Number(wm.usagePercent)));
+            var freeBytes = Number(wm.freeGB) * 1024 * 1024 * 1024;
+            var totalBytes = freeBytes / (1 - pct / 100);
+            var usedBytes = totalBytes - freeBytes;
+            if (usedEl) usedEl.textContent = fmtBytes(usedBytes);
+            if (totalEl) totalEl.textContent = '/ ' + fmtBytes(totalBytes);
+            if (subEl) subEl.textContent = '总容量 ' + fmtBytes(totalBytes) + ' · 已用 ' + fmtBytes(usedBytes) + ' · 可用 ' + fmtBytes(freeBytes) + '（按水位接口估算）';
+          } else {
+            markUnavailable();
+          }
+        });
+    });
+  }
+
+  /* ---- 分类胶囊：与隐藏 radio / htmx 表单联动 ---- */
+  var form = document.getElementById('localFilterForm');
+  var syncCategoryPills = function () {
+    if (!form) return;
+    var checked = form.querySelector('input[name="category"]:checked');
+    var val = checked ? checked.value : '';
+    document.querySelectorAll('.local-cat-pill').forEach(function (label) {
+      label.classList.toggle('active', (label.getAttribute('data-category') || '') === val);
+    });
+  };
+  if (form) form.addEventListener('change', syncCategoryPills);
+
+  /* ---- 搜索框：客户端按文件名过滤表格与网格 ---- */
+  var search = document.getElementById('localSearch');
+  var applyLocalSearch = function () {
+    var root = document.getElementById('localFiles');
+    if (!root) return;
+    var q = (search && search.value ? search.value : '').trim().toLowerCase();
+    var items = root.querySelectorAll('[data-local-item]');
+    var shown = 0;
+    items.forEach(function (el) {
+      var name = (el.getAttribute('data-filename') || '').toLowerCase();
+      var ok = !q || name.indexOf(q) !== -1;
+      el.style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    });
+    var empty = document.getElementById('localSearchEmpty');
+    if (empty) empty.style.display = (items.length > 0 && shown === 0) ? '' : 'none';
+  };
+  if (search) {
+    search.addEventListener('input', applyLocalSearch);
+    search.addEventListener('change', function (e) { e.stopPropagation(); });
+  }
+  window.__localPageRefresh = function () {
+    syncCategoryPills();
+    applyLocalSearch();
+  };
+  if (!window.__localPageHtmxBound) {
+    window.__localPageHtmxBound = true;
+    document.addEventListener('htmx:afterSwap', function (evt) {
+      if (evt && evt.detail && evt.detail.target && evt.detail.target.id === 'localFiles') {
+        if (window.__localPageRefresh) window.__localPageRefresh();
+      }
+    });
+  }
+  syncCategoryPills();
+  applyLocalSearch();
+})();
+</script>
 {% endblock %}

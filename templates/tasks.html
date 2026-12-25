@@ -1,96 +1,315 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import pill %}
 {% block title %}任务队列 · TG 归档台{% endblock %}
 {% block page_id %}tasks{% endblock %}
 {% block active_nav %}tasks{% endblock %}
 {% block page_title %}任务队列{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">任务队列 · 进行中 {{ running_count }}</span>{% endblock %}
+{% block page_subtitle %}实时追踪下载、转码与云端归档进度{% endblock %}
+
+{% block head %}
+<style>
+  /* ===== 任务队列页专属样式（加载在 skin.css 之后，仅作用于本页） ===== */
+  /* 统计卡：数值跟随状态色 */
+  .tasks-stats .stat-card.blue .s-value { color: var(--brand); }
+  .tasks-stats .stat-card.gray .s-value { color: var(--text-2); }
+  .tasks-stats .stat-card.green .s-value { color: var(--ok); }
+  .tasks-stats .stat-card.red .s-value { color: var(--err); }
+  .tasks-stats .stat-card .s-label .dot { box-shadow: 0 0 8px currentColor; }
+
+  /* 顶部操作按钮：描边幽灵按钮 */
+  .tasks-actions .btn { min-height: 36px; padding: 7px 14px; background: var(--surface-1); }
+  .tasks-actions .btn:hover { background: var(--surface-3); }
+  .tasks-actions .btn:disabled { opacity: .45; }
+
+  /* 主面板 + 状态页签 / 排序 */
+  .tasks-panel { padding: 20px 22px 22px; }
+  .tasks-filter { display: block; }
+  .tasks-tabs-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tasks-tabs { flex-wrap: wrap; }
+  .tasks-tabs button { white-space: nowrap; }
+  .tasks-tabs button .cnt { font-size: 11px; opacity: .7; }
+  .tasks-sort-wrap { display: inline-flex; align-items: center; gap: 8px; }
+  .tasks-sort-label { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+  .tasks-sort { width: auto; min-width: 122px; height: 34px; padding: 5px 32px 5px 12px; font-size: 12.5px; }
+
+  /* 次级筛选（可折叠） */
+  .tasks-adv { margin-bottom: 6px; }
+  .tasks-adv > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 2px; font-size: 12px; color: var(--text-3); user-select: none; }
+  .tasks-adv > summary::-webkit-details-marker { display: none; }
+  .tasks-adv > summary svg { width: 13px; height: 13px; transition: transform .2s var(--ease); }
+  .tasks-adv[open] > summary { color: var(--text-1); }
+  .tasks-adv[open] > summary svg { transform: rotate(180deg); }
+  .tasks-adv-body { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-top: 10px; padding: 14px 16px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; }
+  .tasks-adv-body .field { margin: 0; flex: 1 1 190px; min-width: 160px; }
+  .tasks-adv-body .field.field-acts { flex: 0 0 auto; min-width: 0; }
+  .tasks-adv-body .date-range { display: flex; align-items: center; gap: 8px; }
+  .tasks-adv-body .date-range .input { flex: 1; min-width: 0; }
+  .tasks-adv-body .date-range .date-sep { flex: none; color: var(--text-3); font-size: 12px; }
+  .tasks-adv-body .input, .tasks-adv-body .select { height: 36px; }
+
+  /* ===== 任务行：保留 <table> 结构（轮询 diff 依赖），视觉做成圆角卡片行 ===== */
+  .tasks-panel {
+    --task-row-bg: #161A21;
+    --task-row-hover: #1C222C;
+    --task-row-line: rgba(255, 255, 255, .06);
+    --task-detail-bg: var(--surface-2);
+  }
+  [data-theme="light"] .tasks-panel {
+    --task-row-bg: #FFFFFF;
+    --task-row-hover: #F8FAFC;
+    --task-row-line: rgba(15, 23, 42, .09);
+    --task-detail-bg: #F1F5F9;
+  }
+  .tasks-summary { display: flex; justify-content: flex-end; margin: -2px 2px 2px; }
+  .tasks-table { width: 100%; border-collapse: separate; border-spacing: 0 10px; table-layout: fixed; }
+  .tasks-table thead th { background: transparent; border: none; padding: 0 12px 2px; font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .03em; white-space: nowrap; }
+  .tasks-table thead th:first-child { padding-left: 18px; }
+  .tasks-table thead th:last-child { padding-right: 18px; }
+  .tasks-table tbody tr.task-row > td {
+    background: var(--task-row-bg);
+    border-top: 1px solid var(--task-row-line);
+    border-bottom: 1px solid var(--task-row-line);
+    padding: 15px 12px;
+    vertical-align: middle;
+    transition: background .16s ease, border-color .16s ease;
+  }
+  .tasks-table tbody tr.task-row > td:first-child { border-left: 1px solid var(--task-row-line); border-radius: 16px 0 0 16px; padding-left: 18px; }
+  .tasks-table tbody tr.task-row > td:last-child { border-right: 1px solid var(--task-row-line); border-radius: 0 16px 16px 0; padding-right: 18px; }
+  .tasks-table tbody tr.task-row:hover { background: transparent; }
+  .tasks-table tbody tr.task-row:hover > td { background: var(--task-row-hover); border-color: rgba(56, 189, 248, .24); }
+  [data-theme="light"] .tasks-table tbody tr.task-row:hover > td { border-color: rgba(14, 165, 233, .35); }
+  .tasks-table tbody tr.task-detail > td { background: var(--task-detail-bg); border: 1px solid var(--task-row-line); border-radius: 14px; padding: 0; }
+  .task-detail-inner { padding: 16px 20px; }
+  .tasks-table tbody tr.tasks-more-row > td,
+  .tasks-table tbody tr.tasks-end-row > td { background: transparent; border: none; text-align: center; padding: 8px 12px; color: var(--text-3); font-size: 12px; }
+
+  /* 任务列 */
+  .task-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .task-orb { width: 38px; height: 38px; border-radius: 11px; }
+  .task-orb svg { width: 18px; height: 18px; }
+  .task-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .task-name { font-size: 13.5px; font-weight: 600; line-height: 1.35; color: var(--text-1); text-decoration: none; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .task-name:hover { color: var(--brand); text-decoration: none; }
+  .task-src { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+  /* 状态列 / 进度列 */
+  .task-status .pill { max-width: 100%; }
+  .task-progress { min-width: 0; }
+  .task-progress .progress { height: 6px; min-width: 0; }
+  .task-progress .progress-meta { gap: 10px; margin-top: 7px; font-size: 11px; color: var(--text-3); }
+  .task-progress .progress-meta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task-progress .pm-right { flex: none; white-space: nowrap; color: var(--text-3); }
+  .task-progress .pm-pct { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--text-1); }
+  .task-progress .pm-err { color: var(--err); }
+  .task-progress .pm-warn { color: var(--amber); }
+
+  /* 大小 / 时间 */
+  .task-size { text-align: right; white-space: nowrap; font-size: 12.5px; color: var(--text-2); }
+  .task-time { white-space: nowrap; font-size: 12px; color: var(--text-3); }
+
+  /* 操作列：圆形图标按钮 */
+  .task-acts { justify-content: flex-end; gap: 7px; }
+  .tasks-table .task-act {
+    width: 34px; height: 34px; min-width: 34px; padding: 0; border-radius: 50%;
+    display: inline-grid; place-items: center;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid var(--task-row-line);
+    color: var(--text-2);
+    transition: background .16s ease, color .16s ease, border-color .16s ease, transform .16s ease;
+  }
+  .tasks-table .task-act svg { width: 15px; height: 15px; }
+  .tasks-table .task-act:hover { background: rgba(255, 255, 255, .09); border-color: var(--border-hover); color: var(--text-1); transform: translateY(-1px); }
+  .tasks-table .task-act.act-pause:hover, .tasks-table .task-act.act-resume:hover { color: var(--brand); border-color: rgba(56, 189, 248, .45); background: var(--brand-wash); }
+  .tasks-table .task-act.act-retry:hover { color: var(--amber); border-color: rgba(245, 158, 11, .45); background: var(--amber-wash); }
+  .tasks-table .task-act.act-danger:hover { color: var(--err); border-color: rgba(248, 113, 113, .45); background: var(--err-bg); }
+  .tasks-table .task-act:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  [data-theme="light"] .tasks-table .task-act { background: #FFFFFF; }
+  [data-theme="light"] .tasks-table .task-act:hover { background: #F1F5F9; }
+
+  .tasks-empty { padding: 44px 16px; }
+
+  /* 「清理已完成」：仅从当前视图隐藏已完成行（含紧随其后的展开详情行） */
+  #tasksTable.hide-done tr[data-task-id][data-status="archived"],
+  #tasksTable.hide-done tr[data-task-id][data-status="downloaded"],
+  #tasksTable.hide-done tr[data-task-id][data-status="completed"],
+  #tasksTable.hide-done tr[data-task-id][data-status="archived"] + tr,
+  #tasksTable.hide-done tr[data-task-id][data-status="downloaded"] + tr,
+  #tasksTable.hide-done tr[data-task-id][data-status="completed"] + tr { display: none !important; }
+
+  /* 节流条 / 网页下载面板 */
+  .tasks-throttle { margin-bottom: 16px; }
+  .chip .tdot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .tasks-web { margin-bottom: 8px; }
+  .wd-name { font-weight: 600; font-size: 13px; color: var(--text-1); word-break: break-all; }
+  .wd-sub { font-size: 11px; margin-top: 3px; }
+  .wd-dir { font-size: 11.5px; word-break: break-all; }
+  .wd-progress { position: relative; flex: 1; min-width: 0; }
+  .wd-pct { min-width: 56px; text-align: right; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-2); }
+  .wd-table td { padding-top: 12px; padding-bottom: 12px; }
+
+  /* 窄屏：任务表保持卡片行，允许横向滚动而不是隐藏列 */
+  @media (max-width: 960px) {
+    .tasks-table { min-width: 860px; }
+  }
+  @media (max-width: 640px) {
+    body[data-page="tasks"] .tasks-wrap th:nth-child(2),
+    body[data-page="tasks"] .tasks-wrap td:nth-child(2),
+    body[data-page="tasks"] .tasks-wrap th:nth-child(3),
+    body[data-page="tasks"] .tasks-wrap td:nth-child(3),
+    body[data-page="tasks"] .tasks-wrap th:nth-child(5),
+    body[data-page="tasks"] .tasks-wrap td:nth-child(5) { display: table-cell; }
+    .tasks-panel { padding: 14px 12px 16px; }
+    .tasks-adv-body .field { flex: 1 1 100%; }
+  }
+</style>
+{% endblock %}
 
 {% block content %}
-<div class="page-actions">
-  <span class="delta up" style="padding:6px 12px;">运行中 {{ running_count }}</span>
-  <span class="delta flat" style="padding:6px 12px;">今日完成 {{ done_today }}</span>
+{% set _tc = task_counts | default({}, true) %}
+{% set _c_active = _tc.get('active', 0) %}
+{% set _c_waiting = _tc.get('waiting', 0) %}
+{% set _c_done = _tc.get('done', 0) %}
+{% set _c_failed = _tc.get('failed', 0) %}
+{% set _c_total = _tc.get('total', 0) %}
+{% set _status = status | default('') %}
+
+<!-- 顶部操作：全部暂停 / 重试失败 逐个调用单任务接口；清理已完成仅隐藏当前视图里的已完成行 -->
+<div class="page-actions tasks-actions">
+  <button type="button" class="btn sm ghost" id="btnPauseAll" onclick="window.__tasksPauseAll()" title="暂停当前视图里所有下载中的任务">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-pause"/></svg>全部暂停
+  </button>
+  <button type="button" class="btn sm ghost" id="btnRetryFailed" onclick="window.__tasksRetryFailed()" title="重试当前视图里失败、已隔离与待下载的任务">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-refresh"/></svg>重试失败
+  </button>
+  <button type="button" class="btn sm ghost" id="btnCleanDone" onclick="window.__tasksToggleDone()" aria-pressed="false" title="仅从当前视图隐藏已完成的任务，不会删除任何记录">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-broom"/></svg><span id="btnCleanDoneLabel">清理已完成</span>
+  </button>
+</div>
+
+<!-- 4 张紧凑统计卡：全量任务口径（task_counts 由 /tasks 路由计算，不受分页影响） -->
+<div class="grid g-4 u-mb5 tasks-stats">
+  <div class="stat-card blue">
+    <div class="s-label"><span class="dot"></span>进行中</div>
+    <div class="s-value">{{ _c_active }}</div>
+    <div class="s-foot">下载 · 上传 · 校验中</div>
+  </div>
+  <div class="stat-card gray">
+    <div class="s-label"><span class="dot"></span>等待中</div>
+    <div class="s-value">{{ _c_waiting }}</div>
+    <div class="s-foot">待下载 · 挂起 · 节流 · 暂停</div>
+  </div>
+  <div class="stat-card green">
+    <div class="s-label"><span class="dot"></span>已完成</div>
+    <div class="s-value">{{ _c_done }}</div>
+    <div class="s-foot">已归档 · 已下载</div>
+  </div>
+  <div class="stat-card red">
+    <div class="s-label"><span class="dot"></span>失败</div>
+    <div class="s-value">{{ _c_failed }}</div>
+    <div class="s-foot">失败 · 已隔离</div>
+  </div>
+</div>
+
+<!-- 主面板：状态页签 + 排序 + 可折叠筛选，下方 #tasksTable 由 htmx / 轮询局部刷新 -->
+<div class="card pad-lg tasks-panel u-mb5">
+  <form id="tasksFilterForm" class="tasks-filter" hx-get="/partials/tasks" hx-target="#tasksTable" hx-swap="outerHTML" hx-trigger="change, submit">
+    <input type="hidden" name="status" id="tasksStatus" value="{{ _status }}">
+    <div class="tasks-tabs-row">
+      <div class="seg tasks-tabs" role="tablist" aria-label="任务状态筛选">
+        <button type="button" role="tab" class="{% if _status == '' %}active{% endif %}" aria-selected="{{ 'true' if _status == '' else 'false' }}" data-status-tab="">全部 <span class="cnt">{{ _c_total }}</span></button>
+        <button type="button" role="tab" class="{% if _status == 'download' %}active{% endif %}" aria-selected="{{ 'true' if _status == 'download' else 'false' }}" data-status-tab="download">下载中</button>
+        <button type="button" role="tab" class="{% if _status == 'upload' %}active{% endif %}" aria-selected="{{ 'true' if _status == 'upload' else 'false' }}" data-status-tab="upload">上传归档</button>
+        <button type="button" role="tab" class="{% if _status == 'pending' %}active{% endif %}" aria-selected="{{ 'true' if _status == 'pending' else 'false' }}" data-status-tab="pending">等待中</button>
+        <button type="button" role="tab" class="{% if _status == 'failed' %}active{% endif %}" aria-selected="{{ 'true' if _status == 'failed' else 'false' }}" data-status-tab="failed">失败</button>
+      </div>
+      <span class="u-flex1"></span>
+      <div class="tasks-sort-wrap">
+        <label class="tasks-sort-label" for="tasksSort">排序:</label>
+        <select class="select tasks-sort" id="tasksSort" name="sort" aria-label="排序方式" title="排序仅作用于当前已加载的任务；添加时间 = 服务端默认顺序">
+          <option value="">添加时间</option>
+          <option value="progress_desc">进度从高到低</option>
+          <option value="progress_asc">进度从低到高</option>
+        </select>
+      </div>
+    </div>
+
+    <details class="tasks-adv"{% if source or date_from or date_to %} open{% endif %}>
+      <summary>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
+        日期与来源筛选 · 批量操作
+      </summary>
+      <div class="tasks-adv-body">
+        <div class="field">
+          <label>日期范围</label>
+          <div class="date-range">
+            <input class="input" type="date" name="date_from" value="{{ date_from | default('') }}" aria-label="开始日期">
+            <span class="date-sep">至</span>
+            <input class="input" type="date" name="date_to" value="{{ date_to | default('') }}" aria-label="结束日期">
+          </div>
+        </div>
+        <div class="field">
+          <label>来源聊天</label>
+          <select class="select" name="source" aria-label="来源聊天">
+            <option value="">全部</option>
+            {% for s in chat_sources %}<option value="{{ s.title }}"{% if source | default('') == s.title %} selected{% endif %}>{{ s.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field field-acts">
+          <label>批量操作（已勾选）</label>
+          <div class="row u-gap8">
+            <button class="btn sm" type="button" aria-label="批量重试" onclick="window.__bulkRetry()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-refresh"/></svg>重试</button>
+            <button class="btn sm danger" type="button" aria-label="批量取消" onclick="window.__bulkCancel()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-x"/></svg>取消</button>
+          </div>
+        </div>
+      </div>
+    </details>
+  </form>
+
+  {% include "partials/_tasks_table.html" %}
 </div>
 
 <!-- TG 请求节流状态条：用户最需要知道「今天还能下几个 / 被挂起的什么时候跑」，
      每次都去设置页翻太远。数据源与设置页同一接口（/api/throttle/status）。 -->
-<div class="card" id="throttleBar" style="margin-bottom:var(--space-4);display:none;"
+<div class="card pad-md tasks-throttle" id="throttleBar" style="display:none;"
      x-data="throttleStatusBar()" x-init="init()">
-  <div class="row" style="gap:14px;align-items:center;flex-wrap:wrap;">
-    <span class="pill" style="background:rgba(99,102,241,.16);color:#818cf8;border-color:rgba(99,102,241,.32);">
-      <span class="p-dot" style="background:#818cf8;"></span><span x-text="'TG 节流 · ' + label"></span>
+  <div class="toolbar" style="gap:14px;">
+    <span class="chip amber">
+      <span class="tdot"></span><span x-text="'TG 节流 · ' + label"></span>
     </span>
     <span class="hint">
-      今日已放行 <b class="tnum" x-text="st.used"></b>
-      / <b class="tnum" x-text="st.budget > 0 ? st.budget : '不限'"></b>
-      <span x-show="st.thumbUsed > 0"> · 缩略图 <b x-text="st.thumbUsed"></b></span>
+      今日已放行 <b class="tnum text-1" x-text="st.used"></b>
+      / <b class="tnum text-1" x-text="st.budget > 0 ? st.budget : '不限'"></b>
+      <span x-show="st.thumbUsed > 0" x-cloak> · 缩略图 <b class="tnum" x-text="st.thumbUsed"></b></span>
     </span>
-    <span class="hint" x-show="st.queuedCount > 0">
-      排队 <b x-text="st.queuedCount"></b> 个
-      <span x-show="st.suspendedCount > 0" style="color:var(--warn,#f59e0b);font-weight:600;">
+    <span class="hint" x-show="st.queuedCount > 0" x-cloak>
+      排队 <b class="tnum text-1" x-text="st.queuedCount"></b> 个
+      <span x-show="st.suspendedCount > 0" x-cloak style="color:var(--warn,#f59e0b);font-weight:600;">
         · 挂起 <span x-text="st.suspendedCount"></span> 个待次日自动续跑
       </span>
     </span>
-    <span class="u-flex1"></span>
-    <a class="btn sm ghost" href="/settings" style="height:30px;padding:4px 12px;">调整节奏</a>
+    <span class="spacer"></span>
+    <a class="btn sm ghost" href="/settings">调整节奏</a>
   </div>
 </div>
 
-<!-- Filter bar -->
-<div class="card u-mb5">
-  <form class="row" hx-get="/partials/tasks" hx-target="#tasksTable" hx-swap="outerHTML" hx-trigger="change, submit" style="gap:var(--space-3);">
-    <div class="field" style="margin:0;flex:1;min-width:150px;">
-      <label>日期范围</label>
-      <div class="date-range">
-        <input class="input" type="date" name="date_from" aria-label="开始日期">
-        <span class="date-sep">至</span>
-        <input class="input" type="date" name="date_to" aria-label="结束日期">
-      </div>
-    </div>
-    <div class="field" style="margin:0;flex:1;min-width:150px;">
-      <label>来源聊天</label>
-      <select class="select" name="source" aria-label="来源聊天">
-        <option value="">全部</option>
-        {% for s in chat_sources %}<option value="{{ s.title }}">{{ s.title }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="field" style="margin:0;flex:1;min-width:150px;">
-      <label>批量操作</label>
-      <div class="row u-gap8">
-        <button class="btn sm" type="button" aria-label="批量重试" onclick="window.__bulkRetry()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>重试</button>
-        <button class="btn sm danger" type="button" aria-label="批量取消" onclick="window.__bulkCancel()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg>取消</button>
-      </div>
-    </div>
-  </form>
-</div>
-
-<style>
-  /* 合并阶段：分片已下满但成品未出，用扫光明确表示“还在干活”，避免看着像卡在 100% */
-  @keyframes vpsMergeSweep {
-    0%   { transform: translateX(-100%); }
-    100% { transform: translateX(100%); }
-  }
-  .vps-merge-sweep {
-    position: absolute; inset: 0; border-radius: 3px;
-    background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
-    animation: vpsMergeSweep 1.2s linear infinite;
-  }
-</style>
 <!-- 网页下载（浏览器插件接入的 M3U8 任务）：与 TG 任务分开，走独立的 /api/m3u8/*
      接口。插件在网页上嗅探到 .m3u8 后提交到本服务，下载完成自动入队归档。
      有 queued/running 任务时每 4 秒刷新，空闲自动停表。 -->
-<div class="card pad-lg mb-4" x-data="webDownloadPanel()" x-init="init()" style="margin-bottom:var(--space-4);">
-  <div class="card-head" style="justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-    <div style="min-width:0;">
-      <h2 class="card-title">网页下载</h2>
+<div class="card pad-lg tasks-web" x-data="webDownloadPanel()" x-init="init()">
+  <div class="card-head u-jcsb" style="margin-bottom:14px;align-items:center;">
+    <div class="u-flex-c10" style="gap:12px;min-width:0;">
+      <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-globe"/></svg></span>
+      <div style="min-width:0;">
+        <h2 class="card-title">网页下载</h2>
+        <div class="card-sub" style="margin-top:3px;">浏览器插件嗅探的 M3U8 任务 · 独立队列，完成后自动入队归档</div>
+      </div>
     </div>
     <div class="row" style="gap:8px;flex-wrap:wrap;">
-      <span class="pill" :class="active > 0 ? 'download' : 'pending'">
-        <span class="p-dot"></span><span x-text="active > 0 ? ('进行中 ' + active) : '空闲'"></span>
+      <span class="chip" :class="active > 0 ? 'brand' : ''">
+        <span class="tdot"></span><span x-text="active > 0 ? ('进行中 ' + active) : '空闲'"></span>
       </span>
       <button type="button" class="btn sm ghost" @click="load()" title="立即刷新">
         <span x-show="loading" class="spinner"></span>
-        <svg x-show="!loading" class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
+        <svg x-show="!loading" class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-refresh"/></svg>
         刷新
       </button>
     </div>
@@ -110,51 +329,49 @@
   </template>
 
   <div class="table-wrap" x-show="tasks.length > 0" x-cloak>
-    <table>
+    <table class="wd-table">
       <thead>
         <tr>
-          <th style="width:190px;">文件名</th>
+          <th style="width:200px;">文件名</th>
           <th style="width:104px;">阶段</th>
-          <th style="width:200px;">进度</th>
-          <th style="width:110px;text-align:right;">大小</th>
-          <th style="width:120px;">归档目录</th>
-          <th style="width:150px;">操作</th>
+          <th style="width:220px;">进度</th>
+          <th style="width:100px;text-align:right;">大小</th>
+          <th style="width:140px;">归档目录</th>
+          <th style="width:156px;text-align:right;">操作</th>
         </tr>
       </thead>
       <tbody>
         <template x-for="t in tasks" :key="t.id">
           <tr>
             <td>
-              <div style="font-weight:600;word-break:break-all;" x-text="t.filename || '未命名任务'"></div>
-              <div class="hint" style="font-size:11px;margin-top:2px;"
+              <div class="wd-name" x-text="t.filename || '未命名任务'"></div>
+              <div class="hint wd-sub"
                    x-text="t.error ? ('⚠ ' + t.error) : (t.duration_secs ? formatDuration(t.duration_secs) : '')"></div>
             </td>
             <td>
-              <span class="pill sm" :class="phaseClass(t)">
+              <span class="pill" :class="phaseClass(t)">
                 <span class="p-dot"></span><span x-text="phaseLabel(t)"></span>
               </span>
             </td>
             <td>
               <div class="u-flex-c8">
-                <div style="flex:1;height:6px;border-radius:3px;background:rgba(148,163,184,.22);overflow:hidden;position:relative;">
-                  <div style="height:100%;border-radius:3px;background:var(--accent,#6366f1);transition:width .3s;"
-                       :style="{ width: pct(t) + '%' }"></div>
+                <div class="progress wd-progress" :class="isMerging(t) ? 'amber' : 'blue'">
+                  <span :style="{ width: pct(t) + '%' }"></span>
                   <div class="vps-merge-sweep" x-show="isMerging(t)" x-cloak></div>
                 </div>
-                <span class="tnum" style="font-size:11px;color:var(--text-3);min-width:52px;text-align:right;"
-                      x-text="isMerging(t) ? '合并中' : (pct(t) + '%')"></span>
+                <span class="tnum wd-pct" x-text="isMerging(t) ? '合并中' : (pct(t) + '%')"></span>
               </div>
-              <div class="hint" style="font-size:11px;margin-top:2px;" x-text="phaseHint(t)"></div>
+              <div class="hint wd-sub" x-text="phaseHint(t)"></div>
             </td>
             <td style="text-align:right;" class="tnum">
               <span x-text="fmtSize(t.output_size || t.downloaded_bytes)"></span>
             </td>
             <td>
-              <span class="hint" style="font-size:11px;word-break:break-all;"
+              <span class="hint wd-dir"
                     x-text="t.remote_dir || (t.archived_job_id ? '已入队归档' : '默认目录')"></span>
             </td>
             <td>
-              <div class="row" style="gap:6px;flex-wrap:wrap;">
+              <div class="row-actions task-acts">
                 <button type="button" class="btn xs ghost" :disabled="busy === t.id"
                         x-show="t.state === 'queued' || t.state === 'running'" @click="act(t, 'cancel')">取消</button>
                 <button type="button" class="btn xs ghost" :disabled="busy === t.id"
@@ -170,6 +387,192 @@
   </div>
 </div>
 
-<!-- Tasks table -->
-{% include "partials/_tasks_table.html" %}
+<style>
+  /* 合并阶段：分片已下满但成品未出，用扫光明确表示“还在干活”，避免看着像卡在 100% */
+  @keyframes vpsMergeSweep {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  .vps-merge-sweep {
+    position: absolute; inset: 0; border-radius: 3px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+    animation: vpsMergeSweep 1.2s linear infinite;
+    pointer-events: none;
+  }
+</style>
+{% endblock %}
+
+{% block js %}
+<script>
+  // 任务队列页交互：顶部批量操作（全部暂停 / 重试失败 / 清理已完成）、状态页签、排序与视图保持。
+  // 后端没有批量接口：按当前可见行逐个调用已有单任务接口（/task/pause、/task/retry），全部落定后汇总提示并刷新。
+  (function () {
+    var form = document.getElementById('tasksFilterForm');
+    var statusInput = document.getElementById('tasksStatus');
+    var sortSel = document.getElementById('tasksSort');
+    var hideDone = false;
+    var bulkBusy = false;
+
+    function toast(msg, type, sub) { if (window.__toast) window.__toast(msg, type, sub); }
+    function tableBox() { return document.getElementById('tasksTable'); }
+    function visibleRows() {
+      return Array.prototype.slice.call(document.querySelectorAll('#tasksTable tr[data-task-id]')).filter(function (r) {
+        return r.offsetParent !== null;
+      });
+    }
+    function uniqueIdOf(row) {
+      var uid = row.getAttribute('data-unique-id') || '';
+      if (!uid) {
+        try { uid = (JSON.parse(row.getAttribute('data-meta-json') || '{}') || {}).uniqueId || ''; } catch (e) { uid = ''; }
+      }
+      return String(uid || '');
+    }
+    function postTask(url, uid) {
+      return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+        body: JSON.stringify({ uniqueId: uid })
+      }).then(function (r) { return r.json(); });
+    }
+    function refreshTable() {
+      var box = tableBox();
+      if (form && box && window.htmx) {
+        var params = new URLSearchParams();
+        new FormData(form).forEach(function (v, k) { if (v !== '' && v != null) params.append(k, String(v)); });
+        params.set('refresh', '1');
+        window.htmx.ajax('GET', '/partials/tasks?' + params.toString(), { target: '#tasksTable', swap: 'outerHTML' });
+      } else {
+        location.reload();
+      }
+    }
+
+    /* ---------- 全部暂停 / 重试失败：逐个调用单任务接口，汇总后刷新 ---------- */
+    function runBulk(kind) {
+      if (bulkBusy) return;
+      var isPause = kind === 'pause';
+      var targets = isPause ? ['download'] : ['failed', 'isolated', 'pending'];
+      var rows = visibleRows().filter(function (r) { return targets.indexOf(r.getAttribute('data-status') || '') >= 0; });
+      if (!rows.length) {
+        toast(isPause ? '当前没有下载中的任务' : '当前没有可重试的失败任务', 'info');
+        return;
+      }
+      bulkBusy = true;
+      var btnPause = document.getElementById('btnPauseAll');
+      var btnRetry = document.getElementById('btnRetryFailed');
+      if (btnPause) btnPause.disabled = true;
+      if (btnRetry) btnRetry.disabled = true;
+      var ok = 0, fail = 0, skipped = 0, left = rows.length;
+      function finish() {
+        left--;
+        if (left > 0) return;
+        bulkBusy = false;
+        if (btnPause) btnPause.disabled = false;
+        if (btnRetry) btnRetry.disabled = false;
+        var sub = '成功 ' + ok + ' 条' + (fail ? '，失败 ' + fail + ' 条' : '') + (skipped ? '（其中 ' + skipped + ' 条缺少 uniqueId）' : '');
+        toast(isPause ? '全部暂停完成' : '重试失败完成', fail ? (ok ? 'warn' : 'error') : 'success', sub);
+        if (ok > 0) refreshTable();
+      }
+      rows.forEach(function (row) {
+        var uid = uniqueIdOf(row);
+        if (!uid) { skipped++; fail++; finish(); return; }
+        postTask(isPause ? '/task/pause' : '/task/retry', uid)
+          .then(function (d) { if (d && d.ok) ok++; else fail++; })
+          .catch(function () { fail++; })
+          .then(finish);
+      });
+    }
+    window.__tasksPauseAll = function () { runBulk('pause'); };
+    window.__tasksRetryFailed = function () { runBulk('retry'); };
+
+    /* ---------- 清理已完成：仅隐藏当前视图里的已完成行（不删除任何记录） ---------- */
+    function applyHideDone() {
+      var box = tableBox();
+      if (box) box.classList.toggle('hide-done', hideDone);
+      var btn = document.getElementById('btnCleanDone');
+      var label = document.getElementById('btnCleanDoneLabel');
+      if (btn) btn.setAttribute('aria-pressed', hideDone ? 'true' : 'false');
+      if (label) label.textContent = hideDone ? '显示全部' : '清理已完成';
+    }
+    window.__tasksToggleDone = function () {
+      hideDone = !hideDone;
+      applyHideDone();
+      toast(hideDone ? '已隐藏已完成任务' : '已恢复显示全部任务', 'info', '仅影响当前视图，不会删除任何记录');
+    };
+
+    /* ---------- 状态页签：写入隐藏字段 status 后触发表单的 htmx change 刷新 ---------- */
+    var tabs = document.querySelectorAll('.tasks-tabs [data-status-tab]');
+    Array.prototype.forEach.call(tabs, function (btn) {
+      btn.addEventListener('click', function () {
+        if (!form || !statusInput) return;
+        var val = btn.getAttribute('data-status-tab') || '';
+        if (statusInput.value === val) return;
+        statusInput.value = val;
+        Array.prototype.forEach.call(tabs, function (b) {
+          var on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        form.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+
+    /* ---------- 排序：后端无排序参数，只对当前已加载的行按真实进度重排 ---------- */
+    function progressOf(row) {
+      var bar = row.querySelector('.progress > span');
+      return bar ? (parseFloat(bar.style.width) || 0) : 0;
+    }
+    function applySort() {
+      var mode = sortSel ? sortSel.value : '';
+      if (!mode) return;
+      var box = tableBox();
+      var table = box ? box.querySelector('table.tasks-table') : null;
+      var tbody = table ? table.querySelector('tbody') : null;
+      if (!tbody) return;
+      var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr[data-task-id]'));
+      if (rows.length < 2) return;
+      var list = rows.map(function (r, i) { return { r: r, i: i, p: progressOf(r) }; });
+      list.sort(function (a, b) {
+        if (a.p !== b.p) return mode === 'progress_asc' ? a.p - b.p : b.p - a.p;
+        return a.i - b.i;
+      });
+      var anchor = tbody.querySelector('tr.tasks-more-row, tr.tasks-end-row');
+      list.forEach(function (it) {
+        var detail = document.getElementById('task-' + it.r.getAttribute('data-task-id'));
+        if (anchor) {
+          tbody.insertBefore(it.r, anchor);
+          if (detail) tbody.insertBefore(detail, anchor);
+        } else {
+          tbody.appendChild(it.r);
+          if (detail) tbody.appendChild(detail);
+        }
+      });
+    }
+    if (sortSel) sortSel.addEventListener('change', function () { setTimeout(applySort, 0); });
+
+    /* ---------- htmx 局部刷新 / 轮询插入新行后：保持「隐藏已完成」与排序状态 ---------- */
+    var mo = null;
+    function bindObserver() {
+      if (mo) { mo.disconnect(); mo = null; }
+      if (!window.MutationObserver) return;
+      var box = tableBox();
+      var tbody = box ? box.querySelector('table.tasks-table tbody') : null;
+      if (!tbody) return;
+      mo = new MutationObserver(function () {
+        if (!sortSel || !sortSel.value) return;
+        if (mo) mo.disconnect();
+        applySort();
+        var nt = document.querySelector('#tasksTable table.tasks-table tbody');
+        if (nt && mo) mo.observe(nt, { childList: true });
+      });
+      mo.observe(tbody, { childList: true });
+    }
+    document.body.addEventListener('htmx:afterSwap', function () {
+      applyHideDone();
+      if (sortSel && sortSel.value) applySort();
+      bindObserver();
+    });
+    applyHideDone();
+    bindObserver();
+  })();
+</script>
 {% endblock %}

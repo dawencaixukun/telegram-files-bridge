@@ -1,4 +1,3 @@
-{% from "partials/_macros.html" import pill %}
 {% set _ACTIVE_STATUSES = ['download', 'upload', 'verify', 'pending', 'waiting_disk', 'waiting_throttle'] %}
 {% set _has_active = tasks | selectattr('status', 'in', _ACTIVE_STATUSES) | list | length %}
 <div id="tasksTable" data-refresh="{{ '1' if _has_active else '0' }}">
@@ -13,42 +12,38 @@
     <div>已提交 {{ submit_ok }} 个文件到下载队列</div>
   </div>
   {% endif %}
-  <div class="card pad-lg ledger">
-    <div class="card-head">
-      <h2 class="card-title">任务列表</h2>
-      {% set _total = tasks_total | default(tasks | length) %}
-      <span class="card-sub">{{ _total }} 条{% if _total > (tasks|length) %} · 已显示 {{ tasks|length }}{% endif %}</span>
-    </div>
-    <div class="table-wrap">
-      {% if tasks %}
-      <table>
-        <thead>
-          {# 列宽必须显式给死：表格是 table-layout:auto，列宽由「所有行内容」共同决定。
-             分页后一次只渲染 50 行，若不给宽度，各列会按这 50 行的最小内容宽度塌缩
-             —— 大小列被挤成两行、操作列贴边。写死宽度后翻页/加载更多都不再抖。 #}
-          <tr>
-            <th style="width:34px;"><input type="checkbox" class="check" aria-label="全选" onclick="document.querySelectorAll('.task-check').forEach(c=>c.checked=this.checked)"></th>
-            <th style="width:104px;">时间</th>
-            <th style="width:168px;">来源</th>
-            <th>文件名</th>
-            <th style="width:96px;text-align:right;">大小</th>
-            <th style="width:176px;">阶段</th>
-            <th style="width:104px;">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% include "partials/_tasks_rows.html" %}
-        </tbody>
-      </table>
-      {% else %}
-      <div class="empty">
-        <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div>
-        <h3>队列空闲</h3>
-        <p>当前没有匹配的任务，换个过滤条件试试。</p>
-      </div>
-      {% endif %}
-    </div>
+  {% if tasks %}
+  {% set _total = tasks_total | default(tasks | length) %}
+  <div class="tasks-summary">
+    <span class="card-sub">共 <b class="tnum">{{ _total }}</b> 条{% if _total > (tasks|length) %} · 已显示 {{ tasks|length }}{% endif %}</span>
   </div>
+  <div class="table-wrap tasks-wrap">
+    <table class="tasks-table">
+      <thead>
+        {# 列宽显式给死（table-layout:fixed）：分页只渲染 50 行，宽度写死避免翻页/加载更多时列宽抖动。
+           列顺序：勾选 / 任务(文件名+来源) / 状态 / 进度 / 大小 / 时间 / 操作 #}
+        <tr>
+          <th style="width:36px;"><input type="checkbox" class="check" aria-label="全选" onclick="document.querySelectorAll('.task-check').forEach(c=>c.checked=this.checked)"></th>
+          <th>任务</th>
+          <th style="width:112px;">状态</th>
+          <th style="width:232px;">进度</th>
+          <th style="width:92px;text-align:right;">大小</th>
+          <th style="width:116px;">时间</th>
+          <th style="width:156px;text-align:right;">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% include "partials/_tasks_rows.html" %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty tasks-empty">
+    <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div>
+    <h3>队列空闲</h3>
+    <p>当前没有匹配的任务，换个过滤条件试试。</p>
+  </div>
+  {% endif %}
 </div>
 <script>
   // 后端记录内部字段（uniqueId / telegramId），供重试/取消操作使用（htmx 局部刷新时同样生效）。
