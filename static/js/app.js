@@ -1365,7 +1365,7 @@ window.__csrfToken = csrfToken;
     var coverBtn = cdEl('cdCoverBtn');
     if (coverBtn) { coverBtn.disabled = false; coverBtn.textContent = '抽多帧选封面'; }
     modal.classList.add('show');
-    modal.style.display = 'flex';
+    modal.style.display = 'grid';
     document.body.style.overflow = 'hidden';
     fetch('/library/cloud/detail?path=' + encodeURIComponent(path),
           { headers: { 'Accept': 'application/json' } })
@@ -2961,7 +2961,7 @@ window.openlistCard = function openlistCard() {
     if (video) { video.style.display = 'none'; video.pause(); video.src = ''; }
     if (errEl) errEl.style.display = 'none';
     modal.classList.add('show');
-    modal.style.display = 'flex';
+    modal.style.display = 'grid';
     document.body.style.overflow = 'hidden';
     curStreamUrl = '';
     if (video) video.dataset.usingFallback = '';
