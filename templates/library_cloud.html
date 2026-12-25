@@ -678,6 +678,44 @@ window.cloudLibrary = function cloudLibrary() {
   padding:7px 10px; border-radius:999px; background:rgba(0,0,0,.62); color:#fff; font-size:13px; cursor:pointer; }
 .frame-check input { width:18px; height:18px; margin:0; }
 .cloud-card.frame-selected { outline:3px solid var(--accent,#38bdf8); outline-offset:-3px; }
+
+/* ---- 云端视频详情弹窗 + 多帧选封面 ---- */
+.cloud-detail-open { cursor: pointer; }
+#cloudDetailModal { padding: var(--space-4); }
+#cloudDetailModal .modal { max-width: 760px; width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }
+.cd-preview { position: relative; border-radius: var(--radius-md, 10px); overflow: hidden;
+  background: #000; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
+.cd-preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cd-preview .cd-noimg { color: var(--text-3); font-size: 13px; padding: 24px; text-align: center; }
+.cd-meta { margin-top: 14px; font-size: 13px; }
+.cd-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.cd-actions .btn { min-height: 38px; }
+.cd-cover { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
+.cd-cover-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cd-cover-head strong { font-size: 14px; }
+.cd-cover-head .hint { flex: 1 1 160px; }
+.cd-candidates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+.cd-cand { position: relative; border: 2px solid transparent; border-radius: 10px; overflow: hidden;
+  padding: 0; background: #000; cursor: pointer; aspect-ratio: 16 / 9; }
+.cd-cand img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cd-cand .cd-seek { position: absolute; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(0,0,0,.65); color: #fff; font-size: 11px; }
+.cd-cand .cd-blank { position: absolute; right: 6px; top: 6px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(180,83,9,.85); color: #fff; font-size: 11px; }
+.cd-cand.is-picked { border-color: var(--accent, #38bdf8); }
+.cd-cand.is-picked::after { content: "已设为封面"; position: absolute; right: 6px; bottom: 6px;
+  padding: 2px 8px; border-radius: 999px; background: var(--accent, #38bdf8); color: #04121f;
+  font-size: 11px; font-weight: 700; }
+.cd-cand:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 640px) {
+  /* 手机全屏详情：关掉回原滚动位（弹窗 fixed，列表滚动不丢） */
+  #cloudDetailModal { padding: 0; }
+  #cloudDetailModal .modal { max-width: none; width: 100%; height: 100dvh; max-height: 100dvh;
+    border-radius: 0; overflow-y: auto; }
+  .cd-candidates { grid-template-columns: repeat(2, 1fr); }
+  .cd-actions .btn { flex: 1 1 calc(33.333% - 8px); justify-content: center; }
+}
+
 @media (max-width:640px) {
   .frame-select-row .btn { flex:1 1 calc(50% - 8px); justify-content:center; }
   .frame-force { flex:1 1 100%; }
@@ -966,6 +1004,40 @@ window.cloudLibrary = function cloudLibrary() {
   </div>
 </div>
 
+
+
+<!-- 云端视频详情弹窗：点卡片缩略图/文件名打开，关掉回原滚动位 -->
+<div class="modal-backdrop" id="cloudDetailModal" style="display:none;" onclick="if(event.target===this) window.__closeCloudDetail()">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="视频详情">
+    <div class="modal-head">
+      <h2 id="cdTitle" style="font-size:15px;max-width:82%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">视频详情</h2>
+      <button type="button" class="icon-btn xs" aria-label="关闭" onclick="window.__closeCloudDetail()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg>
+      </button>
+    </div>
+    <div class="cd-preview" id="cdPreview"><div class="cd-noimg">加载中…</div></div>
+    <div class="cd-meta" id="cdMeta"></div>
+    <div class="cd-actions">
+      <button type="button" class="btn sm primary" id="cdPlayBtn" onclick="window.__cloudDetailAction('play')">播放</button>
+      <button type="button" class="btn sm" onclick="window.__cloudDetailAction('rename')">改名</button>
+      <button type="button" class="btn sm" onclick="window.__cloudDetailAction('copy-path')">复制路径</button>
+      <button type="button" class="btn sm" onclick="window.__cloudDetailAction('copy')">复制到…</button>
+      <button type="button" class="btn sm" onclick="window.__cloudDetailAction('move')">移动</button>
+      <button type="button" class="btn sm" onclick="window.__cloudDetailAction('openlist')">OpenList</button>
+      <button type="button" class="btn sm" onclick="window.__cloudDetailAction('retrieve')">下载/取回</button>
+      <button type="button" class="btn sm danger" onclick="window.__cloudDetailAction('delete')">删除</button>
+    </div>
+    <div class="cd-cover" id="cdCover">
+      <div class="cd-cover-head">
+        <strong>选封面</strong>
+        <span class="hint">抽 6 帧候选，点一张就设为封面；不满意换一批。</span>
+        <button type="button" class="btn sm primary" id="cdCoverBtn" onclick="window.__cloudDetailCover()">抽多帧选封面</button>
+      </div>
+      <div class="hint" id="cdCoverStatus" style="margin-top:8px;"></div>
+      <div class="cd-candidates" id="cdCandidates"></div>
+    </div>
+  </div>
+</div>
 
 <!-- 复制 / 移动到其他网盘/目录弹窗 -->
 <div class="modal-backdrop" :class="{'show': showTransferModal}" x-show="showTransferModal" x-cloak style="display:none;" @click.self="showTransferModal = false">

@@ -22,6 +22,7 @@ import hashlib
 import io
 import math
 import os
+import shutil
 import sqlite3
 import time
 import uuid
@@ -643,3 +644,194 @@ async def preextract_for_archive(uid: str, local_path: str,
     _store_cache(uid, frame[0])
     log.info("thumb frame: 归档预抽帧 %s（std=%.1f）", str(uid)[:24], frame[1])
     return True
+
+
+# ---------------- 云端详情：多帧候选选封面 ----------------
+# 详情弹窗里一次抽 6 帧均匀候选，用户点哪张哪张就是封面：写入同一
+# frame_thumbs 缓存（cloudpath 键），卡片刷新优先显示抽帧图的既有逻辑
+# 直接生效。候选只存内存（token 会话，30 分钟过期、最多 20 个），
+# 不落盘、不进缓存上限；重启后候选失效，用户重新抽一批即可。
+_COVER_COUNT = 6
+_COVER_SESSION_TTL = 1800.0
+_COVER_SESSION_MAX = 20
+_cover_sessions: Dict[str, Dict[str, Any]] = {}
+
+
+def candidate_seek_points(duration: Any, batch: int = 0,
+                          count: int = _COVER_COUNT) -> List[float]:
+    """6 帧均匀取点；batch>0 时整体错开半个间隔，换一批是新画面。
+
+    时长未知退回固定时间点（同样按 batch 错开），短视频抽不到的点
+    自然失败、候选少几张，不报错。
+    """
+    try:
+        d = float(duration or 0)
+    except (TypeError, ValueError):
+        d = 0.0
+    try:
+        b = max(0, int(batch or 0))
+    except (TypeError, ValueError):
+        b = 0
+    if d > 12:
+        # 间隔 1/(count+1)，batch 错开以 0.5 个间隔为步长循环
+        step = 1.0 / (count + 1)
+        offset = step * (0.5 + 0.5 * (b % 2)) + step * 0.23 * ((b // 2) % 3)
+        points = []
+        for i in range(count):
+            frac = offset + step * i
+            if frac >= 0.97:
+                frac -= step * count
+            points.append(round(max(0.5, d * frac), 2))
+        return sorted(points)
+    base = [3.0, 10.0, 20.0, 40.0, 80.0, 160.0][:count]
+    return [round(p + b * 7.0, 2) for p in base]
+
+
+async def probe_duration(src: str) -> float:
+    """ffprobe 探时长（本地文件/HTTP 直链 Range 读元数据，不整下）。"""
+    probe = shutil.which("ffprobe") or ""
+    if not probe or not src:
+        return 0.0
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            probe, "-v", "error", "-show_entries", "format=duration",
+            "-of", "csv=p=0", src, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=25)
+        return max(0.0, float(out.decode().strip() or 0))
+    except Exception:
+        return 0.0
+
+
+async def extract_candidate_frames(src: str, duration: Any = 0,
+                                   batch: int = 0
+                                   ) -> List[Dict[str, Any]]:
+    """抽 6 帧候选（并发 2、单帧超时 20s）：[{seek,data,blank}]。
+
+    废图帧不丢弃只标记 blank——全是白/黑片头时用户仍能自己挑；
+    抽不到的点跳过。
+    """
+    bin_path = _ffmpeg_bin()
+    if not bin_path or not src:
+        return []
+    points = candidate_seek_points(duration, batch)
+    sem = asyncio.Semaphore(2)
+    tmpdir = _cache_dir()
+    try:
+        os.makedirs(tmpdir, exist_ok=True)
+    except OSError:
+        return []
+
+    async def _one(i: int, seek: float) -> Optional[Dict[str, Any]]:
+        dst = os.path.join(
+            tmpdir, f".cover-{os.getpid()}-{i}-{int(time.time()*1000)}.jpg")
+        try:
+            async with sem:
+                ok = await _grab_one(bin_path, src, seek, dst, 20.0)
+            if not ok:
+                return None
+            with open(dst, "rb") as fh:
+                data = fh.read()
+            if not data:
+                return None
+            st = image_stats(data)
+            blank = bool(st and is_blank_stats(st[0], st[1]))
+            return {"seek": seek, "data": data, "blank": blank}
+        except Exception:
+            return None
+        finally:
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(*[_one(i, s) for i, s in enumerate(points)]),
+            timeout=90.0)
+    except Exception:
+        return []
+    return [r for r in results if r]
+
+
+def _prune_cover_sessions() -> None:
+    now = time.monotonic()
+    for tok in [t for t, s in _cover_sessions.items()
+                if now - float(s.get("created") or 0) > _COVER_SESSION_TTL]:
+        _cover_sessions.pop(tok, None)
+    while len(_cover_sessions) > _COVER_SESSION_MAX:
+        _cover_sessions.pop(next(iter(_cover_sessions)), None)
+
+
+async def cloud_cover_candidates(remote_path: str, filename: str = "",
+                                 local_path: str = "",
+                                 batch: int = 0) -> Dict[str, Any]:
+    """为云端视频抽一批封面候选，返回 {token,duration,items:[{index,seek,blank}]}。
+
+    本地副本在盘优先本地抽；否则现取 OpenList 直链 Range 分段抽，不整下。
+    抽不到返回 items=[]（不抛错，前端提示换一批/稍后再试）。
+    """
+    rp = str(remote_path or "").strip()
+    if not rp or not _is_video(filename or rp):
+        return {"token": "", "duration": 0.0, "items": []}
+    src = local_path if (local_path and os.path.isfile(local_path)) else ""
+    if not src:
+        src = await _cloud_direct_url(rp)
+    if not src:
+        return {"token": "", "duration": 0.0, "items": []}
+    duration = await probe_duration(src)
+    frames = await extract_candidate_frames(src, duration, batch)
+    if not frames:
+        return {"token": "", "duration": duration, "items": []}
+    _prune_cover_sessions()
+    token = uuid.uuid4().hex
+    _cover_sessions[token] = {"path": rp, "frames": frames,
+                              "created": time.monotonic()}
+    return {"token": token, "duration": duration,
+            "items": [{"index": i, "seek": f["seek"], "blank": f["blank"]}
+                      for i, f in enumerate(frames)]}
+
+
+def cover_candidate_frame(token: str, index: int) -> Optional[bytes]:
+    _prune_cover_sessions()
+    sess = _cover_sessions.get(str(token or ""))
+    if not sess:
+        return None
+    frames = sess.get("frames") or []
+    try:
+        idx = int(index)
+    except (TypeError, ValueError):
+        return None
+    if idx < 0 or idx >= len(frames):
+        return None
+    return frames[idx].get("data") or None
+
+
+def select_cloud_cover(remote_path: str, token: str, index: int) -> bool:
+    """点选候选设为封面：写入 frame_thumbs 缓存，刷新后卡片优先显示。
+
+    token 必须属于该路径，防拿别的文件候选套到这张卡上。
+    """
+    rp = str(remote_path or "").strip()
+    _prune_cover_sessions()
+    sess = _cover_sessions.get(str(token or ""))
+    if not rp or not sess or sess.get("path") != rp:
+        return False
+    data = cover_candidate_frame(token, index)
+    if not data:
+        return False
+    _store_cache(cloud_frame_key(rp), data)
+    _cloud_failed.pop(cloud_frame_key(rp), None)
+    log.info("thumb frame: 用户选封面 %s（候选 #%s，%d 字节）",
+             rp[-48:], index, len(data))
+    return True
+
+
+def cloud_detail_duration(unique_id: str) -> float:
+    """详情页时长：Kurigram 索引里有就用，没有返回 0（抽候选时 ffprobe 补）。"""
+    if not str(unique_id or "").strip():
+        return 0.0
+    try:
+        return float(_lookup_source(str(unique_id)).get("duration") or 0)
+    except Exception:
+        return 0.0
