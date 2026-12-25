@@ -3,31 +3,74 @@
 {% block page_id %}logs{% endblock %}
 {% block active_nav %}logs{% endblock %}
 {% block page_title %}日志中心{% endblock %}
+{% block page_subtitle %}实时追踪运行日志、归档流水与异常堆栈{% endblock %}
+
+{% block head %}
+<style>
+  .log-filter-card { padding: 14px 16px; }
+  .log-filter-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .log-search { position: relative; flex: 1 1 260px; min-width: 220px; }
+  .log-search > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--text-3); pointer-events: none; }
+  .log-search .input { width: 100%; padding-left: 36px; padding-right: 34px; height: 38px; }
+  .log-search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; border: none; background: transparent; color: var(--text-3); border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .log-search-clear:hover { background: var(--hover-bg); color: var(--text-1); }
+  .log-search-clear svg { width: 13px; height: 13px; }
+  .log-level-pills { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .log-level-pills .fpill { height: 30px; padding: 0 12px; font-size: 12px; }
+  .log-level-pills .log-lv-warn.active { background: var(--amber); color: var(--amber-ink); box-shadow: 0 4px 14px rgba(245, 158, 11, 0.24); }
+  .log-level-pills .log-lv-error.active { background: var(--err); color: #2A0707; box-shadow: 0 4px 14px rgba(248, 113, 113, 0.22); }
+  .log-level-pills .log-lv-debug.active { background: #64748B; color: #FFFFFF; box-shadow: none; }
+  .log-module-select { height: 34px; min-width: 136px; width: auto; font-size: 12.5px; padding: 0 34px 0 12px; }
+  .log-live-wrap { margin-left: auto; display: inline-flex; align-items: center; gap: 9px; flex: none; }
+  .log-live-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+  .log-live-label .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .log-live-label .dot.on { background: var(--ok); box-shadow: 0 0 8px rgba(52, 211, 153, 0.7); }
+  .log-filter-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+  .log-terminal-card { padding: 12px; }
+  .log-terminal-card .log-list { height: calc(100vh - 320px); min-height: 420px; overflow-y: auto; padding: 6px 0; }
+  .log-terminal-card .log-list .lrow { align-items: baseline; }
+  .log-terminal-card .log-list .lmsg { flex: 1 1 auto; min-width: 0; }
+  .log-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 6px 2px; font-size: 12px; color: var(--text-3); }
+  .log-status-bar .log-count b { color: var(--text-2); font-weight: 600; }
+  .log-status-bar .log-conn { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); white-space: nowrap; }
+  .log-status-bar .log-conn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .log-status-bar .log-conn.on { color: var(--ok); }
+  .log-status-bar .log-conn.on .dot { background: var(--ok); box-shadow: 0 0 8px rgba(52, 211, 153, 0.65); }
+  @media (max-width: 760px) {
+    .log-live-wrap { margin-left: 0; }
+    .log-terminal-card .log-list { height: calc(100vh - 380px); min-height: 360px; }
+    .log-list .lrow { flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; }
+    .log-terminal-card .log-list .lmsg { flex-basis: 100%; }
+  }
+</style>
+{% endblock %}
 
 {% block content %}
 <div x-data="logConsole()" x-init="init()">
   <div class="page-actions">
-    <div class="row">
-      <button class="btn" @click="paused=!paused" :title="paused ? '点击继续实时滚动' : '点击暂停实时滚动'">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <use :href="paused ? '#ic-play' : '#ic-pause'" href="#ic-pause"/>
-        </svg>
-        <span x-text="paused ? '继续滚动' : '暂停滚动'">暂停滚动</span>
-      </button>
-      <a class="btn" href="/api/logs.txt" download title="导出服务端日志缓冲（最近 1000 条）">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
-        下载日志文件
-      </a>
-    </div>
+    <button type="button" class="btn ghost" @click="togglePause()" :title="paused ? '点击继续实时滚动' : '点击暂停实时滚动'">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <use :href="paused ? '#ic-play' : '#ic-pause'" href="#ic-pause"/>
+      </svg>
+      <span x-text="paused ? '继续滚动' : '暂停滚动'">暂停滚动</span>
+    </button>
+    <a class="btn ghost" href="/api/logs.txt" download title="导出服务端日志缓冲（最近 1000 条）">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
+      导出日志
+    </a>
+    <button type="button" class="btn ghost" @click="clearView()" :disabled="lines.length === 0" title="仅清空当前页面视图，不影响服务端日志缓冲">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-trash"/></svg>
+      清空视图
+    </button>
   </div>
 
-  <!-- 归档异常智能归类与一键批量重试看板 -->
-  <div class="card pad-md mb-4 archive-failure-card" id="archiveFailureCard" x-data="archiveFailurePanel()" x-init="load()" x-show="total > 0" style="display:none;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.22);border-radius:var(--radius-lg);margin-bottom:var(--space-4);">
+  <!-- 归档异常智能归类与一键批量重试看板（真实失败任务） -->
+  <div class="card pad-md archive-failure-card u-mb5" id="archiveFailureCard" x-data="archiveFailurePanel()" x-init="load()" x-show="total > 0" style="display:none;background:rgba(248,113,113,0.05);border-color:rgba(248,113,113,0.22);">
     <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <div class="u-flex-c10">
-        <span style="font-size:20px;">🚨</span>
+        <span class="icon-orb err"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg></span>
         <div>
-          <div style="font-weight:600;font-size:14px;color:var(--text-1);">
+          <div style="font-weight:650;font-size:14px;color:var(--text-1);">
             归档异常告警中心 · 存在 <span class="tnum" style="color:var(--err);font-weight:700;" x-text="total">0</span> 个转存失败任务
           </div>
         </div>
@@ -36,11 +79,10 @@
       <div class="row u-gap8">
         <button type="button" class="btn sm danger" :disabled="busy || !retryableCount" @click="retryAll()" title="重新调度所有失败的归档任务（本地文件已丢失的不可重试）">
           <span x-show="busy" class="spinner"></span>
-          <span x-show="!busy" x-text="retryableCount ? '⚡ 一键重试全部失败任务' : '无可重试任务'">⚡ 一键重试全部失败任务</span>
+          <span x-show="!busy" x-text="retryableCount ? '一键重试全部失败任务' : '无可重试任务'">一键重试全部失败任务</span>
           <span x-show="busy">正在重新调度…</span>
         </button>
-        <button type="button" class="btn sm ghost" :disabled="busy" @click="dismissAll()"
-                title="删除全部失败记录（只删记录，不动云端/本地文件）">
+        <button type="button" class="btn sm ghost" :disabled="busy" @click="dismissAll()" title="删除全部失败记录（只删记录，不动云端/本地文件）">
           <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-trash"/></svg>
           <span>清空记录</span>
         </button>
@@ -55,52 +97,48 @@
       <button type="button" class="fail-cat-pill" :class="activeCategory==='all'?'active':''" @click="setCategory('all')">
         全部 (<span x-text="total"></span>)
       </button>
-      <!-- 「上传被中断」「云端核验未完成」是新追加的两类：它们是线上 53 条告警的
-           全部内容，此前都落进 unknown 显示「❓ 未知异常」，用户看不出原因。
-           放在最前面，因为它们最常出现且都可一键重试。 -->
       <button type="button" class="fail-cat-pill" :class="activeCategory==='interrupted'?'active':''" @click="setCategory('interrupted')" x-show="categories.interrupted > 0">
-        ⏸️ 上传被中断 (<span x-text="categories.interrupted"></span>)
+        上传被中断 (<span x-text="categories.interrupted"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='verify_pending'?'active':''" @click="setCategory('verify_pending')" x-show="categories.verify_pending > 0">
-        🔎 云端核验未完成 (<span x-text="categories.verify_pending"></span>)
+        云端核验未完成 (<span x-text="categories.verify_pending"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='token_expired'?'active':''" @click="setCategory('token_expired')" x-show="categories.token_expired > 0">
-        🔑 鉴权过期 (<span x-text="categories.token_expired"></span>)
+        鉴权过期 (<span x-text="categories.token_expired"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='storage_full'?'active':''" @click="setCategory('storage_full')" x-show="categories.storage_full > 0">
-        💾 容量超限 (<span x-text="categories.storage_full"></span>)
+        容量超限 (<span x-text="categories.storage_full"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='conflict'?'active':''" @click="setCategory('conflict')" x-show="categories.conflict > 0">
-        ⚠️ 文件冲突 (<span x-text="categories.conflict"></span>)
+        文件冲突 (<span x-text="categories.conflict"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='timeout'?'active':''" @click="setCategory('timeout')" x-show="categories.timeout > 0">
-        🌐 网络超时 (<span x-text="categories.timeout"></span>)
+        网络超时 (<span x-text="categories.timeout"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='unknown'?'active':''" @click="setCategory('unknown')" x-show="categories.unknown > 0">
-        ❓ 未知异常 (<span x-text="categories.unknown"></span>)
+        未知异常 (<span x-text="categories.unknown"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='source_missing'?'active':''" @click="setCategory('source_missing')" x-show="categories.source_missing > 0">
-        🗑️ 本地文件已丢失 (<span x-text="categories.source_missing"></span>)
+        本地文件已丢失 (<span x-text="categories.source_missing"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='remote_changed'?'active':''" @click="setCategory('remote_changed')" x-show="categories.remote_changed > 0">
-        🔄 云端文件已变动 (<span x-text="categories.remote_changed"></span>)
+        云端文件已变动 (<span x-text="categories.remote_changed"></span>)
       </button>
       <button type="button" class="fail-cat-pill" :class="activeCategory==='remote_missing'?'active':''" @click="setCategory('remote_missing')" x-show="categories.remote_missing > 0">
-        🔍 云端对象不存在 (<span x-text="categories.remote_missing"></span>)
+        云端对象不存在 (<span x-text="categories.remote_missing"></span>)
       </button>
     </div>
 
     <!-- 失败任务明细 -->
     <div class="failure-list" style="margin-top:12px;max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
       <template x-for="j in filteredJobs" :key="j.id">
-        <div class="failure-item-row" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--surface-2);border-radius:var(--radius-sm);font-size:12px;gap:8px;">
+        <div class="failure-item-row" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--surface-2);border-radius:10px;font-size:12px;gap:8px;">
           <div style="min-width:0;flex:1;">
             <div style="font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="j.filename"></div>
             <div style="color:var(--err);margin-top:2px;font-size:11px;" x-text="j.categoryLabel + ' · ' + j.error"></div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
             <span class="sub tnum" x-text="j.size"></span>
-            <!-- 胶囊按钮组（与 OpenList 胶囊同几何）：左段重试（永久失败禁用），右段删除（随时可点，只删记录不动文件） -->
             <span class="pill-btns">
               <button type="button" class="btn xs ghost pill-seg-l" :disabled="j.retryable === false"
                       :title="j.retryable === false ? (j.suggestedFix || '该失败无法通过重试修复') : (j.retryMode === 'verify' ? '只重新核对云端大小，不会重新上传' : '单项重试')"
@@ -118,73 +156,70 @@
   </div>
 
   <!-- Filter bar -->
-  <div class="card u-mb5">
-    <div class="row" style="gap:var(--space-3);flex-wrap:wrap;">
-      <div class="field u-m0">
-        <label>级别</label>
-        <div class="row" style="gap:10px;align-items:center;">
-          <label class="row" style="gap:6px;font-size:13px;color:var(--text-2);cursor:pointer;user-select:none;">
-            <input type="checkbox" class="check" x-model="filterLevels.INFO" checked>
-            <span class="lbadge lv lv-info">INFO</span>
-          </label>
-          <label class="row" style="gap:6px;font-size:13px;color:var(--text-2);cursor:pointer;user-select:none;">
-            <input type="checkbox" class="check" x-model="filterLevels.WARN" checked>
-            <span class="lbadge lv lv-warn">WARN</span>
-          </label>
-          <label class="row" style="gap:6px;font-size:13px;color:var(--text-2);cursor:pointer;user-select:none;">
-            <input type="checkbox" class="check" x-model="filterLevels.ERROR" checked>
-            <span class="lbadge lv lv-error">ERROR</span>
-          </label>
-          <div class="row" style="gap:4px;margin-left:4px;">
-            <button type="button" class="btn xs ghost" style="padding:2px 8px;font-size:11px;height:24px;" @click="toggleAllLevels(true)">全选</button>
-            <button type="button" class="btn xs ghost" style="padding:2px 8px;font-size:11px;height:24px;" @click="toggleAllLevels(false)">清空</button>
-          </div>
-        </div>
+  <div class="card log-filter-card u-mb5">
+    <div class="log-filter-row">
+      <div class="log-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-search"/></svg>
+        <input class="input" x-model="keyword" placeholder="搜索关键词、任务 ID 或消息号..." aria-label="搜索日志关键词、任务 ID 或消息号">
+        <button type="button" class="log-search-clear" x-show="keyword" @click="keyword=''" title="清除搜索">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg>
+        </button>
       </div>
-      <div class="field" style="margin:0;flex:1;min-width:140px;">
-        <label>任务 ID</label>
-        <div class="row u-rel">
-          <input class="input" x-model="taskId" placeholder="过滤任务 ID，留空显示全部" style="padding-right:28px;">
-          <button type="button" class="icon-btn xs" x-show="taskId" @click="taskId=''" title="清除任务过滤"
-                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;border:none;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg>
-          </button>
-        </div>
+
+      <div class="log-level-pills" role="group" aria-label="日志级别筛选">
+        <button type="button" class="fpill" :class="{active: allLevelsActive}" @click="selectLevel('ALL')">全部</button>
+        <button type="button" class="fpill log-lv-info" :class="{active: onlyLevel === 'INFO'}" @click="selectLevel('INFO')">INFO</button>
+        <button type="button" class="fpill log-lv-warn" :class="{active: onlyLevel === 'WARN'}" @click="selectLevel('WARN')">WARN</button>
+        <button type="button" class="fpill log-lv-error" :class="{active: onlyLevel === 'ERROR'}" @click="selectLevel('ERROR')">ERROR</button>
+        <button type="button" class="fpill log-lv-debug" :class="{active: onlyLevel === 'DEBUG'}" @click="selectLevel('DEBUG')">DEBUG</button>
       </div>
-      <div class="field" style="margin:0;flex:2;min-width:180px;">
-        <label>关键词</label>
-        <div class="row u-rel">
-          <input class="input" x-model="keyword" placeholder="包含关键词，如 floodwait / 隔离" style="padding-right:28px;">
-          <button type="button" class="icon-btn xs" x-show="keyword" @click="keyword=''" title="清除关键词"
-                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;border:none;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg>
-          </button>
-        </div>
+
+      <select class="select log-module-select" x-model="moduleFilter" aria-label="模块筛选">
+        <option value="">全部模块</option>
+        <template x-for="m in moduleOptions" :key="m">
+          <option :value="m" x-text="'[' + m + ']'"></option>
+        </template>
+      </select>
+
+      <div class="log-live-wrap">
+        <span class="log-live-label"><span class="dot" :class="{on: connected && !paused}"></span>实时追踪</span>
+        <label class="switch" title="开启 / 暂停实时日志流">
+          <input type="checkbox" :checked="!paused" @change="setTracking($event.target.checked)">
+          <span class="track"></span>
+        </label>
       </div>
+    </div>
+    <div class="log-filter-meta" x-show="taskId" x-cloak>
+      <span class="chip brand">任务 #<span x-text="taskId"></span></span>
+      <button type="button" class="btn xs ghost" @click="taskId=''">清除任务过滤</button>
     </div>
   </div>
 
-  <!-- Log list（徽章化整齐行：扁平结构，无嵌套 template，稳定高效） -->
-  <div class="log-list" x-ref="term" @scroll="onScroll" aria-live="polite">
-    <template x-for="(l, i) in visibleLines" :key="'lg'+i">
-      <div class="lrow" x-show="l.ok">
-        <span class="ltime" x-text="l.time"></span>
-        <span class="lbadge lv" :class="'lv-' + (l.level||'info').toLowerCase()" x-text="l.level"></span>
-        <span class="lbadge trace" x-show="l.taskId" x-text="'#' + l.taskId" @click="taskId=l.taskId" :title="'点击按此任务 ID 过滤：' + l.taskId"></span>
-        <span class="lbadge method" x-show="l.method" x-text="l.method"></span>
-        <span class="lbadge" :class="l.statusCls" x-show="l.status" x-text="l.status"></span>
-        <span class="lbadge dur" x-show="l.dur" x-text="l.dur"></span>
-        <span class="lmsg" x-text="l.msg"></span>
+  <!-- Terminal panel -->
+  <div class="card log-terminal-card">
+    <div class="log-list" x-ref="term" @scroll="onScroll" aria-live="polite">
+      <template x-for="l in visibleLines" :key="l.key">
+        <div class="lrow" x-show="l.ok">
+          <span class="ltime" x-text="l.time"></span>
+          <span class="lbadge lv" :class="'lv-' + (l.level || 'info').toLowerCase()" x-text="l.level"></span>
+          <span class="lbadge mod" x-show="l.module" x-text="l.module ? '[' + l.module + ']' : ''"></span>
+          <span class="lbadge trace" x-show="l.taskId" x-text="'#' + l.taskId" @click="taskId=l.taskId" :title="'点击按此任务 ID 过滤：' + l.taskId"></span>
+          <span class="lbadge method" x-show="l.method" x-text="l.method"></span>
+          <span class="lbadge" :class="l.statusCls" x-show="l.status" x-text="l.status"></span>
+          <span class="lbadge dur" x-show="l.dur" x-text="l.dur"></span>
+          <span class="lmsg" x-text="l.msg"></span>
+        </div>
+      </template>
+      <div class="lempty" x-show="visibleCount === 0">
+        <div style="font-size:14px;font-weight:600;margin-bottom:6px;color:var(--text-2);" x-text="lines.length === 0 ? '暂无运行日志' : '暂无匹配的运行日志'">暂无匹配的运行日志</div>
+        <div style="font-size:12px;" x-show="lines.length === 0">等待新的日志输出，或稍后重试实时流。</div>
+        <div style="font-size:12px;" x-show="lines.length > 0 && !allLevelsActive">已取消全部级别，请点击上方「全部」或选择对应级别。</div>
+        <div style="font-size:12px;" x-show="lines.length > 0 && allLevelsActive">当前搜索 / 任务 / 模块条件下没有匹配日志，可尝试清空过滤项。</div>
       </div>
-    </template>
-    <div class="lempty" x-show="visibleCount === 0">
-      <div style="font-size:14px;font-weight:600;margin-bottom:6px;color:var(--text-2);">暂无匹配的运行日志</div>
-      <div style="font-size:12px;" x-show="!filterLevels.INFO && !filterLevels.WARN && !filterLevels.ERROR">
-        已取消勾选全部级别，请点击上方「全选」或勾选对应级别。
-      </div>
-      <div style="font-size:12px;" x-show="filterLevels.INFO || filterLevels.WARN || filterLevels.ERROR">
-        等待新的日志输出，或尝试清空任务 ID / 关键词过滤项。
-      </div>
+    </div>
+    <div class="log-status-bar">
+      <span class="log-count tnum">已加载 <b x-text="lines.length">0</b> 条日志<span x-show="visibleCount !== lines.length"> · 当前显示 <b x-text="visibleCount">0</b> 条</span></span>
+      <span class="log-conn" :class="{on: connected}"><span class="dot"></span><span x-text="connLabel">实时流连接中…</span></span>
     </div>
   </div>
 </div>
@@ -192,8 +227,24 @@
 
 {% block js %}
 <script>
+  // 日志模块推断：后端日志记录没有独立 logger 字段，仅从真实消息内容或 [module] 前缀提取。
+  function __inferLogModule(l) {
+    if (l && l.module) return String(l.module).toLowerCase();
+    var raw = String((l && l.msg) || '');
+    var prefix = raw.match(/^\s*\[([a-zA-Z][\w.-]*)\]\s*/);
+    if (prefix) return prefix[1].toLowerCase();
+    var s = raw.toLowerCase();
+    if (/flood[\s_-]?wait|floodwait|风控|限流|冷却|throttle/.test(s)) return 'risk';
+    if (/openlist|one ?drive|webdav|网盘|云盘|挂载|令牌/.test(s)) return 'openlist';
+    if (/rename|重命名|命名规则|文件名/.test(s)) return 'renamer';
+    if (/归档|archive|上传|upload|转存|核验|verify/.test(s)) return 'archive';
+    if (/下载|download|分块|chunk|tdlib|telegram|消息|msg\s*\d/i.test(s)) return 'downloader';
+    if (/http|https|websocket|ws:\/\/|socket|proxy|代理|连接|超时|timeout|dns|tcp|tls|ssl|网络/.test(s)) return 'network';
+    return '';
+  }
+
   // 日志装饰：从消息文本提取 HTTP 方法/状态码/耗时等片段扁平输出为徽章，
-  // 其余原文保留（截图风格：级别灰、请求标识浅蓝、状态码浅绿、方法浅灰）。
+  // 其余原文保留（级别灰、请求标识浅蓝、状态码浅绿、方法浅灰）。
   function __decorateLog(l) {
     var cached = l._dec;
     if (cached && cached.raw === l.msg && cached.tid === l.taskId) return cached;
@@ -227,16 +278,20 @@
   window.logConsole = function () {
     return {
       lines: [],
-      // 级别过滤：独立布尔值绑定，点进页面 100% 自动全选勾选，根除多选数组绑定脱靶问题
+      // 级别过滤：独立布尔值绑定，默认全部开启；DEBUG 仅影响前端过滤（后端缓冲目前只存 INFO/WARN/ERROR）
       filterLevels: {
         INFO: true,
         WARN: true,
-        ERROR: true
+        ERROR: true,
+        DEBUG: true
       },
       taskId: '',
       keyword: '',
+      moduleFilter: '',
       paused: false,
       pinned: true,
+      connected: false,
+      sseAvailable: true,
       ss: null,
       counter: 0,
       init: function () {
@@ -245,41 +300,120 @@
         var seed = {{ seed_logs | tojson }};
         if (Array.isArray(seed)) {
           seed.forEach(function (l) {
-            self.lines.push({
-              level: l.level || 'INFO',
-              msg: l.msg || '',
-              taskId: l.taskId || '',
-              time: l.time || '—'
-            });
+            self.lines.push(self.__mk(l.level, l.msg, l.taskId, l.time, l.module));
           });
         }
+        self.sseAvailable = !!(window.__openSSE && typeof EventSource !== 'undefined');
         // SSE 流：从服务端当前游标断点续传，重连时动态获取最新 since 游标，不重播已下发历史
         var sinceSeq = {{ logs_last_seq | default(0) }};
         if (window.__openSSE) {
           self.ss = window.__openSSE(function () {
             return '/sse/logs?since=' + sinceSeq;
           }, function (d) {
+            self.connected = true;
             if (d && typeof d.seq === 'number') {
               sinceSeq = Math.max(sinceSeq, d.seq);
             }
             if (self.paused) return;
-            self.lines.push(self.__mk(d.level, d.msg, d.taskId));
+            if (!d || typeof d !== 'object') return;
+            self.lines.push(self.__mk(d.level, d.msg, d.taskId, d.time, d.module));
             if (self.lines.length > 500) self.lines.splice(0, self.lines.length - 500);
             self.__scroll(true);
           });
+          if (!self.ss) self.sseAvailable = false;
+          if (self.ss) {
+            // 连接就绪（EventSource onopen）即视为实时流已连接，无需等到下一条日志
+            self.ss.onopen = function () { self.connected = true; };
+            if (self.ss.isOpen && self.ss.isOpen()) self.connected = true;
+            var connTimer = setInterval(function () {
+              if (self.ss && self.ss.isOpen && self.ss.isOpen()) self.connected = true;
+            }, 1500);
+            if (window.__pageOnLeave) window.__pageOnLeave(function () { clearInterval(connTimer); });
+          }
         }
         this.__scroll(true);
+      },
+      get allLevelsActive() {
+        return !!(this.filterLevels.INFO && this.filterLevels.WARN && this.filterLevels.ERROR && this.filterLevels.DEBUG);
+      },
+      get onlyLevel() {
+        var levels = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
+        var active = levels.filter(function (lv) { return !!this.filterLevels[lv]; }, this);
+        return active.length === 1 ? active[0] : '';
+      },
+      get connLabel() {
+        if (!this.sseAvailable) return '实时流不可用';
+        return this.connected ? '实时流已连接' : '实时流连接中…';
+      },
+      get moduleOptions() {
+        var seen = {};
+        this.lines.forEach(function (l) {
+          var m = __inferLogModule(l);
+          if (m) seen[m] = true;
+        });
+        if (this.moduleFilter) seen[this.moduleFilter] = true;
+        return Object.keys(seen).sort();
+      },
+      selectLevel: function (level) {
+        var levels = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
+        for (var i = 0; i < levels.length; i++) {
+          this.filterLevels[levels[i]] = (level === 'ALL') ? true : (levels[i] === level);
+        }
       },
       toggleAllLevels: function (checked) {
         this.filterLevels.INFO = !!checked;
         this.filterLevels.WARN = !!checked;
         this.filterLevels.ERROR = !!checked;
+        this.filterLevels.DEBUG = !!checked;
       },
-      __mk: function (level, msg, taskId) {
-        var d = new Date();
-        function p(n){ return (n < 10 ? '0' : '') + n; }
-        var time = p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
-        return { level: level || 'INFO', msg: msg || '', taskId: taskId || '', time: time };
+      togglePause: function () {
+        this.paused = !this.paused;
+        if (!this.paused) {
+          this.pinned = true;
+          this.__scroll(true);
+        }
+      },
+      setTracking: function (checked) {
+        this.paused = !checked;
+        if (!this.paused) {
+          this.pinned = true;
+          this.__scroll(true);
+        }
+      },
+      clearView: function () {
+        this.lines = [];
+        this.pinned = true;
+        this.__scroll(true);
+      },
+      __mk: function (level, msg, taskId, time, module) {
+        var lv = String(level || 'INFO').toUpperCase();
+        if (['INFO', 'WARN', 'ERROR', 'DEBUG'].indexOf(lv) < 0) lv = 'INFO';
+        if (!time) {
+          var d = new Date();
+          function p(n) { return (n < 10 ? '0' : '') + n; }
+          time = p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        }
+        this.counter += 1;
+        return {
+          key: 'lg' + this.counter,
+          level: lv,
+          msg: msg || '',
+          taskId: taskId || '',
+          time: time,
+          module: module ? String(module).toLowerCase() : ''
+        };
+      },
+      __match: function (l) {
+        var lv = String(l.level || 'INFO').toUpperCase();
+        if (!this.filterLevels[lv]) return false;
+        if (this.taskId && String(l.taskId || '').indexOf(this.taskId) < 0) return false;
+        var kw = String(this.keyword || '').trim().toLowerCase();
+        if (kw) {
+          var hay = (String(l.msg || '') + ' ' + String(l.taskId || '')).toLowerCase();
+          if (hay.indexOf(kw) < 0) return false;
+        }
+        if (this.moduleFilter && __inferLogModule(l) !== this.moduleFilter) return false;
+        return true;
       },
       __scroll: function (force) {
         var t = this.$refs.term;
@@ -296,14 +430,14 @@
       get visibleLines() {
         var self = this;
         return this.lines.map(function (l) {
-          var ok = !!self.filterLevels[l.level];
-          if (self.taskId && String(l.taskId).indexOf(self.taskId) < 0) ok = false;
-          if (self.keyword && String(l.msg).toLowerCase().indexOf(self.keyword.toLowerCase()) < 0) ok = false;
+          var ok = self.__match(l);
           var dec = __decorateLog(l);
           return {
+            key: l.key,
             level: l.level,
             taskId: l.taskId,
             time: l.time,
+            module: __inferLogModule(l),
             method: dec.method,
             status: dec.status,
             statusCls: dec.statusCls,
@@ -314,14 +448,9 @@
         });
       },
       get visibleCount() {
-        var self = this;
         var cnt = 0;
         for (var i = 0; i < this.lines.length; i++) {
-          var l = this.lines[i];
-          if (!self.filterLevels[l.level]) continue;
-          if (self.taskId && String(l.taskId).indexOf(self.taskId) < 0) continue;
-          if (self.keyword && String(l.msg).toLowerCase().indexOf(self.keyword.toLowerCase()) < 0) continue;
-          cnt++;
+          if (this.__match(this.lines[i])) cnt++;
         }
         return cnt;
       }

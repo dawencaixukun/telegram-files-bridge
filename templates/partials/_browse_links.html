@@ -1,7 +1,9 @@
 {# _browse_links.html — /browse「链接」筛选的卡片片段（链接消息，不是文件记录）。
    数据来自 services/browse_service.py _browse_links：TDLib GetChatHistory
    → 正则抽链接 → 一行一条消息。用法与 _browse_files.html 完全一致：
-   首屏 include、「加载更多」outerHTML 换游标块、切聊天/类型整格重铺。 #}
+   首屏 include、「加载更多」outerHTML 换游标块、切聊天/类型整格重铺。
+   卡片结构与文件卡同构：.thumb > .t-img（缩略图 + .card-check + .t-badge 胶囊标签）
+   + .t-body（.vc-title-row / .lk-desc / .vc-chips / .vc-foot > .vc-primary）。 #}
 {% for l in browse_rows %}
 <div class="thumb browse-card browse-link-card{% if l.archived %} is-archived{% endif %}"
      data-tg="{{ l.telegramId }}" data-chat="{{ l.chatId }}" data-msg="{{ l.messageId }}"
@@ -39,17 +41,17 @@
     <span class="t-badge">
       {# 链接里的视频已归档：卡片直接标出来，并在「隐藏已归档」时整条消失（用户 m04699） #}
       {% if l.archive and l.archive.state == 'archived' %}
-      <span class="badge ok lk-arch-badge" title="链接里的视频已归档：{{ l.archive.remotePath or l.archive.filename }}">{% if l.archive.known > 1 %}{{ l.archive.known }} 个已归档{% else %}已归档{% endif %}</span>
+      <span class="pill ok lk-arch-badge" title="链接里的视频已归档：{{ l.archive.remotePath or l.archive.filename }}">{% if l.archive.known > 1 %}{{ l.archive.known }} 个已归档{% else %}已归档{% endif %}</span>
       {% elif l.archive and l.archive.state == 'downloaded' %}
-      <span class="badge lk-arch-badge" title="链接里的视频已下载过，不会重复下载">已下载</span>
+      <span class="pill download lk-arch-badge" title="链接里的视频已下载过，不会重复下载">已下载</span>
       {% elif l.archive and l.archive.state == 'partial' %}
-      <span class="badge lk-arch-badge" title="链接里 {{ l.archive.archived }}/{{ l.archive.known }} 个视频已归档">部分已归档</span>
+      <span class="pill warn lk-arch-badge" title="链接里 {{ l.archive.archived }}/{{ l.archive.known }} 个视频已归档">部分已归档</span>
       {% endif %}
-      {% if l.note %}<span class="badge ok" title="下载后就用这个名字">备注命名</span>{% endif %}
+      {% if l.note %}<span class="pill amber" title="下载后就用这个名字">备注命名</span>{% endif %}
       {# 卡片本身就在「链接」筛选里、名字就是 URL，「1 条链接」纯属废话（用户 m05830）：
          只有一条消息里连发多链接时，条数才有信息量。 #}
-      {% if l.downloadable and l.count and l.count > 1 %}<span class="badge accent">{{ l.count }} 条链接</span>
-      {% elif not l.downloadable %}<span class="badge">仅展示</span>{% endif %}
+      {% if l.downloadable and l.count and l.count > 1 %}<span class="pill download">{{ l.count }} 条链接</span>
+      {% elif not l.downloadable %}<span class="pill">仅展示</span>{% endif %}
     </span>
   </div>
   <div class="t-body">
@@ -64,23 +66,26 @@
       {% if l.date_str %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>{{ l.date_str }}</span>{% endif %}
       {% if l.archive and l.archive.sizeText %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>{{ l.archive.sizeText }}</span>{% endif %}
     </div>
-    <div class="vc-primary">
-      <button type="button" class="btn vc-btn-light" title="在浏览器打开原链接"
-              onclick="event.stopPropagation(); window.__browseLinkOpen(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg><span>打开</span>
-      </button>
-      {% if l.downloadable and not l.archived %}
-      <button type="button" class="btn vc-btn-deep" title="解析链接里的视频（多于一个会弹窗让你挑）"
-              onclick="event.stopPropagation(); window.__browseLinkResolve(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span>解析</span>
-      </button>
-      {% elif l.archived %}
-      <button type="button" class="btn vc-btn-deep" disabled title="已自动屏蔽，不会重复下载">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>{{ '已下载' if l.archive and l.archive.state == 'downloaded' else '已归档' }}</span>
-      </button>
-      {% else %}
-      <button type="button" class="btn vc-btn-deep" disabled><span>仅展示</span></button>
-      {% endif %}
+    <div class="vc-foot">
+      <div class="vc-primary">
+        <button type="button" class="btn vc-btn-light" title="在浏览器打开原链接"
+                onclick="event.stopPropagation(); window.__browseLinkOpen(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg><span>打开</span>
+        </button>
+        {% if l.downloadable and not l.archived %}
+        {# cap-dl：__browseLinkMarkArchived 命中该 class 把主按钮原地换成终态（已归档 / 已下载） #}
+        <button type="button" class="btn primary vc-btn-queue cap-dl" title="解析链接里的视频（多于一个会弹窗让你挑）"
+                onclick="event.stopPropagation(); window.__browseLinkResolve(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span>解析下载</span>
+        </button>
+        {% elif l.archived %}
+        <button type="button" class="btn vc-btn-deep vc-btn-done" disabled title="已自动屏蔽，不会重复下载">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>{{ '已下载' if l.archive and l.archive.state == 'downloaded' else '已归档' }}</span>
+        </button>
+        {% else %}
+        <button type="button" class="btn vc-btn-deep" disabled><span>仅展示</span></button>
+        {% endif %}
+      </div>
     </div>
   </div>
 </div>

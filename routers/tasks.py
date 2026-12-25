@@ -63,11 +63,24 @@ def _page_slice(filtered, offset=0, limit=TASKS_PAGE_SIZE):
 async def tasks(request: Request):
     all_tasks = await tasks_all()
     page, offset, limit, total = _page_slice(all_tasks, 0, TASKS_PAGE_SIZE)
+    # 队列概览指标（真实全量任务口径，不受分页影响）：进行中 / 等待中 / 已完成 / 失败
+    _ACTIVE = ("download", "upload", "verify")
+    _WAIT = ("pending", "waiting_disk", "waiting_throttle", "paused")
+    _DONE = ("archived", "downloaded", "completed")
+    _FAIL = ("failed", "isolated")
+    task_counts = {
+        "active": sum(1 for t in all_tasks if t.get("status") in _ACTIVE),
+        "waiting": sum(1 for t in all_tasks if t.get("status") in _WAIT),
+        "done": sum(1 for t in all_tasks if t.get("status") in _DONE),
+        "failed": sum(1 for t in all_tasks if t.get("status") in _FAIL),
+        "total": len(all_tasks),
+    }
     ctx = await _ctx(request, "tasks", "tasks", extra={
         "tasks": page,
         "tasks_total": total,
         "tasks_offset": offset,
         "tasks_limit": limit,
+        "task_counts": task_counts,
         "chat_sources": await chat_sources(),
     })
     return templates.TemplateResponse("tasks.html", ctx)

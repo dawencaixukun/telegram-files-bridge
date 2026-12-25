@@ -1272,6 +1272,26 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
         ul_total_bytes += _stream_bytes
     dl_total = _fmt_total_bytes(dl_total_bytes)
     ul_total = _fmt_total_bytes(ul_total_bytes)
+    # 云端归档「今日增量」：按归档完成时间（archived_at）落在今天的 done 记录计数，
+    # 与 archived_total 同源（_ARCHIVE_JOBS），没有增量时留空由模板隐藏徽标。
+    _today_str = time.strftime("%Y-%m-%d")
+    _arch_today = 0
+    try:
+        for _j in _ARCHIVE_JOBS.values():
+            if _j.get("state") != "done":
+                continue
+            _at = _j.get("archived_at") or _j.get("updated_at") or 0
+            try:
+                _at = float(_at)
+                if _at > 1e12:
+                    _at /= 1000.0
+            except (TypeError, ValueError):
+                continue
+            if _at > 0 and time.strftime("%Y-%m-%d", time.localtime(_at)) == _today_str:
+                _arch_today += 1
+    except Exception as e:  # noqa: BLE001
+        log.debug("今日归档增量统计失败: %s", e)
+    _arch_delta_label = (f"+{_arch_today} 今天") if _arch_today else ""
     kpis = [
         {
             "label": "累计下载 / 上传",
@@ -1279,23 +1299,23 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
             "id": "kpi-transfer-total",
             "items": [
                 {"label": "累计下载", "icon": "ic-download", "value": dl_total[0],
-                 "unit": dl_total[1], "id": "kpi-dl-total", "color": "#c8a45e",
+                 "unit": dl_total[1], "id": "kpi-dl-total", "color": "#38BDF8",
                  "points": _spark_points([float(dl_total_bytes)] * 14)},
                 {"label": "累计上传", "icon": "ic-upload", "value": ul_total[0],
-                 "unit": ul_total[1], "id": "kpi-ul-total", "color": "#60a5fa",
+                 "unit": ul_total[1], "id": "kpi-ul-total", "color": "#F59E0B",
                  "points": _spark_points([float(ul_total_bytes)] * 14)},
             ],
-            "delta": "", "d": "flat", "spark": "#c8a45e",
+            "delta": "", "d": "flat", "spark": "#38BDF8",
             "points": _spark_points([float(dl_total_bytes)] * 14),
         },
         # 磁盘卡可点：点开看「这 27 GB 被哪些目录占着」。
         # 只给一个分区总数，用户无法判断该删什么，KPI 等于没有可操作性。
         {"label": "本地磁盘占用", "icon": "ic-hdd",
          "value": str(int(disk.get("used_gb", 0))), "unit": "GB",
-         "delta": "", "d": "flat", "spark": "#d08c2c", "points": _spark_points(trend_disk),
+         "delta": "", "d": "flat", "spark": "#38BDF8", "points": _spark_points(trend_disk),
          "click": "disk"},
         {"label": "云端归档累计", "icon": "ic-cloud", "value": f"{archived_total:,}", "unit": "个",
-         "delta": "", "d": "flat", "spark": "#86a35f", "points": _spark_points(trend_archived)},
+         "delta": _arch_delta_label, "d": "up", "spark": "#34D399", "points": _spark_points(trend_archived)},
     ]
     # 「实时速率」摘要卡（用户要求：两卡合一 —— 同一折线图内同时绘制
     # 上传（旧金 #c8a45e）与下载（蓝晒青 #7ba0a8）两条曲线，图例显示各自实时值）。
@@ -1311,16 +1331,17 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
         "href": "/tasks",
         "lines": [
             {"speed_key": "upload", "label": "上传", "value": _fmt_speed(up_now),
-             "color": "#c8a45e", "icon": "ic-upload",
+             "color": "#F59E0B", "icon": "ic-upload",
              "points": ul_pts, "raw": ul_raw, "path": ul_path},
             {"speed_key": "download", "label": "下载", "value": _fmt_speed(dl_now),
-             "color": "#7ba0a8", "icon": "ic-download",
+             "color": "#38BDF8", "icon": "ic-download",
              "points": dl_pts, "raw": dl_raw, "path": dl_path},
         ],
     }]
     return {
         "kpis": kpis,
         "summary": summary,
+        "disk": disk,
         "total_bytes": total_bytes,
         # 近 7 日真实趋势（账号健康中心 account.html 消费；模板用 .get 安全取值）
         "trend_labels": trend_labels,

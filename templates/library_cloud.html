@@ -5,6 +5,7 @@
 {% block active_nav %}library{% endblock %}
 {% block active_page %}cloud{% endblock %}
 {% block page_title %}云端归档{% endblock %}
+{% block page_subtitle %}浏览已同步至 OpenList 网盘的归档媒体库{% endblock %}
 {% block ctx_chip %}<span class="ctx-chip">共 {{ cloud_files|length }} 个文件</span>{% endblock %}
 
 {% block head %}
@@ -15,8 +16,10 @@ window.cloudLibrary = function cloudLibrary() {
     drive: '',
     remoteDir: '',
     statusFilter: '',
-    /* 手机端筛选区默认折叠：高级筛选（网盘/状态/目录）收进可展开面板，
-       只留一行「搜索 + 筛选」——原先 3 个带 label 的下拉竖排占掉半屏。 */
+    fmt: 'all',            /* 媒体格式：all / video / image */
+    sortBy: 'time_desc',   /* 真实 DOM 排序：归档时间 / 大小 / 文件名 */
+    view: 'grid',          /* 视图：grid 网格 / list 列表 */
+    /* 高级筛选（网盘/状态/目录）收进可展开面板，由工具栏「筛选」按钮开关 */
     filtersOpen: false,
     activeFilterCount: function () {
       var n = 0;
@@ -354,16 +357,59 @@ window.cloudLibrary = function cloudLibrary() {
       var d = this.drive || '';
       var rdir = this.remoteDir || '';
       var st = this.statusFilter || '';
-      if (!term && !d && !rdir && !st) return true;
+      var fmt = this.fmt || 'all';
+      if (!term && !d && !rdir && !st && fmt === 'all') return true;
       var fn = (el.getAttribute('data-filename') || '').toLowerCase();
       var drv = el.getAttribute('data-drive') || '';
       var itemDir = el.getAttribute('data-remotedir') || '';
       var itemStatus = el.getAttribute('data-status') || '';
       if (term && fn.indexOf(term) === -1) return false;
-      if (d && drv !== d) return false;
+      if (d && drv !== d && !(d === '默认网盘' && !drv)) return false;
       if (rdir && itemDir !== rdir) return false;
       if (st && itemStatus !== st) return false;
+      if (fmt !== 'all' && (el.getAttribute('data-mediakind') || 'file') !== fmt) return false;
       return true;
+    },
+
+    /* 当前网盘筛选下是否显示该分组 */
+    groupVisible: function (el) {
+      var d = this.drive || '';
+      if (!d) return true;
+      var gd = el && el.getAttribute ? (el.getAttribute('data-drive-group') || '') : '';
+      return gd === d || (d === '默认网盘' && !gd);
+    },
+
+    /* 真实排序：按卡片 data-* 数值重排各分组网格内的 DOM（新加载的分片同样适用） */
+    applySort: function () {
+      var mode = this.sortBy || 'time_desc';
+      var cmp;
+      if (mode === 'time_asc') {
+        cmp = function (a, b) { return a.ts - b.ts; };
+      } else if (mode === 'size_desc') {
+        cmp = function (a, b) { return b.size - a.size || b.ts - a.ts; };
+      } else if (mode === 'name_asc') {
+        cmp = function (a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); };
+      } else {
+        cmp = function (a, b) { return b.ts - a.ts; };
+      }
+      var grids = document.querySelectorAll('.cloud-card-grid');
+      for (var g = 0; g < grids.length; g++) {
+        var cards = Array.prototype.slice.call(grids[g].querySelectorAll(':scope > [data-cloud-file]'));
+        var rows = cards.map(function (el, i) {
+          return {
+            el: el, i: i,
+            ts: parseFloat(el.getAttribute('data-archived-ts')) || 0,
+            size: parseFloat(el.getAttribute('data-size-bytes')) || 0,
+            name: (el.getAttribute('data-filename') || '').toLowerCase()
+          };
+        });
+        rows.sort(function (a, b) { return cmp(a, b) || (a.i - b.i); });
+        for (var r = 0; r < rows.length; r++) {
+          if (grids[g].children[r] !== rows[r].el) {
+            grids[g].insertBefore(rows[r].el, grids[g].children[r] || null);
+          }
+        }
+      }
     },
 
     visibleCount: function () {
@@ -371,7 +417,8 @@ window.cloudLibrary = function cloudLibrary() {
       var d = this.drive || '';
       var rdir = this.remoteDir || '';
       var st = this.statusFilter || '';
-      if (!term && !d && !rdir && !st) return this.totalCount;
+      var fmt = this.fmt || 'all';
+      if (!term && !d && !rdir && !st && fmt === 'all') return this.totalCount;
       var rows = document.querySelectorAll('[data-cloud-file]');
       var c = 0;
       for (var i = 0; i < rows.length; i++) {
@@ -386,284 +433,98 @@ window.cloudLibrary = function cloudLibrary() {
 
 {% block content %}
 <style>
-/* ---- 云端归档特定样式与响应式 ---- */
-.cloud-toolbar-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
+/* ---- 云端归档：工具栏（目录 · 总数 · 格式 · 搜索 · 排序 · 视图切换） ---- */
+.cloud-toolbar { padding: 12px 14px; margin-bottom: 18px; }
+.cloud-toolbar-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cloud-drive-select { flex: 0 1 auto; width: auto; min-width: 126px; max-width: 210px; height: 36px; padding: 0 34px 0 12px; font-size: 12.5px; font-weight: 600; }
+.cloud-count { flex: none; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+.cloud-fmt-pills { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.cloud-fmt-pills .fpill { height: 32px; padding: 0 14px; font-size: 12.5px; cursor: pointer; }
+.cloud-search { position: relative; flex: 1 1 200px; min-width: 150px; display: flex; align-items: center; }
+.cloud-search .input { width: 100%; height: 36px; box-sizing: border-box; padding: 0 34px 0 34px; border-radius: 10px; font-size: 12.5px; line-height: 1.4; }
+.cloud-search-icon { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--text-3); pointer-events: none; }
+.cloud-search-clear { position: absolute; right: 4px; width: 26px; height: 26px; border: 0; background: transparent; display: grid; place-items: center; color: var(--text-3); }
+.cloud-search-clear:hover { color: var(--text-1); }
+.cloud-sort-select { flex: none; width: auto; height: 36px; padding: 0 34px 0 12px; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.cloud-view-toggle { display: inline-flex; align-items: center; gap: 2px; padding: 3px; flex: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+.cloud-view-btn { width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); display: grid; place-items: center; cursor: pointer; transition: background .2s ease, color .2s ease; }
+.cloud-view-btn svg { width: 15px; height: 15px; }
+.cloud-view-btn:hover { color: var(--text-1); background: var(--hover-bg); }
+.cloud-view-btn.active { background: var(--brand); color: var(--brand-ink); }
+.cloud-filter-toggle { height: 36px; min-height: 36px; flex: none; gap: 5px; border-radius: 10px; }
+.cloud-filter-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.cloud-filter-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.cloud-filter-form { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.cloud-filter-form .field { flex: 1 1 160px; min-width: 140px; margin: 0; }
+.cloud-filter-form .field > label { font-size: 11.5px; }
+@media (max-width: 720px) {
+  .cloud-toolbar { padding: 12px; }
+  .cloud-drive-select { flex: 1 1 calc(50% - 5px); max-width: none; }
+  .cloud-search { flex: 1 1 100%; order: 5; }
+  .cloud-sort-select { flex: 1 1 auto; min-width: 0; }
+  .cloud-count { order: 6; }
 }
-/* ---- 顶部筛选区：一行搜索 + 「筛选」开关 ----
-   历史缺陷：手机上「搜索文件名 / 网盘分类 / 存档分类 / 独立归档目录」四个带
-   label 的控件竖排，占掉近半屏，文件列表被挤到首屏之下（用户截图指出
-   「这些占据手机端大部分 UI」）。改为：常驻只留一行（搜索 + 筛选 + 计数），
-   三个下拉收进可展开面板；桌面端（≥900px）面板自动常显，不丢原来的可见性。 */
-.cloud-filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 100%;
-  min-width: 0;
-}
-.cloud-search {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-}
-.cloud-search .input {
-  width: 100%;
-  height: 36px;
-  box-sizing: border-box;
-  padding-left: 32px;
-  padding-right: 32px;
-  border-radius: 8px;
-}
-.cloud-search-icon {
-  position: absolute;
-  left: 9px;
-  width: 15px;
-  height: 15px;
-  color: var(--text-3);
-  pointer-events: none;
-}
-.cloud-search-clear {
-  position: absolute;
-  right: 4px;
-  width: 26px;
-  height: 26px;
-  border: 0;
-  background: transparent;
-}
-.cloud-filter-toggle {
-  height: 36px;
-  flex: none;
-  gap: 5px;
-}
-.cloud-filter-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--accent, #38bdf8);
-  color: #04121f;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-}
-.cloud-count-chip {
-  flex: none;
-  padding: 7px 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.cloud-filter-panel { flex: 1 1 100%; }
-@media (min-width: 900px) {
-  /* 桌面端：筛选面板常显（x-show 设的 inline display:none 需要 !important 覆盖） */
-  .cloud-filter-toggle { display: none !important; }
-  .cloud-filter-panel { display: block !important; }
-}
-@media (max-width: 899px) {
-  .cloud-filter-panel { margin-top: 2px; }
-  .cloud-filter-bar { flex-wrap: nowrap; }
-  .cloud-count-chip { display: none; }   /* 计数在分组标题与底部已有，手机省位置 */
-}
-.cloud-filter-form {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-.cloud-filter-form .field > label {
-  /* 手机端用 placeholder 式提示，label 缩短高度 */
-  font-size: 11px;
-}
-@media (max-width: 640px) {
-  .cloud-filter-form {
-    gap: 8px;
-  }
-  .cloud-filter-form .field {
-    flex: 1 1 calc(50% - 8px) !important;
-    min-width: 0 !important;
-  }
-  .archived-folder > summary {
-    flex-wrap: wrap;
-    padding: 12px 14px;
-    gap: 6px 8px;
-  }
-  .cloud-card-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-}
-.cloud-actions-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;          /* 窄卡片时图标行换行，而不是把胶囊挤出卡片 */
-  row-gap: 8px;
-  justify-content: flex-end;
-  max-width: 100%;
-  min-width: 0;
-}
-/* 图标按钮不能被 flex 压扁：父容器 nowrap 时 .icon-btn.xs 会被挤到 21px 宽，
-   svg 跟着缩成 7px —— 手机上看起来就是「一排空按钮框、图标看不见」。 */
-.cloud-actions-cell .icon-btn,
-.cloud-actions-cell .icon-btn.xs {
-  flex: 0 0 30px;
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
-  padding: 0;
-  box-sizing: border-box;
-}
-.cloud-actions-cell .icon-btn svg,
-.cloud-actions-cell .icon-btn.xs svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-}
-/* 操作区两段式布局：判定依据是【卡片自身宽度】，不是视口宽度。
-   历史缺陷（用户截图：云端浏览卡片最左的「取回」被切掉、按钮行跑出卡片）：
-   上一版把断点写成 @media (max-width: 640px)，只按视口判断。桌面宽屏
-   （>640px）时卡片被 grid 压到 193~251px 宽，媒体查询不触发，操作行仍是
-   nowrap + justify-content:flex-end；而 .pill-btns 是 flex:none 的 174px
-   胶囊，加 4×30px 图标 + gap 共需约 324px，于是 flex 行溢出、胶囊被顶到
-   x=-133（负坐标），左端连同「取回」一起被卡片 overflow:hidden 裁掉。
 
-   修法：给 .cloud-card 开容器查询上下文，按卡片宽度收敛。
-     实测卡片宽度：手机整宽 ~312px、桌面 auto-fill 网格 ~193~251px，
-     两类都落在断点内，统一走「胶囊独占一行 + 图标等距排开」。
-   .cloud-actions-cell 默认已 flex-wrap:wrap（见上方），保证任何情况下
-   内容都在卡片内部换行，不会再出现负 x 的溢出。 */
-.cloud-card {
-  container-type: inline-size;
-}
-@container (max-width: 379px) {
-  .cloud-actions-cell {
-    width: 100%;
-    justify-content: flex-start;
-  }
-  .cloud-actions-cell .pill-btns {
-    order: 1;
-    flex: 1 1 100%;
-    width: 100%;
-  }
-  .cloud-actions-cell .pill-btns .btn {
-    flex: 1 1 0;
-    justify-content: center;
-    min-width: 0;
-  }
-  .cloud-actions-cell .icon-btn,
-  .cloud-actions-cell .icon-btn.xs {
-    order: 2;
-    flex: 1 1 0;
-    width: auto;
-    max-width: 64px;
-    height: 34px;
-  }
-  .cloud-actions-cell .icon-btn svg,
-  .cloud-actions-cell .icon-btn.xs svg {
-    width: 16px;
-    height: 16px;
-  }
-}
-.archived-folder {
-  margin: 0 0 var(--space-3);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
-  border-radius: var(--radius-lg, 14px);
-  background: var(--glass-bg, rgba(20, 24, 38, 0.45));
-  overflow: hidden;
-}
-.archived-folder > summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-1);
-  user-select: none;
-  transition: background var(--dur-fast) var(--ease);
-}
+/* ---- 网盘分组：透明外壳，卡片直接落在页面底上 ---- */
+.archived-folder { margin: 0 0 22px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.archived-folder > summary { display: flex; align-items: center; gap: 9px; padding: 2px 4px 12px; cursor: pointer; list-style: none; font-size: 12.5px; font-weight: 600; color: var(--text-2); user-select: none; transition: color .2s ease; }
 .archived-folder > summary::-webkit-details-marker { display: none; }
-.archived-folder > summary:hover { background: rgba(255, 255, 255, 0.04); }
-.archived-folder .af-icon { display: inline-flex; color: var(--text-3); }
+.archived-folder > summary:hover { color: var(--text-1); }
+.archived-folder .af-icon { display: inline-flex; color: var(--brand); }
 .archived-folder .af-icon svg { width: 16px; height: 16px; }
-.archived-folder .af-title { flex: 0 0 auto; }
-.archived-folder .af-count {
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  background: var(--brand-wash);
-  color: var(--brand);
-  border: 1px solid var(--brand-line);
-}
-.archived-folder .af-size {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-3);
-}
-.archived-folder .af-chev {
-  margin-left: auto;
-  display: inline-flex;
-  color: var(--text-3);
-  transition: transform var(--dur-fast) var(--ease);
-}
+.archived-folder .af-title { flex: 0 0 auto; color: var(--text-1); font-size: 13.5px; font-weight: 700; }
+.archived-folder .af-count { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--brand-wash); color: var(--brand); border: 1px solid var(--brand-line); }
+.archived-folder .af-size { font-size: 11px; font-weight: 500; color: var(--text-3); }
+.archived-folder .af-chev { margin-left: auto; display: inline-flex; color: var(--text-3); transition: transform .2s ease; }
 .archived-folder .af-chev svg { width: 16px; height: 16px; }
 .archived-folder[open] .af-chev { transform: rotate(180deg); }
-.archived-folder .af-body {
-  padding: 0 var(--space-4) var(--space-4);  /* 与卡片间距同档，浏览页网格无额外 8px 收缩 */
-  border-top: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
+.archived-folder .af-body { padding: 0; border-top: 0; }
+
+/* 卡片网格列宽由 skin.css 统一（auto-fill minmax(300px,1fr)），此处不覆盖 */
+.cloud-card { container-type: inline-size; }
+.cloud-card .vc-foot .vc-primary { gap: 10px; }
+.cloud-card .vc-foot .vc-primary > .btn {
+  flex: 1 1 0; width: auto; min-width: 0; height: 40px; min-height: 40px;
+  padding: 0 10px; font-size: 13px; font-weight: 600; line-height: 1;
 }
-.cloud-card-grid {
-  /* 与浏览页 .browse-main .thumb-grid 同参数（minmax 240 / gap space-5 / 无额外 padding）：
-     历史缺陷（用户可见：云端归档缩略图比浏览页窄且挤、不规整）——
-     这里曾是 minmax(220px) + gap space-4 + padding space-2，
-     卡片比浏览页窄 20px、列间距小一档、外层 af-body 又叠 8px 内边距，
-     三层叠加后同一屏两页观感明显不一致。统一后云端卡片与浏览页完全同宽同距。 */
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--space-5);
-  padding: 0;
-}
-/* 云端失效卡片整卡降饱和提示 */
-.cloud-card.is-missing .t-img { opacity: 0.55; }
-.cloud-card.is-missing .t-name { color: var(--err, #ef4444); }
-/* 卡片内删除按钮：危险色描边（icon-btn 无 danger 修饰类，这里补齐） */
-.cloud-card .icon-btn.danger { color: var(--err, #ef4444); }
-.cloud-card .icon-btn.danger:hover { background: rgba(239, 68, 68, 0.12); }
-.cloud-actions-cell .btn {
-  white-space: nowrap;
-}
-@media (max-width: 768px) {
-  .cloud-toolbar-wrap {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .cloud-filter-form {
-    flex-direction: column;
-    align-items: stretch;
-  }
+.cloud-card .vc-foot .vc-primary > .vc-btn-deep { font-weight: 700; }
+.cloud-card .vc-foot .vc-primary > .btn .icon { width: 15px; height: 15px; flex: none; }
+.cloud-card .vc-more > summary svg { width: 18px; height: 18px; display: block; }
+.cloud-card.menu-open, .cloud-card:has(.vc-more[open]) { z-index: 30; }
+.cloud-card .vc-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-card .vc-chips { margin: 8px 0 10px; }
+
+/* 列表视图：缩略图居左，信息与操作居右 */
+.cloud-view-list .cloud-card-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.cloud-view-list .cloud-card { flex-direction: row; align-items: stretch; gap: 14px; padding: 10px; }
+.cloud-view-list .cloud-card .t-img { width: clamp(150px, 20%, 220px); flex: none; aspect-ratio: 16 / 10; border-radius: 12px; }
+.cloud-view-list .cloud-card .t-body { padding: 4px 8px 2px 0; flex: 1 1 auto; min-width: 0; }
+.cloud-view-list .cloud-card .t-name { -webkit-line-clamp: 1; min-height: 0; }
+.cloud-view-list .cloud-card .vc-chips { margin: 6px 0 8px; }
+.cloud-view-list .cloud-card .vc-play { width: 36px; height: 36px; }
+.cloud-view-list .cloud-card .vc-play svg { width: 14px; height: 14px; }
+@media (max-width: 560px) {
+  .cloud-view-list .cloud-card { flex-direction: column; gap: 0; }
+  .cloud-view-list .cloud-card .t-img { width: 100%; }
+  .cloud-view-list .cloud-card .t-body { padding: 12px 6px 6px; }
+  .cloud-view-list .cloud-card .t-name { -webkit-line-clamp: 2; }
 }
 
-.frame-select-bar { padding:12px 14px; margin-bottom:var(--space-4); }
-.frame-select-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.frame-force { display:inline-flex; align-items:center; gap:6px; font-size:13px; }
-.frame-progress { display:flex; align-items:center; gap:10px; margin-top:10px; font-size:13px; flex-wrap:wrap; }
-.frame-progress-track { flex:1 1 180px; height:8px; border-radius:999px; background:var(--bg-2); overflow:hidden; }
-.frame-progress-fill { height:100%; background:var(--accent,#38bdf8); transition:width .4s ease; }
-.cloud-card .t-img { position:relative; }
-.frame-check { position:absolute; z-index:5; top:8px; left:8px; display:inline-flex; align-items:center; gap:6px;
-  padding:7px 10px; border-radius:999px; background:rgba(0,0,0,.62); color:#fff; font-size:13px; cursor:pointer; }
-.frame-check input { width:18px; height:18px; margin:0; }
-.cloud-card.frame-selected { outline:3px solid var(--accent,#38bdf8); outline-offset:-3px; }
+/* 失效 / 无图降级 */
+.cloud-card.is-missing .t-img { opacity: .55; }
+.cloud-card.is-missing .t-name { color: var(--err, #F87171); }
+
+/* 加载更多 */
+.cloud-more-row { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 18px 0 4px; flex-wrap: wrap; }
+.cloud-more-row .hint { font-size: 12px; color: var(--text-3); }
+
+/* ---- 批量抽帧补图 ---- */
+.frame-select-bar { padding: 12px 14px; margin-bottom: 16px; }
+.frame-select-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.frame-force { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.frame-progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; flex-wrap: wrap; }
+.frame-progress-track { flex: 1 1 180px; height: 8px; border-radius: 999px; background: var(--bg-2); overflow: hidden; }
+.frame-progress-fill { height: 100%; background: var(--brand, #38bdf8); transition: width .4s ease; }
 
 /* ---- 云端视频详情弹窗 + 多帧选封面 ---- */
 .cloud-detail-open { cursor: pointer; }
@@ -694,9 +555,9 @@ window.cloudLibrary = function cloudLibrary() {
   background: rgba(0,0,0,.65); color: #fff; font-size: 11px; }
 .cd-cand .cd-blank { position: absolute; right: 6px; top: 6px; padding: 2px 7px; border-radius: 999px;
   background: rgba(180,83,9,.85); color: #fff; font-size: 11px; }
-.cd-cand.is-picked { border-color: var(--accent, #38bdf8); }
+.cd-cand.is-picked { border-color: var(--brand, #38bdf8); }
 .cd-cand.is-picked::after { content: "已设为封面"; position: absolute; right: 6px; bottom: 6px;
-  padding: 2px 8px; border-radius: 999px; background: var(--accent, #38bdf8); color: #04121f;
+  padding: 2px 8px; border-radius: 999px; background: var(--brand, #38bdf8); color: var(--brand-ink, #04121f);
   font-size: 11px; font-weight: 700; }
 .cd-cand:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
@@ -706,16 +567,12 @@ window.cloudLibrary = function cloudLibrary() {
     border-radius: 0; overflow-y: auto; }
   .cd-candidates { grid-template-columns: repeat(2, 1fr); }
   .cd-actions .btn { flex: 1 1 calc(33.333% - 8px); justify-content: center; }
+  .frame-select-row .btn { flex: 1 1 calc(50% - 8px); justify-content: center; }
+  .frame-force { flex: 1 1 100%; }
 }
-
-@media (max-width:640px) {
-  .frame-select-row .btn { flex:1 1 calc(50% - 8px); justify-content:center; }
-  .frame-force { flex:1 1 100%; }
-}
-
 </style>
 
-<div class="cloud-library" x-data="cloudLibrary()">
+<div class="cloud-library" :class="{'cloud-view-list': view === 'list'}" x-data="cloudLibrary()">
 <div class="page-actions u-gap8">
   <div class="row" style="gap:8px;align-items:center;">
     <!-- 域名配置已收敛到「设置 → OpenList 云端存储」的全局字段，
@@ -833,44 +690,67 @@ window.cloudLibrary = function cloudLibrary() {
 {% endif %}
 
 <div>
-  <!-- 顶部搜索框与网盘分类筛选下拉框 -->
-  <div class="card u-mb5">
-    <div class="cloud-toolbar-wrap">
-      <!-- 常驻一行：搜索框 + 「筛选」开关（手机上默认收起，省掉半屏） -->
-      <div class="cloud-filter-bar">
-        <div class="cloud-search">
-          <svg class="icon cloud-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <use href="#ic-search"/>
-          </svg>
-          <input class="input" id="cloudSearch" type="text"
-                 x-model="q" placeholder="搜索文件名…" aria-label="搜索文件名">
-          <button type="button" x-show="q" @click="q=''" class="icon-btn xs cloud-search-clear"
-                  aria-label="清空搜索">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;"><use href="#ic-x"/></svg>
-          </button>
-        </div>
+  <!-- 工具栏：网盘目录选择 · 归档总数 · 格式胶囊 · 搜索 · 排序 · 网格/列表切换 -->
+  <div class="card cloud-toolbar">
+    <div class="cloud-toolbar-row">
+      <select class="select cloud-drive-select" id="cloudDriveQuick" x-model="drive" aria-label="选择网盘目录">
+        <option value="">全部网盘</option>
+        {% for g in drive_groups|default([], true) %}
+        <option value="{{ g.drive }}">{{ g.drive }}</option>
+        {% endfor %}
+      </select>
+      <span class="cloud-count tnum" x-text="'共 ' + visibleCount() + ' 个归档文件'">共 {{ cloud_files|length }} 个归档文件</span>
 
-        <button type="button" class="btn sm cloud-filter-toggle"
-                :class="(filtersOpen || activeFilterCount()) ? 'primary' : 'ghost'"
-                @click="filtersOpen = !filtersOpen"
-                :aria-expanded="filtersOpen ? 'true' : 'false'"
-                aria-controls="cloudFilterPanel">
-          <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="22 3 2 3 10 12.5 10 19 14 21 14 12.5 22 3"/>
-          </svg>
-          <span>筛选</span>
-          <span class="cloud-filter-badge tnum" x-show="activeFilterCount()" x-text="activeFilterCount()"></span>
-        </button>
-
-        <span class="delta flat cloud-count-chip">
-          <strong class="tnum" x-text="visibleCount()">{{ cloud_files|length }}</strong> / {{ cloud_files|length }} 个
-        </span>
+      <div class="cloud-fmt-pills" role="tablist" aria-label="媒体格式筛选">
+        <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'all'}" :aria-selected="fmt === 'all' ? 'true' : 'false'" @click="fmt = 'all'">全部</button>
+        <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'video'}" :aria-selected="fmt === 'video' ? 'true' : 'false'" @click="fmt = 'video'">视频</button>
+        <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'image'}" :aria-selected="fmt === 'image' ? 'true' : 'false'" @click="fmt = 'image'">图片</button>
       </div>
 
-      <!-- 高级筛选面板：桌面端常显（屏幕够宽），手机端点「筛选」才展开 -->
-      <div class="cloud-filter-panel" id="cloudFilterPanel" x-show="filtersOpen" x-cloak>
+      <div class="cloud-search">
+        <svg class="icon cloud-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <use href="#ic-search"/>
+        </svg>
+        <input class="input" id="cloudSearch" type="text"
+               x-model="q" placeholder="搜索云端文件…" aria-label="搜索文件名">
+        <button type="button" x-show="q" @click="q=''" class="icon-btn xs cloud-search-clear" aria-label="清空搜索" x-cloak>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;"><use href="#ic-x"/></svg>
+        </button>
+      </div>
+
+      <select class="select cloud-sort-select" id="cloudSort" x-model="sortBy" @change="applySort()" aria-label="排序方式">
+        <option value="time_desc">按归档时间</option>
+        <option value="time_asc">归档时间（最早优先）</option>
+        <option value="size_desc">按文件大小</option>
+        <option value="name_asc">按文件名</option>
+      </select>
+
+      <div class="cloud-view-toggle" role="group" aria-label="视图切换">
+        <button type="button" class="cloud-view-btn" :class="{'active': view === 'grid'}" :aria-pressed="view === 'grid' ? 'true' : 'false'" @click="view = 'grid'" title="网格视图" aria-label="网格视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-grid"/></svg>
+        </button>
+        <button type="button" class="cloud-view-btn" :class="{'active': view === 'list'}" :aria-pressed="view === 'list' ? 'true' : 'false'" @click="view = 'list'" title="列表视图" aria-label="列表视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-list"/></svg>
+        </button>
+      </div>
+
+      <button type="button" class="btn sm ghost cloud-filter-toggle"
+              :class="(filtersOpen || activeFilterCount()) ? 'primary' : 'ghost'"
+              @click="filtersOpen = !filtersOpen"
+              :aria-expanded="filtersOpen ? 'true' : 'false'"
+              aria-controls="cloudFilterPanel">
+        <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="22 3 2 3 10 12.5 10 19 14 21 14 12.5 22 3"/>
+        </svg>
+        <span>筛选</span>
+        <span class="cloud-filter-badge tnum" x-show="activeFilterCount()" x-text="activeFilterCount()" x-cloak></span>
+      </button>
+    </div>
+
+    <!-- 高级筛选面板：点「筛选」展开（网盘分类 / 存档分类 / 独立归档目录） -->
+    <div class="cloud-filter-panel" id="cloudFilterPanel" x-show="filtersOpen" x-cloak>
       <div class="cloud-filter-form">
-        <div class="field" style="margin:0;flex:1;min-width:140px;">
+        <div class="field">
           <label for="cloudDrive">网盘分类</label>
           <select class="select" id="cloudDrive" x-model="drive" aria-label="网盘分类筛选">
             <option value="">全部网盘</option>
@@ -885,7 +765,7 @@ window.cloudLibrary = function cloudLibrary() {
           {% endif %}
         </div>
 
-        <div class="field" style="margin:0;flex:1;min-width:130px;">
+        <div class="field">
           <label for="cloudStatus">存档分类</label>
           <select class="select" id="cloudStatus" x-model="statusFilter" aria-label="存档状态分类筛选">
             <option value="">全部状态</option>
@@ -894,7 +774,7 @@ window.cloudLibrary = function cloudLibrary() {
           </select>
         </div>
 
-        <div class="field" style="margin:0;flex:1;min-width:150px;">
+        <div class="field">
           <label for="cloudRemoteDir">独立归档目录</label>
           <select class="select" id="cloudRemoteDir" x-model="remoteDir" aria-label="独立归档目录筛选">
             <option value="">全部归档目录</option>
@@ -904,7 +784,6 @@ window.cloudLibrary = function cloudLibrary() {
           </select>
         </div>
       </div>
-      </div>
     </div>
   </div>
 
@@ -912,7 +791,7 @@ window.cloudLibrary = function cloudLibrary() {
        历史缺陷：旧版嵌套 <table> 在窄屏横向溢出、操作按钮挤压换行，
        且归档时间/云端路径整列平铺信息密度低；卡片化后与浏览下载页视觉统一。 -->
   {% for g in drive_groups|default([], true) %}
-  <details class="archived-folder" data-drive-group="{{ g.drive }}">
+  <details class="archived-folder" data-drive-group="{{ g.drive }}" open x-show="groupVisible($el)">
     <summary>
       <span class="af-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
@@ -947,7 +826,7 @@ window.cloudLibrary = function cloudLibrary() {
       <div class="empty">
         <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div>
         <h3>没有找到匹配的云端文件</h3>
-        <p>尝试调整搜索关键词或切换网盘分类</p>
+        <p>尝试调整搜索关键词，或切换网盘分类 / 格式筛选</p>
       </div>
     </div>
   </div>
@@ -1210,6 +1089,49 @@ window.cloudLibrary = function cloudLibrary() {
       } catch (e) {}
     }
   };
+})();
+</script>
+<script>
+(function () {
+  /* 「···」更多菜单：同一时间只开一个；点菜单项、点空白处或按 Esc 收起 */
+  function closeMenus(except) {
+    var open = document.querySelectorAll('.cloud-card .vc-more[open]');
+    for (var i = 0; i < open.length; i++) {
+      if (open[i] !== except) open[i].removeAttribute('open');
+    }
+    document.querySelectorAll('.cloud-card.menu-open').forEach(function (c) {
+      c.classList.toggle('menu-open', !!c.querySelector('.vc-more[open]'));
+    });
+  }
+  document.addEventListener('click', function (evt) {
+    var t = evt.target;
+    if (!t || !t.closest) return;
+    var more = t.closest('.cloud-card .vc-more');
+    if (!more) { closeMenus(null); return; }
+    if (t.closest('.vc-more-menu button')) {
+      // 先让按钮自己的 onclick 执行，再收起菜单
+      setTimeout(function () { more.removeAttribute('open'); closeMenus(null); }, 0);
+      return;
+    }
+    if (t.closest('summary')) {
+      setTimeout(function () {
+        if (more.hasAttribute('open')) closeMenus(more);
+        var card = more.closest('.cloud-card');
+        if (card) card.classList.toggle('menu-open', more.hasAttribute('open'));
+        else closeMenus(null);
+      }, 0);
+    }
+  });
+  document.addEventListener('keydown', function (evt) {
+    if (evt.key === 'Escape') closeMenus(null);
+  });
+
+  /* 「加载更多」经 htmx 追加卡片后，按当前排序重排各分组网格 */
+  document.addEventListener('htmx:afterSwap', function () {
+    var root = document.querySelector('.cloud-library');
+    if (!root || !window.Alpine || !window.Alpine.$data) return;
+    try { window.Alpine.$data(root).applySort(); } catch (e) {}
+  });
 })();
 </script>
 {% endblock %}

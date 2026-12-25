@@ -1,121 +1,508 @@
 {% extends "base.html" %}
-{% block title %}乱码命名 · TG 归档台{% endblock %}
+{% block title %}批量重命名 · TG 归档台{% endblock %}
 {% block page_id %}rename{% endblock %}
-{% block active_nav %}library{% endblock %}
-{% block page_title %}乱码命名{% endblock %}
+{% block active_nav %}rename{% endblock %}
+{% block page_title %}批量重命名{% endblock %}
+{% block page_subtitle %}修复乱码编码并按规则批量标准化归档文件名{% endblock %}
+
+{% block head %}
+<style>
+/* ===== 批量重命名：规则配置卡片 + 变更预览对比表 ===== */
+.rn-config-card { padding: 0; overflow: hidden; margin-bottom: 18px; }
+.rn-config-head { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.rn-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rn-head-text .card-title { margin: 0; }
+.rn-head-sub { font-size: 12px; color: var(--text-3); }
+.rn-head-side { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#rn-key-pill .p-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.rn-collapse { margin-left: 0; display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: var(--text-2); font-size: 12.5px; font-weight: 600; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.rn-collapse:hover { color: var(--text-1); background: var(--hover-bg); }
+.rn-collapse .icon { width: 15px; height: 15px; transform: none; transition: transform 0.2s var(--ease); }
+#rn-config-body { padding: 16px 22px 4px; }
+.rn-mode-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.rn-mode-row .chip { height: 28px; }
+a.chip { text-decoration: none; }
+a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
+.rn-source-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.rn-field-label { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: 0.01em; }
+.rn-seg { align-items: center; }
+.rn-seg label { position: relative; display: inline-flex; cursor: pointer; border-radius: 8px; color: var(--text-2); font-weight: 600; font-size: 12.5px; transition: color 0.2s ease; }
+.rn-seg label > span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 8px; white-space: nowrap; }
+.rn-seg label > span svg { width: 14px; height: 14px; }
+.rn-seg label:hover { color: var(--text-1); }
+.rn-seg input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.rn-seg input:checked + span { background: var(--brand); color: var(--brand-ink); font-weight: 700; box-shadow: 0 2px 10px rgba(56, 189, 248, 0.3); }
+.rn-seg input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+.rn-source-hint { font-size: 12px; color: var(--text-3); }
+.rn-dirs { gap: 4px 22px; }
+.rn-dirs .field { margin-bottom: 12px; }
+.rn-input-row { display: flex; gap: 8px; align-items: stretch; }
+.rn-input-row .input { flex: 1; min-width: 0; }
+.rn-input-row .btn { flex: none; white-space: nowrap; }
+.rn-config-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 13px 22px; border-top: 1px solid var(--border-subtle); background: rgba(255, 255, 255, 0.015); }
+.rn-foot-status { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#rn-key-status { font-size: 12px; color: #FBBF24; }
+#rn-key-status.is-ok { color: var(--ok); }
+.rn-msg { font-size: 12.5px; font-weight: 600; color: #7DD3FC; }
+[data-theme="light"] .rn-msg { color: #0369A1; }
+.rn-msg:empty { display: none; }
+.rn-foot-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 变更预览对比表 */
+.rn-list-card { padding: 20px 22px 12px; }
+.rn-list-head { margin-bottom: 10px; }
+.rn-list-title { flex-wrap: wrap; gap: 8px 12px; }
+.rn-list-title .card-title .icon { width: 16px; height: 16px; color: var(--brand); }
+#rn-counts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--text-3); }
+#rn-counts .rn-total b { color: var(--text-1); font-weight: 700; }
+#rn-counts .chip { height: 24px; padding: 3px 9px; }
+#rn-counts .chip b { font-weight: 700; }
+.rn-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; animation: rn-pulse 1.2s ease-in-out infinite; }
+@keyframes rn-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.rn-cur { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.rn-table { width: 100%; min-width: 860px; border-collapse: collapse; }
+.rn-table thead th { padding: 10px 12px; }
+.rn-table tbody td { padding: 13px 12px; vertical-align: middle; }
+.rn-table thead th:first-child, .rn-table tbody td:first-child { padding-left: 6px; width: 36px; }
+.rn-table thead th:last-child, .rn-table tbody td:last-child { padding-right: 6px; }
+.rn-table tbody tr:hover { background: rgba(255, 255, 255, 0.032); }
+.rn-arrow { color: var(--text-3); text-align: center; }
+.rn-arrow .icon { width: 15px; height: 15px; opacity: 0.75; }
+.diff-old { display: inline-block; max-width: 100%; padding: 3px 8px; border-radius: 8px; background: var(--err-bg); color: #FCA5A5; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; word-break: break-all; border: 1px solid rgba(248, 113, 113, 0.16); }
+[data-theme="light"] .diff-old { color: #B91C1C; }
+.rn-path { margin-top: 5px; max-width: 320px; font-family: var(--font-mono); font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rn-new-input.input { background: rgba(56, 189, 248, 0.07); border-color: rgba(56, 189, 248, 0.22); color: #E0F2FE; font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; }
+.rn-new-input.input::placeholder { color: var(--text-3); font-weight: 400; }
+.rn-new-input.input:hover { border-color: rgba(56, 189, 248, 0.4); }
+.rn-new-input.input:focus { background: rgba(56, 189, 248, 0.11); border-color: var(--brand); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16); color: #F0F9FF; }
+[data-theme="light"] .rn-new-input.input { background: #F0F9FF; border-color: rgba(14, 165, 233, 0.3); color: #0C4A6E; }
+[data-theme="light"] .rn-new-input.input:focus { color: #0C4A6E; }
+.rn-meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.rn-err { margin-top: 5px; max-width: 190px; font-size: 11px; line-height: 1.45; color: #FCA5A5; word-break: break-word; }
+[data-theme="light"] .rn-err { color: #B91C1C; }
+.rn-confirm { white-space: nowrap; }
+
+/* 目录选择弹窗 */
+.rn-dir-modal { max-width: 560px; }
+.rn-dir-path { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
+.rn-dir-row { display: flex; align-items: center; gap: 8px; }
+.rn-dir-row .icon { width: 15px; height: 15px; color: var(--brand); opacity: 0.85; flex: none; }
+.rn-dir-empty { padding: 14px 6px; margin: 0; }
+
+@media (max-width: 767px) {
+  .rn-config-head { padding: 14px 16px; }
+  #rn-config-body { padding: 14px 16px 4px; }
+  .rn-config-foot { padding: 12px 16px; }
+  .rn-head-side { margin-left: 0; width: 100%; justify-content: space-between; }
+  .rn-list-card { padding: 16px 14px 10px; }
+}
+</style>
+{% endblock %}
+
 {% block content %}
-<div class="rn-chips">
-  <span class="rn-chip"><svg class="icon"><use href="#ic-grid"/></svg>抽 4 帧拼图拟名</span>
-  <a class="rn-chip" href="/settings"><svg class="icon"><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
-  <span class="rn-chip"><svg class="icon"><use href="#ic-check"/></svg>逐个确认 · 不删文件</span>
-  <span class="rn-chip rn-chip-key" id="rn-key-pill"><span class="p-dot"></span><span id="rn-key-pill-text">未存 api_key</span></span>
+<!-- 页面级主操作：重新扫描当前来源目录 / 启动拟名队列（并发 1） -->
+<div class="page-actions">
+  <button class="btn ghost" type="button" onclick="rnScan()">
+    <svg class="icon"><use href="#ic-refresh"/></svg>重新扫描
+  </button>
+  <button class="btn primary" type="button" onclick="rnStart()">
+    <svg class="icon"><use href="#ic-zap"/></svg>开始拟名
+  </button>
 </div>
-<div class="card rn-config mb-4">
+
+<!-- 规则配置：真实管线只有「乱码编码修复 → 抽 4 帧拼图 → 视觉模型拟名 → 逐个确认改名」 -->
+<div class="card rn-config-card">
   <div class="rn-config-head">
-    <span class="rn-config-icon"><svg class="icon"><use href="#ic-cog"/></svg></span>
-    <h2 class="card-title">扫描设置</h2>
-    <button class="rn-collapse" type="button" id="rn-collapse-btn" onclick="rnToggleConfig()"><span id="rn-collapse-text">收起</span><svg class="icon" id="rn-collapse-icon"><use href="#ic-chevron"/></svg></button>
+    <span class="icon-orb amber"><svg><use href="#ic-sliders"/></svg></span>
+    <div class="rn-head-text">
+      <h2 class="card-title">规则配置</h2>
+      <span class="rn-head-sub">扫描来源目录与视觉模型拟名配置</span>
+    </div>
+    <div class="rn-head-side">
+      <span class="chip amber" id="rn-key-pill" title="视觉模型 api_key 状态"><span class="p-dot"></span><span id="rn-key-pill-text">未存 api_key</span></span>
+      <button class="rn-collapse" type="button" id="rn-collapse-btn" onclick="rnToggleConfig()" aria-controls="rn-config-body">
+        <span id="rn-collapse-text">收起</span>
+        <svg class="icon" id="rn-collapse-icon"><use href="#ic-chevron"/></svg>
+      </button>
+    </div>
   </div>
+
   <div id="rn-config-body">
-    <div class="rn-grid">
+    <!-- 处理模式：后端仅此一条管线，用静态分段 + 真实事实标签呈现，不提供假规则开关 -->
+    <div class="rn-mode-row">
+      <div class="seg" role="group" aria-label="当前处理模式">
+        <button type="button" class="active" aria-pressed="true" title="当前处理管线：乱码编码修复 → 抽帧视觉拟名 → 逐个确认改名">
+          <svg><use href="#ic-check"/></svg>乱码编码修复
+        </button>
+      </div>
+      <span class="chip brand"><svg><use href="#ic-layers"/></svg>抽 4 帧拼图拟名</span>
+      <span class="chip ok"><svg><use href="#ic-shield"/></svg>逐个确认 · 不删文件</span>
+      <a class="chip" href="/settings" title="前往系统设置配置视觉模型 base_url / model / api_key"><svg><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
+    </div>
+
+    <!-- 扫描来源：真实单选框，切换后保存目录时一并提交 -->
+    <div class="rn-source-row">
+      <span class="rn-field-label" id="rn-source-label">扫描来源</span>
+      <div class="seg rn-seg" role="radiogroup" aria-labelledby="rn-source-label">
+        <label><input type="radio" name="rn-source" value="cloud" checked onchange="rnModeTag()"><span><svg><use href="#ic-cloud"/></svg>云端归档目录</span></label>
+        <label><input type="radio" name="rn-source" value="local" onchange="rnModeTag()"><span><svg><use href="#ic-hdd"/></svg>本地下载目录</span></label>
+      </div>
+      <span class="rn-source-hint" id="rn-source-hint">扫描 OpenList 云端归档目录（含子目录，不全盘）</span>
+    </div>
+
+    <!-- 扫描目录：云端 / 本地各记各的，互不覆盖 -->
+    <div class="grid g-2 rn-dirs">
       <div class="field rn-field">
-        <div class="rn-label-row"><label for="rn-root">云端扫描目录</label><span class="rn-tag">云端来源用</span></div>
-        <div class="rn-model-row">
-          <input id="rn-root" class="input" placeholder="如 /onedrive/yello">
-          <button class="btn sm rn-fetch" type="button" onclick="rnPick('cloud')">选择目录</button>
+        <div class="rn-label-row"><label for="rn-root">云端扫描目录</label><span class="chip">云端来源用</span></div>
+        <div class="rn-input-row">
+          <input id="rn-root" class="input" placeholder="如 /onedrive/yello" autocomplete="off" spellcheck="false">
+          <button class="btn sm ghost rn-fetch" type="button" onclick="rnPick('cloud')"><svg class="icon"><use href="#ic-folder-open"/></svg>选择目录</button>
         </div>
         <span class="hint">只扫选定目录（含子目录），不全盘；默认归档目录</span>
       </div>
       <div class="field rn-field">
-        <div class="rn-label-row"><label for="rn-local-root">本地扫描目录</label><span class="rn-tag">本地来源用</span></div>
-        <div class="rn-model-row">
-          <input id="rn-local-root" class="input" placeholder="下载落地目录">
-          <button class="btn sm rn-fetch" type="button" onclick="rnPick('local')">选择目录</button>
+        <div class="rn-label-row"><label for="rn-local-root">本地扫描目录</label><span class="chip">本地来源用</span></div>
+        <div class="rn-input-row">
+          <input id="rn-local-root" class="input" placeholder="下载落地目录" autocomplete="off" spellcheck="false">
+          <button class="btn sm ghost rn-fetch" type="button" onclick="rnPick('local')"><svg class="icon"><use href="#ic-folder-open"/></svg>选择目录</button>
         </div>
         <span class="hint">只扫选定目录（含子目录），限定在下载目录范围内</span>
       </div>
     </div>
   </div>
+
   <div class="rn-config-foot" id="rn-config-foot">
-    <span class="set-mini" id="rn-key-status">未配置视觉模型，去设置页填写</span>
-    <button class="btn sm primary" onclick="rnSave()"><svg class="icon"><use href="#ic-check"/></svg>保存目录</button>
+    <div class="rn-foot-status">
+      <span id="rn-key-status">未配置视觉模型，去设置页填写</span>
+      <span id="rn-msg" class="rn-msg" role="status" aria-live="polite"></span>
+    </div>
+    <div class="rn-foot-actions">
+      <button class="btn sm ghost" type="button" onclick="rnScan()"><svg class="icon"><use href="#ic-search"/></svg>扫描乱码</button>
+      <button class="btn sm ghost" type="button" onclick="rnStart()"><svg class="icon"><use href="#ic-zap"/></svg>开始拟名（并发1）</button>
+      <button class="btn sm primary" type="button" onclick="rnSave()"><svg class="icon"><use href="#ic-check"/></svg>保存目录</button>
+    </div>
   </div>
 </div>
-<div class="row rn-actions">
-  <span class="set-mini">扫描来源：</span>
-  <label class="set-mini"><input type="radio" name="rn-source" value="cloud" checked onchange="rnModeTag()"> 云端（归档目录）</label>
-  <label class="set-mini"><input type="radio" name="rn-source" value="local" onchange="rnModeTag()"> 本地（下载落地目录）</label>
-  <button class="btn sm" onclick="rnScan()">扫描乱码</button>
-  <button class="btn sm" onclick="rnStart()">开始拟名（并发1）</button>
-  <span id="rn-msg" class="set-mini"></span>
+
+<!-- 变更预览对比：原文件名 → 可编辑的新文件名，逐条确认后才真正改名 -->
+<div class="card pad-lg rn-list-card">
+  <div class="card-head u-jcsb rn-list-head">
+    <div class="u-flex-c10 rn-list-title">
+      <h2 class="card-title"><svg class="icon"><use href="#ic-edit"/></svg>变更预览对比</h2>
+      <div id="rn-counts"><span class="card-sub">清单加载中…</span></div>
+    </div>
+    <button class="icon-btn xs" type="button" onclick="rnList()" title="刷新清单" aria-label="刷新清单">
+      <svg><use href="#ic-refresh"/></svg>
+    </button>
+  </div>
+  <div class="table-wrap">
+    <table class="rn-table">
+      <thead>
+        <tr>
+          <th><input type="checkbox" class="check" id="rn-check-all" onchange="rnCheckAll(this.checked)" aria-label="全选当前行" disabled></th>
+          <th>原文件名</th>
+          <th></th>
+          <th style="width:33%;">新文件名（可编辑）</th>
+          <th style="width:170px;">来源 / 乱码类型</th>
+          <th style="width:118px;">状态</th>
+          <th style="width:104px;">操作</th>
+        </tr>
+      </thead>
+      <tbody id="rn-list">
+        <tr><td colspan="7"><div class="empty" style="padding:38px 12px;"><p>正在读取清单…</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
 </div>
-<div class="card pad-lg">
-  <div class="card-head"><h2 class="card-title">清单</h2><span id="rn-counts" class="set-mini"></span></div>
-  <div id="rn-list"></div>
-</div>
+
+<!-- 目录选择弹窗：逐级浏览当前来源下的子目录 -->
 <div class="modal-backdrop" id="rn-dir-backdrop" hidden>
-  <div class="modal rn-dir-modal">
-    <div class="modal-head"><h2 id="rn-dir-title">选择目录</h2>
-      <button class="icon-btn" type="button" onclick="rnDirClose()" aria-label="关闭">✕</button></div>
+  <div class="modal rn-dir-modal" role="dialog" aria-modal="true" aria-labelledby="rn-dir-title">
+    <div class="modal-head">
+      <h2 id="rn-dir-title">选择目录</h2>
+      <button class="icon-btn xs" type="button" onclick="rnDirClose()" aria-label="关闭"><svg><use href="#ic-x"/></svg></button>
+    </div>
     <div class="rn-dir-path" id="rn-dir-path"></div>
     <div class="rn-dir-list" id="rn-dir-list"></div>
     <div class="modal-foot">
-      <button class="btn sm" type="button" onclick="rnDirClose()">取消</button>
+      <button class="btn sm ghost" type="button" onclick="rnDirClose()">取消</button>
       <button class="btn sm primary" type="button" onclick="rnDirConfirm()">选定此目录</button>
     </div>
   </div>
 </div>
+
 <script>
-function rnCsrf(){return window.__csrfToken?window.__csrfToken():''}
-async function rnPost(url,body){var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':rnCsrf()},body:JSON.stringify(body||{})});return r.json()}
-function rnMsg(t){document.getElementById('rn-msg').textContent=t}
-async function rnLoadCfg(){var d=await (await fetch('/api/rename/config')).json();var c=d.config||{};
- document.getElementById('rn-root').value=c.root||'';document.getElementById('rn-local-root').value=c.local_root||'';
- var src=c.source==='local'?'local':'cloud';
- document.querySelectorAll('input[name=rn-source]').forEach(function(r){r.checked=r.value===src});
- rnKeyState(!!c.has_key);rnModeTag()}
-async function rnSave(){var d=await rnPost('/api/rename/config',{root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource()});rnMsg(d.message||'');rnLoadCfg()}
-function rnKeyState(has){document.getElementById('rn-key-pill-text').textContent=has?'已存 api_key':'未存 api_key';
- document.getElementById('rn-key-pill').classList.toggle('ok',has);
- document.getElementById('rn-key-status').textContent=has?'已存 api_key，保存后仅本机留存':'未配置视觉模型，去设置页填写'}
-function rnModeTag(){}
-function rnToggleConfig(){var b=document.getElementById('rn-config-body'),f=document.getElementById('rn-config-foot'),open=b.hidden;
- b.hidden=f.hidden=!open;document.getElementById('rn-collapse-text').textContent=open?'收起':'展开';
- document.getElementById('rn-collapse-icon').style.transform=open?'rotate(180deg)':''}
-async function rnSource(){var r=document.querySelector('input[name=rn-source]:checked');return r?r.value:'cloud'}
-async function rnScan(){rnMsg('扫描中…');var d=await rnPost('/api/rename/scan',{root:document.getElementById('rn-root').value,local_root:document.getElementById('rn-local-root').value,source:rnSource()});rnMsg(d.ok?((d.source==='local'?'本地':'云端')+' '+(d.root||'')+' 乱码 '+d.total+' 个，正常命名跳过 '+d.skipped_normal+' 个'):d.message);rnList()}
-async function rnStart(){var d=await rnPost('/api/rename/start');rnMsg(d.message||'');rnList()}
-function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
-async function rnList(){var d=await (await fetch('/api/rename/items')).json();
- document.getElementById('rn-counts').textContent=JSON.stringify(d.queue.counts||{})+(d.queue.running?' 拟名中：'+(d.queue.current||''):'')+(d.queue.paused_disk?'（磁盘水位暂停）':'');
- document.getElementById('rn-list').innerHTML=(d.items||[]).map(function(it){
-  return '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0;border-bottom:1px solid var(--border,#333)">'+
-  '<span style="flex:2;min-width:200px;word-break:break-all">'+esc(it.name)+'<br><small>'+esc(it.path)+' · '+(it.source==='local'?'本地':'云端')+' · '+esc(it.category)+' · '+esc(it.status)+(it.error?' · '+esc(it.error):'')+'</small></span>'+
-  '<input class="input" id="rn-name-'+it.id+'" value="'+esc(it.suggested||'')+'" placeholder="拟名" style="flex:2;min-width:200px">'+
-  '<button class="btn sm" onclick="rnConfirm(\''+it.id+'\')">确认改名</button></div>'}).join('')||'<p class="set-mini">暂无条目，先扫描。</p>'}
-async function rnConfirm(id){var v=document.getElementById('rn-name-'+id).value;if(!v){rnMsg('先填新名');return}
- var d=await rnPost('/api/rename/confirm',{id:id,newName:v});rnMsg(d.message||'');rnList()}
-var rnDirSource='cloud',rnDirPath='',rnDirParent='',rnDirList=[];
-function rnPick(src){rnDirSource=src;
- document.getElementById('rn-dir-title').textContent=src==='local'?'选择本地扫描目录':'选择云端扫描目录';
- document.getElementById('rn-dir-backdrop').hidden=false;
- requestAnimationFrame(function(){document.getElementById('rn-dir-backdrop').classList.add('show')});
- rnBrowse(document.getElementById(src==='local'?'rn-local-root':'rn-root').value)}
-function rnDirClose(){var b=document.getElementById('rn-dir-backdrop');b.classList.remove('show');b.hidden=true}
-async function rnBrowse(path){var list=document.getElementById('rn-dir-list');
- list.innerHTML='<p class="set-mini">列目录中…</p>';
- var d=await rnPost('/api/rename/dirs',{source:rnDirSource,path:path||''});
- if(!d.ok){list.innerHTML='<p class="set-mini">'+esc(d.message||'列目录失败')+'</p>';
-  document.getElementById('rn-dir-path').textContent=path||'';return}
- rnDirPath=d.path;rnDirParent=d.parent||'';
- document.getElementById('rn-dir-path').textContent=d.path;
- rnDirList=d.dirs||[];var rows='';
- if(rnDirParent)rows+='<button class="rn-dir-row" type="button" onclick="rnBrowse(rnDirParent)">⬆ 上一级</button>';
- rows+=rnDirList.map(function(x,i){return '<button class="rn-dir-row" type="button" onclick="rnBrowse(rnDirList['+i+'].path)">📁 '+esc(x.name)+'</button>'}).join('');
- list.innerHTML=rows||'<p class="set-mini">此目录下没有子目录，可直接选定此目录。</p>'}
-function rnDirConfirm(){if(!rnDirPath)return;
- document.getElementById(rnDirSource==='local'?'rn-local-root':'rn-root').value=rnDirPath;
- rnDirClose();rnMsg('已选定'+(rnDirSource==='local'?'本地':'云端')+'扫描目录：'+rnDirPath+'（保存目录后记住）')}
-rnLoadCfg();rnList();setInterval(rnList,5000);
+/* ===== 批量重命名：全部走真实 /api/rename/* 接口 ===== */
+var rnDrafts = {};       // 用户手改但未确认的拟名（按 input id 暂存，轮询重绘时保留）
+var rnSel = {};          // 行勾选态（纯视觉选择，实际改名仍是逐条确认）
+var rnScanning = false;
+var rnSeq = 0;
+var RN_CATS = { source: '来源站默认名', date_only: '仅日期', tg_file_id: 'TG 文件 ID', generic: '通用默认名', hashtag: '标签堆叠', hash: '哈希/长 ID', serial: '序列默认名', numeric: '纯数字', random: '随机串', mojibake: '乱码字符', empty: '空文件名' };
+// [状态胶囊类, 中文标签, 统计 chip 类]
+var RN_STATUS = {
+  pending: ['pending', '待拟名', ''],
+  running: ['download', '拟名中', 'brand'],
+  suggested: ['ok', '已拟名', 'ok'],
+  failed: ['failed', '拟名失败', 'err'],
+  done: ['ok', '已改名', 'ok']
+};
+
+function rnCsrf() { return window.__csrfToken ? window.__csrfToken() : ''; }
+async function rnPost(url, body) {
+  var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': rnCsrf() }, body: JSON.stringify(body || {}) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function rnMsg(t) { var el = document.getElementById('rn-msg'); if (el) el.textContent = t || ''; }
+
+async function rnLoadCfg() {
+  try {
+    var d = await (await fetch('/api/rename/config')).json();
+    var c = d.config || {};
+    document.getElementById('rn-root').value = c.root || '';
+    document.getElementById('rn-local-root').value = c.local_root || '';
+    var src = c.source === 'local' ? 'local' : 'cloud';
+    document.querySelectorAll('input[name=rn-source]').forEach(function (r) { r.checked = r.value === src; });
+    rnKeyState(!!c.has_key);
+    rnModeTag();
+  } catch (e) { rnMsg('读取配置失败：' + (e && e.message || e)); }
+}
+async function rnSave() {
+  try {
+    var d = await rnPost('/api/rename/config', {
+      root: document.getElementById('rn-root').value,
+      local_root: document.getElementById('rn-local-root').value,
+      source: rnSource()
+    });
+    rnMsg(d.message || '');
+    rnLoadCfg();
+  } catch (e) { rnMsg('保存失败：' + (e && e.message || e)); }
+}
+function rnKeyState(has) {
+  document.getElementById('rn-key-pill-text').textContent = has ? '已存 api_key' : '未存 api_key';
+  document.getElementById('rn-key-pill').classList.toggle('ok', has);
+  var st = document.getElementById('rn-key-status');
+  st.textContent = has ? '已存 api_key，保存后仅本机留存' : '未配置视觉模型，去设置页填写';
+  st.classList.toggle('is-ok', has);
+}
+// 同步函数：直接返回当前选中的来源，供 rnSource() 的调用方（保存/扫描）内联使用
+function rnSource() {
+  var r = document.querySelector('input[name=rn-source]:checked');
+  return r ? r.value : 'cloud';
+}
+function rnModeTag() {
+  var local = rnSource() === 'local';
+  var h = document.getElementById('rn-source-hint');
+  if (h) h.textContent = local ? '扫描本地下载落地目录（含子目录，限定在下载目录范围内）' : '扫描 OpenList 云端归档目录（含子目录，不全盘）';
+}
+// 折叠只收起目录配置区，底部状态与操作按钮始终可见
+function rnToggleConfig() {
+  var b = document.getElementById('rn-config-body');
+  if (!b) return;
+  var open = b.hidden;
+  b.hidden = !open;
+  document.getElementById('rn-collapse-text').textContent = open ? '收起' : '展开';
+  document.getElementById('rn-collapse-icon').style.transform = open ? 'rotate(180deg)' : '';
+}
+async function rnScan() {
+  if (rnScanning) return;
+  rnScanning = true;
+  rnMsg('扫描中…');
+  try {
+    var d = await rnPost('/api/rename/scan', {
+      root: document.getElementById('rn-root').value,
+      local_root: document.getElementById('rn-local-root').value,
+      source: rnSource()
+    });
+    if (d.ok) {
+      rnDrafts = {}; rnSel = {};
+      rnMsg((d.source === 'local' ? '本地' : '云端') + ' ' + (d.root || '') + ' 乱码 ' + d.total + ' 个，正常命名跳过 ' + d.skipped_normal + ' 个');
+    } else {
+      rnMsg(d.message || '扫描失败');
+    }
+  } catch (e) { rnMsg('扫描失败：' + (e && e.message || e)); }
+  rnScanning = false;
+  rnList();
+}
+async function rnStart() {
+  try {
+    var d = await rnPost('/api/rename/start');
+    rnMsg(d.message || '');
+  } catch (e) { rnMsg('启动拟名失败：' + (e && e.message || e)); }
+  rnList();
+}
+function esc(s) { return String(s || '').replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+function rnStatus(st) {
+  var m = RN_STATUS[st] || ['pending', st || '未知', ''];
+  return '<span class="pill ' + m[0] + '"><span class="p-dot"></span>' + esc(m[1]) + '</span>';
+}
+// 头部统计：来自真实 queue.counts / running / current / paused_disk
+function rnCounts(q, items) {
+  var counts = q.counts || {}, seen = {};
+  var parts = ['<span class="rn-total"><b class="tnum">' + items.length + '</b> 项</span>'];
+  ['pending', 'running', 'suggested', 'failed', 'done'].forEach(function (k) {
+    seen[k] = 1;
+    if (counts[k]) parts.push('<span class="chip ' + RN_STATUS[k][2] + '">' + RN_STATUS[k][1] + ' <b class="tnum">' + counts[k] + '</b></span>');
+  });
+  Object.keys(counts).forEach(function (k) {
+    if (!seen[k] && counts[k]) parts.push('<span class="chip">' + esc(k) + ' <b class="tnum">' + counts[k] + '</b></span>');
+  });
+  if (q.running) parts.push('<span class="chip amber"><span class="rn-dot"></span>队列运行中' + (q.current ? ' · <span class="rn-cur" title="' + esc(q.current) + '">' + esc(q.current) + '</span>' : '') + '</span>');
+  if (q.paused_disk) parts.push('<span class="chip err">磁盘水位暂停</span>');
+  return parts.join('');
+}
+function rnEmptyRow() {
+  return '<tr><td colspan="7"><div class="empty" style="padding:38px 12px;">' +
+    '<div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div>' +
+    '<h3>暂无条目，先扫描选定目录</h3><p>扫描后会在这里列出乱码文件名与拟名结果，逐个确认后才会改名。</p></div></td></tr>';
+}
+function rnRow(it) {
+  var id = esc(it.id), key = 'rn-name-' + it.id;
+  var server = it.suggested || (it.status === 'done' ? it.name : '');
+  var val = rnDrafts[key] !== undefined ? rnDrafts[key] : server;
+  var checked = rnSel[it.id] !== undefined ? rnSel[it.id] : !!it.suggested;
+  var isLocal = it.source === 'local';
+  var cat = RN_CATS[it.category] || it.category || '未分类';
+  var done = it.status === 'done';
+  var op = done
+    ? '<button class="btn sm ghost" type="button" disabled title="已确认改名完成">已改名</button>'
+    : '<button class="btn sm primary rn-confirm" type="button" onclick="rnConfirm(\'' + id + '\')">确认改名</button>';
+  return '<tr class="rn-row' + (checked ? ' selected' : '') + '" data-id="' + id + '">' +
+    '<td><input type="checkbox" class="check rn-row-check" data-id="' + id + '"' + (checked ? ' checked' : '') + ' onchange="rnCheckRow(this)" aria-label="选择该行"></td>' +
+    '<td><div class="diff-old" title="' + esc(it.name) + '">' + esc(it.name) + '</div><div class="rn-path" title="' + esc(it.path) + '">' + esc(it.path) + '</div></td>' +
+    '<td class="rn-arrow"><svg class="icon xs" aria-hidden="true"><use href="#ic-arrow-right"/></svg></td>' +
+    '<td><input class="input rn-new-input" id="' + key + '" data-v="' + esc(server) + '" value="' + esc(val) + '" placeholder="拟名" autocomplete="off" spellcheck="false" oninput="rnDraft(this)"></td>' +
+    '<td><div class="rn-meta"><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span></div></td>' +
+    '<td>' + rnStatus(it.status) + (it.error ? '<div class="rn-err" title="' + esc(it.error) + '">' + esc(it.error) + '</div>' : '') + '</td>' +
+    '<td>' + op + '</td></tr>';
+}
+function rnDraft(el) {
+  if (el.value === (el.dataset.v || '')) delete rnDrafts[el.id];
+  else rnDrafts[el.id] = el.value;
+}
+function rnSyncCheckAll() {
+  var all = document.getElementById('rn-check-all'), list = document.getElementById('rn-list');
+  if (!all || !list) return;
+  var cs = list.querySelectorAll('.rn-row-check'), on = 0;
+  cs.forEach(function (c) { if (c.checked) on++; });
+  all.disabled = !cs.length;
+  all.checked = cs.length > 0 && on === cs.length;
+  all.indeterminate = on > 0 && on < cs.length;
+}
+function rnCheckRow(el) {
+  rnSel[el.dataset.id] = el.checked;
+  var tr = el.closest('tr');
+  if (tr) tr.classList.toggle('selected', el.checked);
+  rnSyncCheckAll();
+}
+function rnCheckAll(on) {
+  var list = document.getElementById('rn-list');
+  if (!list) return;
+  list.querySelectorAll('.rn-row-check').forEach(function (c) {
+    c.checked = on;
+    rnSel[c.dataset.id] = on;
+    var tr = c.closest('tr');
+    if (tr) tr.classList.toggle('selected', on);
+  });
+  rnSyncCheckAll();
+}
+async function rnList() {
+  if (document.hidden) return;
+  var seq = ++rnSeq;
+  try {
+    var r = await fetch('/api/rename/items');
+    if (!r.ok) return;
+    var d = await r.json();
+    if (seq !== rnSeq || !d || d.ok === false) return;
+    var items = d.items || [], q = d.queue || {};
+    var list = document.getElementById('rn-list');
+    if (!list) return;
+    // 重绘前记住焦点与光标，避免 5s 轮询打断正在编辑的新文件名
+    var act = document.activeElement;
+    var focusId = (act && act.id && act.id.indexOf('rn-name-') === 0) ? act.id : '';
+    var ss = null, se = null;
+    if (focusId) { try { ss = act.selectionStart; se = act.selectionEnd; } catch (e) { /* 忽略 */ } }
+    list.querySelectorAll('input[id^="rn-name-"]').forEach(function (el) {
+      if (el.value === (el.dataset.v || '')) delete rnDrafts[el.id];
+      else rnDrafts[el.id] = el.value;
+    });
+    document.getElementById('rn-counts').innerHTML = rnCounts(q, items);
+    list.innerHTML = items.map(rnRow).join('') || rnEmptyRow();
+    rnSyncCheckAll();
+    if (focusId) {
+      var f = document.getElementById(focusId);
+      if (f) { f.focus(); try { if (ss !== null) f.setSelectionRange(ss, se); } catch (e) { /* 忽略 */ } }
+    }
+  } catch (e) { /* 轮询失败保留上次渲染 */ }
+}
+async function rnConfirm(id) {
+  var el = document.getElementById('rn-name-' + id);
+  var v = el ? el.value.trim() : '';
+  if (!v) { rnMsg('先填新名'); if (el) el.focus(); return; }
+  try {
+    var d = await rnPost('/api/rename/confirm', { id: id, newName: v });
+    rnMsg(d.message || '');
+    if (d.ok && el) {
+      delete rnDrafts['rn-name-' + id];
+      el.dataset.v = el.value;   // 已确认的值不再当草稿保留
+    }
+  } catch (e) { rnMsg('改名请求失败：' + (e && e.message || e)); }
+  rnList();
+}
+
+/* ---- 目录选择弹窗 ---- */
+var rnDirSource = 'cloud', rnDirPath = '', rnDirParent = '', rnDirList = [];
+function rnPick(src) {
+  rnDirSource = src;
+  document.getElementById('rn-dir-title').textContent = src === 'local' ? '选择本地扫描目录' : '选择云端扫描目录';
+  var b = document.getElementById('rn-dir-backdrop');
+  b.hidden = false;
+  requestAnimationFrame(function () { b.classList.add('show'); });
+  rnBrowse(document.getElementById(src === 'local' ? 'rn-local-root' : 'rn-root').value);
+}
+function rnDirClose() {
+  var b = document.getElementById('rn-dir-backdrop');
+  b.classList.remove('show');
+  b.hidden = true;
+}
+async function rnBrowse(path) {
+  var list = document.getElementById('rn-dir-list');
+  list.innerHTML = '<p class="hint rn-dir-empty">列目录中…</p>';
+  var d;
+  try { d = await rnPost('/api/rename/dirs', { source: rnDirSource, path: path || '' }); }
+  catch (e) { d = { ok: false, message: '列目录失败：' + (e && e.message || e) }; }
+  if (!d.ok) {
+    list.innerHTML = '<p class="hint rn-dir-empty">' + esc(d.message || '列目录失败') + '</p>';
+    document.getElementById('rn-dir-path').textContent = path || '';
+    return;
+  }
+  rnDirPath = d.path; rnDirParent = d.parent || '';
+  document.getElementById('rn-dir-path').textContent = d.path;
+  rnDirList = d.dirs || [];
+  var rows = '';
+  if (rnDirParent) rows += '<button class="rn-dir-row" type="button" onclick="rnBrowse(rnDirParent)"><svg class="icon"><use href="#ic-undo"/></svg><span>上一级</span></button>';
+  rows += rnDirList.map(function (x, i) {
+    return '<button class="rn-dir-row" type="button" onclick="rnBrowse(rnDirList[' + i + '].path)"><svg class="icon"><use href="#ic-folder"/></svg><span>' + esc(x.name) + '</span></button>';
+  }).join('');
+  list.innerHTML = rows || '<p class="hint rn-dir-empty">此目录下没有子目录，可直接选定此目录。</p>';
+}
+function rnDirConfirm() {
+  if (!rnDirPath) return;
+  document.getElementById(rnDirSource === 'local' ? 'rn-local-root' : 'rn-root').value = rnDirPath;
+  rnDirClose();
+  rnMsg('已选定' + (rnDirSource === 'local' ? '本地' : '云端') + '扫描目录：' + rnDirPath + '（保存目录后记住）');
+}
+document.getElementById('rn-dir-backdrop').addEventListener('click', function (e) { if (e.target === this) rnDirClose(); });
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  var b = document.getElementById('rn-dir-backdrop');
+  if (b && !b.hidden) rnDirClose();
+});
+
+rnLoadCfg();
+rnList();
+var rnTimer = setInterval(rnList, 5000);
+if (window.__pageOnLeave) window.__pageOnLeave(function () { clearInterval(rnTimer); });
 </script>
 {% endblock %}

@@ -3,51 +3,361 @@
 {% block page_id %}submit{% endblock %}
 {% block active_nav %}submit{% endblock %}
 {% block page_title %}提交下载{% endblock %}
+{% block page_subtitle %}批量粘贴 Telegram 消息链接或导入任务列表{% endblock %}
+
+{% block head %}
+<style>
+  /* ===== 提交下载页：65/35 双栏工作流 + 次要来源卡 + 整宽实时队列 ===== */
+  .sl-page { display: flex; flex-direction: column; gap: 18px; }
+  .sl-hero { display: grid; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: 18px; align-items: stretch; }
+
+  /* ---------- 左：链接输入 ---------- */
+  .sl-main { display: flex; flex-direction: column; min-width: 0; }
+  .sl-head { margin-bottom: 14px; }
+  .sl-head-ico {
+    width: 36px; height: 36px; border-radius: 11px; flex: none;
+    display: grid; place-items: center;
+    background: var(--brand-wash); color: var(--brand);
+    border: 1px solid rgba(56, 189, 248, 0.2);
+  }
+  .sl-head-ico svg { width: 18px; height: 18px; }
+  .sl-head .card-title { font-size: 15.5px; }
+  .sl-head-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; line-height: 1.5; }
+
+  .sl-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .sl-toolbar .btn { min-height: 30px; padding: 4px 11px; font-size: 12px; border-radius: 8px; }
+  .sl-toolbar .btn svg { width: 13px; height: 13px; }
+  .sl-toolbar-spacer { flex: 1 1 auto; }
+  .sl-rows { font-size: 12px; white-space: nowrap; }
+
+  /* 行号槽 + 文本域：外层统一背景/边框/焦点环，行高严格一致 */
+  .sl-editor {
+    position: relative; display: block;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .sl-editor:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14); }
+  .sl-gutter {
+    position: absolute; left: 0; top: 0; bottom: 0; z-index: 1;
+    width: 46px; margin: 0; padding: 14px 10px 14px 0;
+    background: var(--surface-2);
+    border-right: 1px solid var(--border-subtle);
+    border-radius: 12px 0 0 12px;
+    color: #5A6678; text-align: right; user-select: none; pointer-events: none;
+    font-family: var(--font-mono); font-size: 12.5px; line-height: 22px;
+    overflow: hidden; white-space: pre;
+  }
+  .sl-input {
+    display: block; width: 100%; height: 300px; min-height: 220px; margin: 0;
+    padding: 14px 14px 14px 58px; border: none; border-radius: 12px;
+    background: transparent; box-shadow: none; resize: vertical;
+    font-family: var(--font-mono); font-size: 12.5px; line-height: 22px;
+    color: var(--text-1); white-space: pre; overflow: auto;
+  }
+  .sl-input:hover, .sl-input:focus { border: none; box-shadow: none; background: transparent; outline: none; }
+  .sl-input::placeholder { color: #4B5563; }
+  [data-theme="light"] .sl-input { background: transparent; border-color: transparent; }
+
+  /* 下载与归档配置（只读真实配置摘要） */
+  .sl-cfg { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+  .sl-cfg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .sl-cfg-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 650; color: var(--text-1); }
+  .sl-cfg-title svg { width: 15px; height: 15px; color: var(--text-3); }
+  .sl-cfg-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--brand); text-decoration: none; white-space: nowrap; }
+  .sl-cfg-link:hover { color: #7DD3FC; }
+  .sl-cfg-link svg { width: 13px; height: 13px; }
+  .sl-cfg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sl-cfg-item {
+    display: flex; flex-direction: column; gap: 4px; min-width: 0;
+    padding: 10px 13px; border-radius: 12px;
+    background: var(--surface-2); border: 1px solid var(--border-subtle);
+  }
+  .sl-cfg-item.span2 { grid-column: 1 / -1; }
+  .sl-cfg-k { font-size: 11.5px; color: var(--text-3); }
+  .sl-cfg-v { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-1); }
+  .sl-cfg-v.mono { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; word-break: break-all; }
+  .sl-cfg-hint { padding: 11px 13px; border-radius: 12px; background: var(--surface-2); border: 1px dashed var(--border); font-size: 12px; color: var(--text-3); }
+
+  .sl-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text-3); }
+  .sl-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14); }
+  .sl-dot.err { background: var(--err); box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.14); }
+  .sl-dot.warn { background: var(--amber); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14); }
+  .sl-dot.off { background: #64748B; }
+
+  .sl-submit {
+    width: 100%; height: 46px; min-height: 46px; margin-top: 16px;
+    border-radius: 12px; font-size: 14.5px; font-weight: 700; letter-spacing: 0.02em; gap: 8px;
+  }
+  .sl-submit svg { width: 17px; height: 17px; }
+
+  /* ---------- 右：链接解析预览 ---------- */
+  .sl-preview { display: flex; flex-direction: column; min-width: 0; padding: 22px 20px 18px; }
+  .sl-prev-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .sl-prev-title { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+  .sl-prev-title h2 { margin: 0; font-size: 15.5px; font-weight: 650; letter-spacing: 0.01em; color: var(--text-1); }
+  .sl-count-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
+    background: var(--brand-wash); border: 1px solid rgba(56, 189, 248, 0.24);
+    color: #7DD3FC; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .sl-linkbtn { background: transparent; border: none; padding: 2px 4px; border-radius: 6px; font-size: 12.5px; font-weight: 600; color: var(--text-3); transition: color 0.2s ease; }
+  .sl-linkbtn:hover:not(:disabled) { color: var(--err); }
+  .sl-linkbtn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .sl-prev-list { flex: 1 1 auto; min-height: 240px; max-height: 640px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+  .sl-item {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 12px 10px 12px 13px; border-radius: 12px;
+    background: var(--surface-2); border: 1px solid var(--border-subtle);
+    transition: border-color 0.2s ease;
+  }
+  .sl-item:hover { border-color: var(--border-strong); }
+  .sl-item.bad { border-color: rgba(248, 113, 113, 0.24); }
+  .sl-item-badge {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    min-width: 40px; height: 24px; padding: 0 8px; border-radius: 8px;
+    font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em;
+    background: var(--brand-wash); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.22);
+  }
+  .sl-item-badge.err { background: var(--err-bg); color: var(--err); border-color: rgba(248, 113, 113, 0.24); }
+  .sl-item-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .sl-item-title {
+    font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--text-1); word-break: break-all;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .sl-item-title.mono { font-family: var(--font-mono); font-size: 12px; font-weight: 500; }
+  .sl-item-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; font-weight: 600; }
+  .sl-item-sub .sl-dot { width: 6px; height: 6px; box-shadow: none; }
+  .sl-item-url { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: var(--text-3); word-break: break-all; }
+  .sl-item-x {
+    flex: none; width: 26px; height: 26px; border-radius: 8px;
+    display: grid; place-items: center;
+    background: transparent; border: 1px solid transparent; color: var(--text-3);
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  }
+  .sl-item-x svg { width: 13px; height: 13px; }
+  .sl-item-x:hover { background: var(--err-bg); color: var(--err); border-color: rgba(248, 113, 113, 0.24); }
+
+  .sl-prev-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 36px 12px; }
+  .sl-prev-empty .empty-icon { display: grid; place-items: center; margin-bottom: 12px; }
+  .sl-prev-empty .empty-icon svg { width: 24px; height: 24px; }
+  .sl-prev-empty h3 { margin: 0 0 4px; }
+  .sl-prev-empty p { margin: 0; }
+
+  .sl-prev-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle); font-size: 12.5px; }
+  .sl-prev-foot b { font-weight: 700; }
+  .sl-prev-foot .btn svg { width: 12px; height: 12px; }
+
+  /* ---------- 次要来源：M3U8 / 磁力种子 / 上传到收藏 ---------- */
+  .sl-more { align-items: stretch; }
+  .sl-src { display: flex; flex-direction: column; min-width: 0; padding: 20px 20px 18px; }
+  .sl-src .card-head { margin-bottom: 12px; }
+  .sl-src .card-title { font-size: 14.5px; }
+  .sl-src .card-head .chip { flex: none; }
+  .sl-src-input { flex: 1 1 auto; height: 132px; min-height: 110px; line-height: 1.65; resize: vertical; }
+  .sl-src .sc-note { margin-top: 8px; font-size: 11.5px; line-height: 1.55; color: var(--text-3); }
+  .sl-src .sc-more { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+  .sl-src .sc-more > summary { font-size: 12px; color: var(--text-2); }
+  .sl-src-foot { margin-top: auto; padding-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .sl-src-foot .btn { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 6px 10px; font-size: 12.5px; }
+  .sl-src-foot .btn.primary { flex: 1.3 1 0; }
+  .sl-src-foot .sl-file-btn { cursor: pointer; }
+
+  .sl-upload-zone {
+    flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px;
+    text-align: center; padding: 20px 16px; border-radius: 12px;
+    background: var(--surface-2); border: 1px dashed var(--border-strong);
+  }
+  .sl-upload-zone > .icon-orb { width: 40px; height: 40px; border-radius: 12px; }
+  .sl-upload-zone > .icon-orb svg { width: 19px; height: 19px; }
+  .sl-upload-title { font-size: 13px; font-weight: 600; color: var(--text-1); }
+  .sl-upload-sub { font-size: 11.5px; line-height: 1.6; color: var(--text-3); max-width: 300px; }
+  .sl-upload-btn { width: 100%; min-height: 40px; margin-top: 4px; cursor: pointer; }
+  .sl-upload-status { margin-top: 10px; font-size: 12px; color: var(--brand); word-break: break-all; }
+
+  /* ---------- 整宽实时队列 ---------- */
+  .sl-queue { margin-top: 0; }
+  .sl-queue .card-head { margin-bottom: 14px; }
+  .sl-q-list { gap: 8px; }
+  .sl-q-row { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 11px 14px; gap: 12px; }
+  .sl-q-row:hover { border-color: var(--border); }
+  .sl-q-row .q-kind { border-radius: 999px; padding: 2px 9px; font-size: 10.5px; letter-spacing: 0.03em; background: var(--brand-wash); color: var(--brand); }
+  .sl-q-row .q-kind-bt { background: var(--amber-wash); color: #FBBF24; }
+  .sl-q-row .q-kind-m3u8 { background: var(--brand-wash); color: var(--brand); }
+  .sl-q-row .q-state { font-weight: 600; }
+  .sl-q-row .q-bar { height: 4px; margin-top: 4px; border-radius: 999px; }
+  .sl-q-row .q-bar > i { border-radius: 999px; background: linear-gradient(90deg, #0EA5E9, #38BDF8); }
+  .sl-q-row .q-acts .btn { width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 8px; display: grid; place-items: center; }
+  .sl-q-row .q-acts .btn svg { width: 14px; height: 14px; }
+  .sl-q-empty { padding: 26px 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .sl-q-empty .empty-icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-3); }
+  .sl-q-empty .empty-icon svg { width: 20px; height: 20px; }
+
+  /* ---------- 响应式 ---------- */
+  @media (max-width: 1080px) {
+    .sl-hero { grid-template-columns: 1fr; }
+    .sl-prev-list { max-height: 420px; }
+  }
+  @media (max-width: 520px) {
+    .sl-cfg-grid { grid-template-columns: 1fr; }
+    .sl-input { height: 240px; }
+    .sl-src-foot .btn { flex: 1 1 100%; }
+  }
+</style>
+{% endblock %}
 
 {% block content %}
-{# 三种来源同屏并列（用户 m07273）：不再用标签切换，三栏铺满整宽，底部接一条整宽实时队列。 #}
-<div class="submit-page" x-data="submitForm()" x-init="boot()">
+<div class="submit-page sl-page" x-data="submitForm()" x-init="boot()">
 
-  <div class="submit-grid">
+  <!-- ==================== 双栏工作流：左输入 / 右预览 ==================== -->
+  <div class="sl-hero">
 
-    <!-- ==================== ① Telegram 链接 ==================== -->
-    <section class="card submit-card">
-      <div class="sc-head">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-globe"/></svg>
-        <span class="sc-title">Telegram 链接</span>
-        <span class="sc-stat" :class="invalidCount ? 'bad' : ''" x-show="rows.length">
-          <span class="tnum" x-text="validCount"></span> 可提交<template x-if="invalidCount"><span> · <span class="tnum" x-text="invalidCount"></span> 格式不对</span></template>
+    <!-- 左：Telegram 链接输入 + 真实归档配置摘要 -->
+    <section class="card pad-lg sl-main">
+      <div class="card-head sl-head">
+        <span class="sl-head-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><use href="#ic-send"/></svg>
         </span>
+        <div style="min-width:0;">
+          <h2 class="card-title">Telegram 链接</h2>
+          <div class="sl-head-sub">一行一条消息链接；链接后加空格写备注名，直接作为下载与归档的文件名。</div>
+        </div>
       </div>
-      <textarea class="textarea sc-input" id="submitLinks" name="links" x-ref="text" @input="parse()"
-        placeholder="https://t.me/channel/123&#10;https://t.me/c/2333333/456 我的自定义文件名"></textarea>
-      <div class="sc-note">链接后加空格写备注名，直接作为下载与归档的文件名。</div>
-      <div class="sc-badlist" x-show="invalidCount">
-        <template x-for="row in badRows" :key="row.line">
-          <div class="fmt-row bad">
-            <svg class="t-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            <span x-text="row.line" style="word-break:break-all;"></span>
+
+      <div class="sl-toolbar">
+        <button type="button" class="btn sm ghost" @click="pasteClipboard()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-clipboard"/></svg>粘贴剪贴板
+        </button>
+        <button type="button" class="btn sm ghost" @click="$refs.txtFile.click()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-upload"/></svg>导入 TXT
+        </button>
+        <button type="button" class="btn sm ghost" @click="clearLinks()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-eraser"/></svg>清空
+        </button>
+        <input type="file" accept=".txt,text/plain" hidden x-ref="txtFile" @change="importTxt($event)">
+        <span class="sl-toolbar-spacer"></span>
+        <span class="sl-rows muted tnum" x-show="rows.length" x-cloak><span x-text="rows.length"></span> 条链接</span>
+      </div>
+
+      <div class="sl-editor">
+        <pre class="sl-gutter tnum" x-ref="gutter" aria-hidden="true" x-text="gutter">1</pre>
+        <textarea class="textarea sl-input" id="submitLinks" name="links" x-ref="text" @input="parse()"
+          @scroll="$refs.gutter.scrollTop = $event.target.scrollTop"
+          wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off"
+          placeholder="https://t.me/channel/123&#10;https://t.me/c/2333333/456 我的自定义文件名"></textarea>
+      </div>
+
+      <div class="sl-cfg">
+        <div class="sl-cfg-head">
+          <span class="sl-cfg-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-sliders"/></svg>
+            下载与归档配置
+          </span>
+          <a class="sl-cfg-link" href="/settings">前往系统设置
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-arrow-right"/></svg>
+          </a>
+        </div>
+
+        <!-- 只读展示 GET /archive/config 返回的真实生效配置，不提供假开关 -->
+        <template x-if="archiveCfg">
+          <div class="sl-cfg-grid">
+            <div class="sl-cfg-item span2">
+              <span class="sl-cfg-k">归档目标目录</span>
+              <span class="sl-cfg-v" :class="archiveCfg.defaultDir ? 'mono' : 'muted'" x-text="archiveCfg.defaultDir || '未设置'"></span>
+            </div>
+            <div class="sl-cfg-item">
+              <span class="sl-cfg-k">自动归档</span>
+              <span class="sl-cfg-v">
+                <span class="sl-dot" :class="archiveCfg.autoArchive ? (archiveCfg.defaultDir ? 'ok' : 'warn') : 'off'"></span>
+                <span x-text="archiveCfg.autoArchive ? (archiveCfg.defaultDir ? '已开启' : '已开启 · 未设目录') : '未开启'"></span>
+              </span>
+            </div>
+            <div class="sl-cfg-item">
+              <span class="sl-cfg-k">冲突策略</span>
+              <span class="sl-cfg-v" x-text="archiveCfg.policy === 'skip' ? '跳过同名文件' : '覆盖同名文件'"></span>
+            </div>
+            <div class="sl-cfg-item">
+              <span class="sl-cfg-k">上传并发</span>
+              <span class="sl-cfg-v tnum"><span x-text="archiveCfg.concurrency || '-'"></span> 路</span>
+            </div>
+            <div class="sl-cfg-item">
+              <span class="sl-cfg-k">归档后删除本地</span>
+              <span class="sl-cfg-v" x-text="archiveCfg.deleteLocal ? '开启' : '关闭'"></span>
+            </div>
           </div>
         </template>
+        <div class="sl-cfg-hint" x-show="!archiveCfg && !archiveCfgErr" x-cloak>正在读取归档配置…</div>
+        <div class="sl-cfg-hint" x-show="archiveCfgErr" x-cloak>未能读取归档配置，可前往系统设置查看当前生效的配置。</div>
       </div>
-      <div class="sc-foot">
-        <button class="btn primary" @click="submit()" :disabled="validCount===0">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
-          加入下载队列
+
+      <button type="button" class="btn primary sl-submit" @click="submit()" :disabled="validCount===0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-rocket"/></svg>
+        <span>解析并加入队列</span>
+      </button>
+    </section>
+
+    <!-- 右：链接解析预览 -->
+    <section class="card sl-preview">
+      <div class="sl-prev-head">
+        <div class="sl-prev-title">
+          <h2>链接解析预览</h2>
+          <span class="sl-count-badge tnum" x-text="rows.length">0</span>
+        </div>
+        <button type="button" class="sl-linkbtn" @click="removeAll()" :disabled="!rows.length">全部移除</button>
+      </div>
+
+      <div class="sl-prev-list">
+        <template x-for="row in rows" :key="row.idx">
+          <div class="sl-item" :class="row.valid ? '' : 'bad'">
+            <span class="sl-item-badge" :class="row.valid ? '' : 'err'">链接</span>
+            <div class="sl-item-main">
+              <div class="sl-item-title" :class="row.note ? '' : 'mono'" x-text="row.note || row.link"></div>
+              <div class="sl-item-sub">
+                <span class="sl-dot" :class="row.valid ? 'ok' : 'err'"></span>
+                <span :class="row.valid ? 'text-ok' : 'text-err'" x-text="row.valid ? '可提交' : '格式不对'"></span>
+                <template x-if="row.note"><span class="sl-item-url" x-text="row.link"></span></template>
+              </div>
+            </div>
+            <button type="button" class="sl-item-x" @click="removeRow(row)" title="移除这一行" aria-label="移除这一行">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><use href="#ic-x"/></svg>
+            </button>
+          </div>
+        </template>
+        <div class="empty sl-prev-empty" x-show="!rows.length">
+          <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-link"/></svg></div>
+          <h3>等待粘贴链接</h3>
+          <p>左侧粘贴或导入后会自动解析，每行一条 Telegram 消息链接。</p>
+        </div>
+      </div>
+
+      <div class="sl-prev-foot">
+        <span class="muted tnum">共 <b class="text-1" x-text="rows.length">0</b> 条 · 可提交 <b class="text-ok" x-text="validCount">0</b> 条</span>
+        <button type="button" class="btn xs ghost" @click="removeAll()" :disabled="!rows.length">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-trash"/></svg>全部移除
         </button>
       </div>
     </section>
+  </div>
 
-    <!-- ==================== ② M3U8 链接 ==================== -->
-    <section class="card submit-card">
-      <div class="sc-head">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
-        <span class="sc-title">M3U8 链接</span>
-        <span class="sc-stat" :class="m3u8InvalidCount ? 'bad' : ''" x-show="m3u8Rows.length">
-          <span class="tnum" x-text="m3u8ValidCount"></span> 可提交<template x-if="m3u8InvalidCount"><span> · <span class="tnum" x-text="m3u8InvalidCount"></span> 格式不对</span></template>
+  <!-- ==================== 次要来源：M3U8 / 磁力种子 / 上传到收藏 ==================== -->
+  <div class="grid g-3 sl-more">
+
+    <!-- ① M3U8 链接 -->
+    <section class="card submit-card sl-src">
+      <div class="card-head u-jcsb">
+        <div class="u-flex-c10" style="min-width:0;">
+          <span class="icon-orb" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-download"/></svg></span>
+          <div style="min-width:0;">
+            <h2 class="card-title">M3U8 链接</h2>
+            <div class="card-sub">HLS 流媒体 · 自动选最高码率</div>
+          </div>
+        </div>
+        <span class="chip" :class="m3u8InvalidCount ? 'err' : 'ok'" x-show="m3u8Rows.length" x-cloak>
+          <span class="tnum" x-text="m3u8ValidCount"></span> 可提交<template x-if="m3u8InvalidCount"><span>· <span class="tnum" x-text="m3u8InvalidCount"></span> 无效</span></template>
         </span>
       </div>
-      <textarea class="textarea sc-input" id="m3u8Urls" name="urls" x-ref="m3u8Text" @input="parseM3u8()"
+      <textarea class="textarea sl-src-input" id="m3u8Urls" name="urls" x-ref="m3u8Text" @input="parseM3u8()"
         placeholder="https://example.com/hls/master.m3u8 第一集&#10;https://example.com/hls/02.m3u8, https://example.com/hls/03.m3u8 第三集"></textarea>
       <div class="sc-note">逗号、顿号、分号或换行分隔；master 自动选最高码率，AES-128 自动解密。</div>
       <div class="sc-badlist" x-show="m3u8InvalidCount">
@@ -67,23 +377,28 @@
                  placeholder="归档目录（可选），如 /onedrive/剧集">
         </div>
       </details>
-      <div class="sc-foot">
-        <button class="btn primary" @click="submitM3u8()" :disabled="m3u8ValidCount===0 || m3u8Busy">
+      <div class="sl-src-foot">
+        <button type="button" class="btn primary" @click="submitM3u8()" :disabled="m3u8ValidCount===0 || m3u8Busy">
           <span x-show="m3u8Busy" class="spinner"></span>
-          <svg x-show="!m3u8Busy" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
+          <svg x-show="!m3u8Busy" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-plus"/></svg>
           <span x-text="m3u8Busy ? '提交中…' : '加入下载队列'"></span>
         </button>
       </div>
     </section>
 
-    <!-- ==================== ③ 磁力 / 种子 ==================== -->
-    <section class="card submit-card">
-      <div class="sc-head">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>
-        <span class="sc-title">磁力 / 种子</span>
-        <span class="sc-stat" x-show="btOk" x-text="btOk + ' 条磁力'"></span>
+    <!-- ② 磁力 / 种子 -->
+    <section class="card submit-card sl-src">
+      <div class="card-head u-jcsb">
+        <div class="u-flex-c10" style="min-width:0;">
+          <span class="icon-orb amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-hdd"/></svg></span>
+          <div style="min-width:0;">
+            <h2 class="card-title">磁力 / 种子</h2>
+            <div class="card-sub">BT 下载 · 多文件按原目录结构归档</div>
+          </div>
+        </div>
+        <span class="chip amber" x-show="btOk" x-cloak><span class="tnum" x-text="btOk"></span> 条磁力</span>
       </div>
-      <textarea class="textarea sc-input" id="btMagnets" name="magnets" x-ref="btText" @input="parseBt()"
+      <textarea class="textarea sl-src-input" id="btMagnets" name="magnets" x-ref="btText" @input="parseBt()"
         placeholder="magnet:?xt=urn:btih:...&#10;一行一条，可一次提交多个"></textarea>
       <div class="sc-note">种子内含多文件时按原目录结构归档；本地保留 12 小时做种，到期自动清理。</div>
       <div class="sc-badlist" x-show="btBad > 0">
@@ -92,13 +407,6 @@
           <span x-text="btBad + ' 行不是合法磁力（需带 32 / 40 位 btih）'"></span>
         </div>
       </div>
-      <div class="sc-file">
-        <label class="btn ghost sc-file-btn">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-upload"/></svg>
-          <span x-text="btBusy ? '提交中…' : '上传 .torrent'"></span>
-          <input type="file" accept=".torrent" hidden @change="uploadBt($event)">
-        </label>
-      </div>
       <details class="sc-more">
         <summary>归档目录</summary>
         <div class="sc-more-body">
@@ -106,50 +414,67 @@
                  placeholder="归档目录（可选），留空 = 默认目录">
         </div>
       </details>
-      <div class="sc-foot">
-        <button class="btn primary" @click="submitBt()" :disabled="btBusy || btOk === 0">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
+      <div class="sl-src-foot">
+        <label class="btn ghost sl-file-btn">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-upload"/></svg>
+          <span x-text="btBusy ? '提交中…' : '上传 .torrent'"></span>
+          <input type="file" accept=".torrent" hidden @change="uploadBt($event)">
+        </label>
+        <button type="button" class="btn primary" @click="submitBt()" :disabled="btBusy || btOk === 0">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-plus"/></svg>
           <span x-text="btBusy ? '提交中…' : '加入下载队列'"></span>
         </button>
       </div>
     </section>
 
-
-    <!-- ==================== ④ 上传到收藏 ==================== -->
-    <section class="card submit-card">
-      <div class="sc-head">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-upload"/></svg>
-        <span class="sc-title">上传到收藏</span>
+    <!-- ③ 上传到收藏 -->
+    <section class="card submit-card sl-src">
+      <div class="card-head u-jcsb">
+        <div class="u-flex-c10" style="min-width:0;">
+          <span class="icon-orb ok" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-upload"/></svg></span>
+          <div style="min-width:0;">
+            <h2 class="card-title">上传到收藏</h2>
+            <div class="card-sub">Telegram Saved Messages</div>
+          </div>
+        </div>
       </div>
-      <div class="sc-note">选本地文件上传到 Telegram「收藏」(Saved Messages)，可多选。单文件上限 2GB（普通账号），视频/图片/音频按类型发送，其余按文件发送。</div>
-      <div class="sc-file">
-        <label class="btn ghost sc-file-btn">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-upload"/></svg>
+      <div class="sl-upload-zone">
+        <span class="icon-orb ok" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-cloud"/></svg></span>
+        <div class="sl-upload-title">选择本地文件上传到「收藏」</div>
+        <div class="sl-upload-sub">可多选；单文件上限 2GB（普通账号）。视频 / 图片 / 音频按类型发送，其余按文件发送。</div>
+        <label class="btn primary sl-upload-btn">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-upload"/></svg>
           <span id="savedUploadLabel">选择文件上传</span>
           <input type="file" multiple hidden onchange="window.__uploadSaved(this)">
         </label>
       </div>
-      <div class="sc-note" id="savedUploadStatus" style="display:none;"></div>
+      <div class="sl-upload-status" id="savedUploadStatus" style="display:none;"></div>
     </section>
-  </div><!-- /submit-grid -->
+  </div>
 
   <!-- ==================== 整宽实时队列 ==================== -->
-  <section class="card submit-queue">
-    <div class="sc-head">
-      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-list"/></svg>
-      <span class="sc-title">下载队列</span>
-      <span class="sc-stat" x-show="queueActive" x-text="queueActive + ' 进行中'"></span>
-      <div class="sc-head-act">
-        <button type="button" class="btn ghost" @click="refreshAll()">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
-          刷新
+  <section class="card pad-lg submit-queue sl-queue">
+    <div class="card-head u-jcsb" style="margin-bottom: 14px;">
+      <div class="u-flex-c10" style="flex-wrap: wrap; gap: 10px;">
+        <span class="icon-orb ok" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-list"/></svg></span>
+        <div>
+          <h2 class="card-title">实时队列</h2>
+          <div class="card-sub">M3U8 与种子任务 · 每 4 秒自动刷新</div>
+        </div>
+        <span class="chip brand" x-show="queueActive" x-cloak><span class="sl-dot ok"></span><span class="tnum" x-text="queueActive"></span> 进行中</span>
+      </div>
+      <div class="u-flex-c10">
+        <button type="button" class="btn sm ghost" @click="refreshAll()">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-refresh"/></svg>刷新
         </button>
-        <a class="btn ghost" href="/tasks">全部任务</a>
+        <a class="btn sm ghost" href="/tasks">全部任务
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-external"/></svg>
+        </a>
       </div>
     </div>
-    <div class="q-list">
+    <div class="q-list sl-q-list">
       <template x-for="t in queueRows" :key="t.key">
-        <div class="q-row">
+        <div class="q-row sl-q-row">
           <span class="q-kind" :class="'q-kind-' + t.kind" x-text="t.type"></span>
           <div class="q-main">
             <div class="q-name" x-text="t.name"></div>
@@ -170,7 +495,10 @@
           </div>
         </div>
       </template>
-      <div class="q-empty" x-show="!queueRows.length">暂无任务，提交后这里会实时显示进度</div>
+      <div class="q-empty sl-q-empty" x-show="!queueRows.length">
+        <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-inbox"/></svg></span>
+        <span>暂无任务，提交后这里会实时显示进度</span>
+      </div>
     </div>
   </section>
 
@@ -190,6 +518,9 @@
       btOk: 0,
       btBad: 0,
       queueTimer: null,
+      gutter: '1',
+      archiveCfg: null,
+      archiveCfgErr: false,
 
       get validCount() { return this.rows.filter(function(r){ return r.valid; }).length; },
       get invalidCount() { return this.rows.filter(function(r){ return !r.valid; }).length; },
@@ -198,12 +529,13 @@
       get m3u8InvalidCount() { return this.m3u8Rows.filter(function(r){ return !r.valid; }).length; },
       get badM3u8Rows() { return this.m3u8Rows.filter(function(r){ return !r.valid; }); },
 
-      /* 初始化：三个面板同屏，队列常驻轮询（页面隐藏时跳过，别白烧请求） */
+      /* 初始化：解析输入区、拉取队列与真实归档配置；页面隐藏时跳过轮询 */
       boot: function () {
         var self = this;
         this.parse();
         this.parseM3u8();
         this.refreshAll();
+        this.loadArchiveCfg();
         this.queueTimer = setInterval(function () {
           if (document.hidden) return;
           self.refreshAll();
@@ -211,16 +543,114 @@
       },
       refreshAll: function () { this.loadBt(); this.loadM3u8(); },
 
+      /* 归档配置只读摘要：GET /archive/config → { ok, config: { defaultDir, autoArchive, policy, concurrency, deleteLocal, ... } } */
+      loadArchiveCfg: function () {
+        var self = this;
+        fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok && d.config) self.archiveCfg = d.config;
+            else self.archiveCfgErr = true;
+            return null;
+          })
+          .catch(function () { self.archiveCfgErr = true; return null; });
+      },
+
       /* ---------------- Telegram 链接 ---------------- */
       parse: function () {
         var text = (this.$refs.text && this.$refs.text.value) || '';
         var self = this;
-        this.rows = text.split(/\n+/).filter(function (l) { return l.trim(); }).map(function (l) {
+        var idx = 0;
+        this.rows = text.split(/\r?\n/).filter(function (l) { return l.trim(); }).map(function (l) {
           var raw = l.trim();
           var sp = self.__split(raw);
-          return { line: raw, link: sp.link, note: sp.note, valid: self.__isValid(sp.link) };
+          return { idx: idx++, line: raw, link: sp.link, note: sp.note, valid: self.__isValid(sp.link) };
         });
+        // 行号槽：与 textarea 逻辑行数一致（空内容也保留第 1 行）
+        var n = Math.max(1, text.split(/\r?\n/).length);
+        var nums = [];
+        for (var i = 1; i <= n; i++) nums.push(i);
+        this.gutter = nums.join('\n');
+        var el = this.$refs.text, gut = this.$refs.gutter;
+        if (el && gut) {
+          var st = el.scrollTop;
+          setTimeout(function () { gut.scrollTop = st; }, 0);
+        }
         this.parseBt();
+      },
+      /* 写入 textarea 并派发 input，让 @input="parse()" 与行号槽同步更新 */
+      __setText: function (txt) {
+        var el = this.$refs.text;
+        if (!el) return;
+        el.value = txt;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        this.parse();
+      },
+      __curText: function () { return (this.$refs.text && this.$refs.text.value) || ''; },
+      pasteClipboard: function () {
+        var self = this;
+        if (!navigator.clipboard || !navigator.clipboard.readText) {
+          window.__toast('无法读取剪贴板', 'error', '当前浏览器不支持，请手动按 Ctrl+V 粘贴');
+          return;
+        }
+        navigator.clipboard.readText().then(function (txt) {
+          txt = (txt || '').replace(/\r\n?/g, '\n').trim();
+          if (!txt) { window.__toast('剪贴板为空', 'info', '没有可粘贴的文本'); return; }
+          var cur = self.__curText().replace(/\s+$/, '');
+          self.__setText(cur ? cur + '\n' + txt : txt);
+          window.__toast('已粘贴剪贴板内容', 'success', '解析到 ' + self.rows.length + ' 条');
+        }).catch(function () {
+          window.__toast('无法读取剪贴板', 'error', '浏览器未授权，请手动按 Ctrl+V 粘贴');
+        });
+      },
+      importTxt: function (ev) {
+        var self = this;
+        var input = ev && ev.target;
+        var f = input && input.files && input.files[0];
+        if (!f) return;
+        if (f.size > 2 * 1024 * 1024) {
+          window.__toast('TXT 文件过大', 'error', '请导入 2 MB 以内的文本文件');
+          input.value = '';
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var txt = String(reader.result || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+          input.value = '';
+          if (!txt) { window.__toast('文件内容为空', 'info', f.name); return; }
+          self.__setText(txt);
+          window.__toast('已导入 ' + f.name, 'success', '共 ' + self.rows.length + ' 条');
+        };
+        reader.onerror = function () {
+          input.value = '';
+          window.__toast('读取文件失败', 'error', f.name);
+        };
+        reader.readAsText(f, 'utf-8');
+      },
+      clearLinks: function () {
+        if (!this.__curText()) { this.parse(); return; }
+        this.__setText('');
+      },
+      removeAll: function () { this.__setText(''); },
+      /* 预览项 ×：按非空行序号定位 textarea 中的原始行并删除，再重新解析 */
+      removeRow: function (row) {
+        var el = this.$refs.text;
+        if (!el) return;
+        var lines = el.value.split(/\r?\n/);
+        var seen = -1, target = -1;
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i].trim()) continue;
+          seen++;
+          if (seen === row.idx) { target = i; break; }
+        }
+        if (target < 0) {
+          for (var j = 0; j < lines.length; j++) {
+            if (lines[j].trim() === row.line) { target = j; break; }
+          }
+        }
+        if (target < 0) return;
+        lines.splice(target, 1);
+        this.__setText(lines.join('\n'));
       },
       /* 拆「链接 + 备注」：备注写在链接后面（或前面），分隔符可为空格/｜/|/,/， */
       __split: function (raw) {
@@ -251,8 +681,7 @@
         }).then(function (r) { return r.json(); }).then(function (d) {
           if (d && d.ok) {
             window.__toast('已提交 ' + links.length + ' 条链接', 'success', '已加入下载队列');
-            self.rows = [];
-            if (self.$refs.text) self.$refs.text.value = '';
+            self.__setText('');
           } else {
             window.__toast('提交失败', 'error', (d && d.message) || '后端返回错误');
           }

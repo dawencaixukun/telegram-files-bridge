@@ -371,9 +371,9 @@ class RenamePageRenderTest(unittest.TestCase):
             resp = asyncio.run(rename_router.rename_page(FakeRequest()))
         self.assertEqual(resp.status_code, 200)
         body = resp.body.decode("utf-8")
-        self.assertIn("乱码命名", body)
-        # 视觉模型三项已移设置页，乱码页只留扫描来源/目录/操作
-        for label in ("云端（归档目录）", "本地（下载落地目录）",
+        self.assertIn("批量重命名", body)
+        # 视觉模型三项已移设置页，批量重命名页只留扫描来源/目录/操作
+        for label in ("云端归档目录", "本地下载目录",
                       "云端扫描目录", "本地扫描目录", "视觉模型在设置页配置"):
             self.assertIn(label, body)
         for gone in ('id="rn-base"', 'id="rn-key"', 'id="rn-model"', "拉取模型"):

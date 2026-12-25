@@ -2,9 +2,13 @@
    三种用法：首页 include（服务端首渲染）、"加载更多"（outerHTML 换掉游标块，
    追加新卡片 + 新游标块）、切换聊天/类型后整格 innerHTML 重铺。
    片段末尾的脚本会同步总数到工具栏（htmx 默认求值 swap 内容中的 script）。
-   整卡可点切换勾选（按钮/复选框除外），缩略图为 16:10 大图。 #}
+   整卡可点切换勾选（按钮/复选框除外），缩略图为 16:10 大图。
+   卡片结构与云端 / 本地卡同构：.thumb > .t-img（毛玻璃角标 .vc-badge/.vc-dur/
+   .vc-play + .card-check + .t-badge 状态胶囊） + .t-body（.vc-title-row /
+   .vc-chips / .vc-foot > .vc-primary + .vc-more 更多菜单）。 #}
 {% for f in browse_rows %}
-<div class="thumb browse-card{% if f.dl == 'completed' or f.is_downloaded %} done is-downloaded{% endif %}{% if f.is_archived %} is-archived{% endif %}"
+{% set _is_done = (f.dl == 'completed' or f.is_downloaded) %}
+<div class="thumb browse-card{% if _is_done %} done is-downloaded{% endif %}{% if f.is_archived %} is-archived{% endif %}"
      data-tg="{{ f.telegramId }}" data-chat="{{ f.chatId }}"
      data-msg="{{ f.messageId }}" data-file="{{ f.fileId }}"
      data-uid="{{ f.uniqueId }}"
@@ -34,6 +38,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
     <span class="t-ext">{{ f.ext }}</span>
     {% endif %}
+    {# 毛玻璃角标：扩展名 · 分辨率 / 时长（时长落右下，避开右上状态胶囊） #}
     <span class="vc-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-file"/></svg>{{ f.ext }}{% if f.res_label %} · {{ f.res_label }}{% endif %}</span>
     {% if f.dur_str %}<span class="vc-dur tnum">{{ f.dur_str }}</span>{% endif %}
     {% if f.is_archived and f.cloud_path %}
@@ -44,26 +49,24 @@
     <span class="vc-preview-label">视频预览</span>
     {% endif %}
     <label class="card-check" title="选择" onclick="event.stopPropagation()">
-      <input type="checkbox" class="check browse-check" {% if (f.dl == 'completed' or f.is_downloaded) or f.is_archived %}disabled{% endif %}
+      <input type="checkbox" class="check browse-check" {% if _is_done or f.is_archived %}disabled{% endif %}
              aria-label="选择 {{ f.name }}">
     </label>
     <span class="t-badge">
       {% if f.is_archived %}
-        <span class="badge ok" title="已归档到网盘：{{ f.cloud_path }}" style="color:var(--ok);background:rgba(52,211,153,.18);font-weight:600;">
-          <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:12px;height:12px;display:inline-block;vertical-align:-1px;margin-right:2px;"><use href="#ic-cloud"/></svg>已归档
+        <span class="pill ok" title="已归档到网盘：{{ f.cloud_path }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-cloud"/></svg>已归档
         </span>
       {% elif f.is_archiving %}
-        <span class="badge" title="正在排队归档中…" style="color:var(--m-upload);background:rgba(167,139,250,.18);font-weight:600;">
-          <span class="p-dot"></span>归档中
+        <span class="pill warn" title="正在排队归档中…"><span class="p-dot"></span>归档中</span>
+      {% elif _is_done %}
+        <span class="pill download" title="本地在存：{{ f.local_path }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-hdd"/></svg>本地在存
         </span>
-      {% elif f.is_downloaded or f.dl == 'completed' %}
-        <span class="badge ok" title="本地在存：{{ f.local_path }}" style="color:var(--brand-b);background:rgba(56,189,248,.18);font-weight:600;">
-          <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:12px;height:12px;display:inline-block;vertical-align:-1px;margin-right:2px;"><use href="#ic-hdd"/></svg>本地在存
-        </span>
-      {% elif f.dl == 'downloading' %}<span class="badge accent">下载中</span>
-      {% elif f.dl == 'paused' %}<span class="badge">已暂停</span>
-      {% elif f.dl == 'error' %}<span class="badge danger">失败</span>
-      {% else %}<span class="badge">未下载</span>{% endif %}
+      {% elif f.dl == 'downloading' %}<span class="pill download"><span class="p-dot"></span>下载中</span>
+      {% elif f.dl == 'paused' %}<span class="pill warn">已暂停</span>
+      {% elif f.dl == 'error' %}<span class="pill err">失败</span>
+      {% else %}<span class="pill">未下载</span>{% endif %}
     </span>
   </div>
   <div class="t-body">
@@ -78,61 +81,78 @@
       {% if f.type_label %}<span class="vc-chip">{{ f.type_label }}</span>{% endif %}
     </div>
     {% if f.is_archived and f.cloud_path %}
-    <div class="vc-primary">
-      <button type="button" class="btn vc-btn-light" title="在 OpenList 中打开：{{ f.cloud_path }}"
-              onclick="event.stopPropagation(); window.__browseOpenOpenList(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg><span>OpenList</span>
-      </button>
-      <button type="button" class="btn vc-btn-deep" data-retrieve-btn
-              data-cloud-path="{{ f.cloud_path }}" data-filename="{{ f.cloud_name or f.name }}"
-              title="将该文件从云端下载取回到本地磁盘"
-              onclick="event.stopPropagation(); window.__retrieveCloudFile(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span class="ret-text">取回</span>
-      </button>
+    {# 已归档：次级 ghost「OpenList」 + 主操作琥珀「取回」（归档流转）；改名/详情/删除收进 ··· 菜单 #}
+    <div class="vc-foot">
+      <div class="vc-primary">
+        <button type="button" class="btn vc-btn-light" title="在 OpenList 中打开：{{ f.cloud_path }}"
+                onclick="event.stopPropagation(); window.__browseOpenOpenList(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-external"/></svg><span>OpenList</span>
+        </button>
+        <button type="button" class="btn vc-btn-deep" data-retrieve-btn
+                data-cloud-path="{{ f.cloud_path }}" data-filename="{{ f.cloud_name or f.name }}"
+                title="将该文件从云端下载取回到本地磁盘"
+                onclick="event.stopPropagation(); window.__retrieveCloudFile(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span class="ret-text">取回</span>
+        </button>
+      </div>
+      <details class="vc-more" onclick="event.stopPropagation(); if(event.target.closest('.vc-more-menu button')) this.open=false;">
+        <summary title="更多操作" aria-label="更多操作">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#ic-more"/></svg>
+        </summary>
+        <div class="vc-more-menu">
+          <button type="button" title="重命名云端文件（同步 OpenList）"
+                  data-cloud-rename-btn data-cloud-path="{{ f.cloud_path }}"
+                  data-filename="{{ f.cloud_name }}" data-uid="{{ f.uniqueId }}"
+                  onclick="event.stopPropagation(); window.__renameCloudFile(this)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg><span>重命名</span>
+          </button>
+          <button type="button" title="查看资产详情"
+                  onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye"/></svg><span>查看详情</span>
+          </button>
+          <button type="button" class="vc-danger" title="从云端永久删除文件并清理本地日志记录"
+                  data-cloud-delete-btn data-cloud-path="{{ f.cloud_path }}"
+                  data-filename="{{ f.cloud_name or f.name }}"
+                  onclick="event.stopPropagation(); window.__deleteCloudFile(this)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-trash"/></svg><span>删除云端文件</span>
+          </button>
+        </div>
+      </details>
     </div>
-    <div class="vc-secondary">
-      <button type="button" class="icon-btn" title="重命名云端文件（同步 OpenList）"
-              data-cloud-rename-btn data-cloud-path="{{ f.cloud_path }}"
-              data-filename="{{ f.cloud_name }}" data-uid="{{ f.uniqueId }}"
-              onclick="event.stopPropagation(); window.__renameCloudFile(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg><span>编辑</span>
-      </button>
-      <button type="button" class="icon-btn" title="查看资产详情"
-              onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye"/></svg><span>详细</span>
-      </button>
-      <button type="button" class="icon-btn vc-danger" title="从云端永久删除文件并清理本地日志记录"
-              data-cloud-delete-btn data-cloud-path="{{ f.cloud_path }}"
-              data-filename="{{ f.cloud_name or f.name }}"
-              onclick="event.stopPropagation(); window.__deleteCloudFile(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-trash"/></svg><span>删除</span>
-      </button>
-    </div>
-    {% elif f.is_downloaded or f.dl == 'completed' %}
-    <div class="vc-primary">
-      <button type="button" class="btn vc-btn-light" title="本地在存：{{ f.local_path }}"
-              onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg><span>本地在存</span>
-      </button>
-      <button type="button" class="btn vc-btn-deep" disabled title="已下载到本地">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>已下载</span>
-      </button>
+    {% elif _is_done %}
+    <div class="vc-foot">
+      <div class="vc-primary">
+        <button type="button" class="btn vc-btn-light" title="本地在存：{{ f.local_path }}"
+                onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg><span>本地在存</span>
+        </button>
+        <button type="button" class="btn vc-btn-deep" disabled title="已下载到本地">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>已下载</span>
+        </button>
+      </div>
     </div>
     {% elif f.dl == 'downloading' or f.dl == 'paused' %}
-    <div class="vc-primary">
-      <button type="button" class="btn vc-btn-light" onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)"><span>详细</span></button>
-      <button type="button" class="btn vc-btn-deep" disabled><span>{{ '下载中' if f.dl == 'downloading' else '已暂停' }}</span></button>
+    <div class="vc-foot">
+      <div class="vc-primary">
+        <button type="button" class="btn vc-btn-light" onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye"/></svg><span>详细</span>
+        </button>
+        <button type="button" class="btn vc-btn-deep" disabled><span>{{ '下载中' if f.dl == 'downloading' else '已暂停' }}</span></button>
+      </div>
     </div>
     {% else %}
-    <div class="vc-primary">
-      <button type="button" class="btn vc-btn-light" title="查看资产详情"
-              onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye"/></svg><span>详细</span>
-      </button>
-      <button type="button" class="btn vc-btn-deep" title="下载" aria-label="下载 {{ f.name }}"
-              onclick="event.stopPropagation(); window.__browseDownloadOne(this)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span>下载</span>
-      </button>
+    {# 待下载：次级 ghost「详细」 + 主操作晴空蓝「加入队列」（__browseDownloadOne 原样保留） #}
+    <div class="vc-foot">
+      <div class="vc-primary">
+        <button type="button" class="btn vc-btn-light" title="查看资产详情"
+                onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye"/></svg><span>详细</span>
+        </button>
+        <button type="button" class="btn primary vc-btn-queue" title="下载" aria-label="下载 {{ f.name }}"
+                onclick="event.stopPropagation(); window.__browseDownloadOne(this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span>加入队列</span>
+        </button>
+      </div>
     </div>
     {% endif %}
   </div>

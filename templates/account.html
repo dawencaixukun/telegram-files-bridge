@@ -4,10 +4,39 @@
 {% block page_id %}account{% endblock %}
 {% block active_nav %}account{% endblock %}
 {% block page_title %}账号健康{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">账号健康 · {{ tg_label }}</span>{% endblock %}
+{% block page_subtitle %}实时监测 Telegram 会话、API 限流与网盘挂载连通性{% endblock %}
 
 {% block head %}
 <script src="/static/js/vendor/apexcharts.min.js"></script>
+<style>
+  .acc-chart-legend { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-3); }
+  .acc-chart-legend .lg { display: inline-flex; align-items: center; gap: 6px; }
+  .acc-chart-legend .lg .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .acc-chart-legend .lg b { color: var(--text-1); font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .health-card .h-pill { flex: none; }
+  .health-card .h-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-subtle); font-size: 11.5px; color: var(--text-3); line-height: 1.55; }
+  .health-card .kv-v { max-width: 68%; overflow-wrap: anywhere; }
+  .acc-health-table th { padding: 10px 12px; font-size: 11px; color: var(--text-3); font-weight: 600; letter-spacing: 0.03em; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .acc-health-table td { padding: 13px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: middle; }
+  .acc-health-table tbody tr:last-child td { border-bottom: none; }
+  .acc-health-table .node-name { font-size: 13px; font-weight: 600; color: var(--text-1); }
+  .acc-health-table .node-msg { font-size: 11.5px; color: var(--text-3); margin-top: 2px; line-height: 1.5; word-break: break-word; }
+  .acc-health-table .node-fix { font-size: 11.5px; color: var(--amber); margin-top: 3px; line-height: 1.5; }
+  .acc-health-table .node-type { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .acc-health-table .node-time { font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .acc-health-table .node-lat { font-size: 11px; color: var(--text-3); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .acc-account-item { padding: 11px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); display: flex; align-items: center; gap: 10px; }
+  .acc-account-item .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-grad); color: var(--brand-ink); font-weight: 700; flex: none; }
+  .acc-fw-box { background: var(--amber-wash); border: 1px solid var(--amber-line); border-radius: 12px; padding: 13px 15px; }
+  .acc-fw-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  .acc-fw-count { font-size: 24px; font-weight: 800; font-family: var(--font-mono); color: var(--amber); line-height: 1.1; }
+  .acc-fw-hint { font-size: 11px; color: var(--text-3); }
+  @media (max-width: 760px) {
+    .acc-health-table .node-time { display: none; }
+    .acc-health-table th:nth-child(4), .acc-health-table td:nth-child(4) { display: none; }
+    .health-card .kv-v { max-width: 62%; }
+  }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -15,183 +44,664 @@
 {% set _task_seq = (stats.get('trend_tasks') or [])[-7:] if stats else [] %}
 {% set total_errors = _err_seq | sum %}
 {% set total_tasks_7d = _task_seq | sum %}
-<div class="grid g-2 u-mb5">
-  <div class="card pad-lg">
-    <div class="card-head">
-      <h2 class="card-title">下载错误（近 7 日）</h2>
-      <span class="pill" style="color:var(--err);background:rgba(248,113,113,.16);">{{ total_errors }} 次</span>
-    </div>
-    <div id="floodChart" style="height:260px;"></div>
-  </div>
-  <div class="card pad-lg">
-    <div class="card-head">
-      <h2 class="card-title">任务量（近 7 日）</h2>
-      <span class="pill" style="color:var(--info);background:rgba(96,165,250,.16);">{{ total_tasks_7d }} 个</span>
-    </div>
-    <div id="reqChart" style="height:260px;"></div>
-  </div>
-</div>
+{% set _acc = tg_accounts[0] if tg_accounts else none %}
+{% set _acc_phone = (_acc.phone if _acc and _acc.phone else '') %}
 
-<!-- FloodWait 智能风控冷却监控卡片 -->
-<div class="card pad-lg mb-4 u-mb5" id="accountFloodWaitCard" x-data="floodWaitAccountCard()" x-init="init()">
-  <div class="card-head u-jcsb">
-    <div class="u-flex-c10">
-      <span style="font-size:20px;">⏳</span>
+<div x-data="accountHealthPage()" x-init="init()">
+  <div class="page-actions">
+    <button type="button" class="btn primary" @click="runDoctor(true)" :disabled="checking" title="调用 System Doctor 执行全链路并发体检">
+      <span x-show="checking" class="spinner"></span>
+      <svg x-show="!checking" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-refresh"/></svg>
+      <span x-text="checking ? '正在体检…' : '立即体检'">立即体检</span>
+    </button>
+    <button type="button" class="btn ghost" @click="exportReport()" :disabled="exporting" title="导出真实 System Doctor 诊断结果为 JSON 文件">
+      <span x-show="exporting" class="spinner"></span>
+      <svg x-show="!exporting" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-download"/></svg>
+      <span x-text="exporting ? '正在导出…' : '导出诊断报告'">导出诊断报告</span>
+    </button>
+  </div>
+
+  <!-- 顶部三张状态卡片 -->
+  <div class="health-grid u-mb5">
+    <!-- 1. Telegram 会话 -->
+    <div class="health-card">
+      <div class="h-head">
+        <span class="icon-orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-send"/></svg></span>
+        <span class="h-title">Telegram 会话</span>
+        <span class="pill h-pill {% if tg_state == 'ok' %}ok{% elif tg_state in ('pending', 'none') %}warn{% else %}failed{% endif %}">
+          <span class="p-dot"></span>{{ '正常连接' if tg_state == 'ok' else tg_label }}
+        </span>
+      </div>
       <div>
-        <h2 class="card-title u-m0">Telegram FloodWait 智能冷却监控</h2>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-user"/></svg>绑定账号</span>
+          <span class="kv-v">{% if tg_accounts %}{{ _acc.name or 'Telegram 账号' }}{% if _acc_phone %} · {{ _acc_phone[:3] if _acc_phone|length > 7 else _acc_phone }}****{{ _acc_phone[-4:] if _acc_phone|length > 7 else '' }}{% endif %}{% if tg_accounts|length > 1 %} 等 {{ tg_accounts|length }} 个{% endif %}{% else %}未绑定{% endif %}</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-shield"/></svg>会话状态</span>
+          <span class="kv-v">{{ tg_label }}</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>状态说明</span>
+          <span class="kv-v">{{ tg_sub or '—' }}</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-activity"/></svg>后端延迟</span>
+          <span class="kv-v tnum" x-text="latencyLabel">—</span>
+        </div>
+      </div>
+      <div class="h-foot">{{ 'Telegram 会话已授权，可继续提交下载任务' if tg_state == 'ok' else '会话尚未就绪，请前往登录向导完成授权' }}</div>
+    </div>
+
+    <!-- 2. API 限流风控 -->
+    <div class="health-card">
+      <div class="h-head">
+        <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-zap"/></svg></span>
+        <span class="h-title">API 限流风控</span>
+        <span class="pill h-pill" :class="fw.isCooling ? 'warn' : (fw.loaded ? 'ok' : 'pending')">
+          <span class="p-dot"></span><span x-text="fw.isCooling ? '风控冷却中' : (fw.loaded ? '无风险' : '检测中')">检测中</span>
+        </span>
+      </div>
+      <div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-activity"/></svg>当前状态</span>
+          <span class="kv-v" x-text="fw.loaded ? (fw.isCooling ? '冷却保护中' : '状态正常 · 无限流') : '正在读取…'">正在读取…</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>剩余冷却</span>
+          <span class="kv-v tnum" x-text="fw.isCooling ? fw.formattedRemaining : '—'">—</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-inbox"/></svg>挂起任务</span>
+          <span class="kv-v tnum" x-text="fw.loaded ? ((fw.suspendedTasksCount || 0) + ' 个') : '—'">—</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>触发原因</span>
+          <span class="kv-v" x-text="fw.isCooling ? (fw.reason || 'FLOOD_WAIT') : '无'">无</span>
+        </div>
+      </div>
+      <div class="h-foot" x-text="fw.message || (fw.loaded ? 'Telegram 账号状态正常，无限流冷却' : '正在读取 FloodWait 状态…')">正在读取 FloodWait 状态…</div>
+    </div>
+
+    <!-- 3. OpenList 存储挂载 -->
+    <div class="health-card">
+      <div class="h-head">
+        <span class="icon-orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-cloud"/></svg></span>
+        <span class="h-title">OpenList 存储挂载</span>
+        <span class="pill h-pill" :class="openlistPillClass">
+          <span class="p-dot"></span><span x-text="openlistLabel">检测中</span>
+        </span>
+      </div>
+      <div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-globe"/></svg>存储地址</span>
+          <span class="kv-v" x-text="openlist.baseUrl || '—'">—</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-user"/></svg>登录账号</span>
+          <span class="kv-v" x-text="openlist.username || '未配置'">未配置</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>挂载数量</span>
+          <span class="kv-v tnum" x-text="mountCount === null ? '—' : (mountCount + ' 个云盘')">—</span>
+        </div>
+        <div class="kv-line">
+          <span class="kv-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-key"/></svg>令牌状态</span>
+          <span class="kv-v" x-text="openlist.verified ? '有效' : (openlist.loggedIn ? '未验证' : '未登录')">未登录</span>
+        </div>
+      </div>
+      <div class="h-foot" x-text="openlistDetail">正在读取 OpenList 状态…</div>
+    </div>
+  </div>
+
+  <!-- 近 7 日任务量与错误趋势 -->
+  <div class="card pad-lg u-mb5">
+    <div class="card-head u-jcsb" style="margin-bottom: 8px;">
+      <div class="u-flex-c10" style="flex-wrap: wrap; gap: 10px 16px;">
+        <h2 class="card-title u-m0">近 7 日任务量与错误趋势</h2>
+        <div class="acc-chart-legend">
+          <span class="lg"><span class="dot" style="background:#38BDF8;box-shadow:0 0 8px rgba(56,189,248,.55);"></span>总任务 <b>{{ total_tasks_7d }}</b></span>
+          <span class="lg"><span class="dot" style="background:#F87171;box-shadow:0 0 8px rgba(248,113,113,.5);"></span>总错误 <b>{{ total_errors }}</b></span>
+        </div>
+      </div>
+      <span class="chip">近 7 日真实统计</span>
+    </div>
+    <div id="healthTrendChart" style="height:280px;"></div>
+  </div>
+
+  <!-- 活跃会话与节点检查 -->
+  <div class="card pad-lg u-mb5" id="doctorChecksCard">
+    <div class="card-head u-jcsb" style="margin-bottom: 12px;">
+      <div class="u-flex-c10" style="flex-wrap: wrap;">
+        <h2 class="card-title u-m0">活跃会话与节点检查</h2>
+        <span class="pill" :class="overallPillClass" x-show="report" x-cloak>
+          <span class="p-dot"></span><span x-text="overallLabel">全系统健康</span>
+        </span>
+      </div>
+      <div class="row u-gap8" style="align-items:center;">
+        <span class="muted" style="font-size:12px;" x-show="lastCheckAt" x-cloak x-text="'上次检测 ' + lastCheckLabel"></span>
+        <button type="button" class="btn sm ghost" @click="runDoctor(true)" :disabled="checking" title="重新执行全链路探针">
+          <span x-show="checking" class="spinner"></span>
+          <svg x-show="!checking" class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-refresh"/></svg>
+          <span x-text="checking ? '检测中…' : '重新检测'">重新检测</span>
+        </button>
       </div>
     </div>
-    <span :class="'pill ' + (st.isCooling ? 'warn' : 'ok')">
-      <span class="p-dot"></span><span x-text="st.isCooling ? ('风控冷却中 ' + st.formattedRemaining) : '状态正常 · 无限流'"></span>
-    </span>
+
+    <div class="alert error" x-show="doctorError" x-cloak x-text="doctorError" style="margin-bottom: 12px;"></div>
+
+    <div class="empty" x-show="!report && !checking" x-cloak style="padding: 30px 12px;">
+      <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-activity"/></svg></div>
+      <h3>尚未获取体检结果</h3>
+      <p>点击右上角「立即体检」，执行真实的全链路健康自检。</p>
+    </div>
+    <div class="empty" x-show="!report && checking" x-cloak style="padding: 30px 12px;">
+      <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-refresh"/></svg></div>
+      <h3>正在执行全链路体检…</h3>
+      <p>并发探测 Java 后端、TDLib 会话、OpenList、本地存储与 BT 引擎。</p>
+    </div>
+
+    <div class="table-wrap" x-show="report && checks.length" x-cloak>
+      <table class="acc-health-table">
+        <thead>
+          <tr>
+            <th>节点 / 服务名称</th>
+            <th style="width:140px;">类型</th>
+            <th style="width:150px;">连接状态</th>
+            <th style="width:150px;">上次检测时间</th>
+            <th style="width:104px;text-align:right;">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="c in checks" :key="c.key">
+            <tr>
+              <td>
+                <div class="node-name" x-text="c.name"></div>
+                <div class="node-msg" x-text="c.message"></div>
+                <div class="node-fix" x-show="c.recommendation" x-text="'建议：' + c.recommendation"></div>
+              </td>
+              <td><span class="node-type" x-text="c.type"></span></td>
+              <td>
+                <span class="pill" :class="c.pillClass"><span class="p-dot"></span><span x-text="c.statusLabel"></span></span>
+                <div class="node-lat" x-text="'耗时 ' + c.latencyMs"></div>
+              </td>
+              <td><span class="node-time" x-text="lastCheckLabel"></span></td>
+              <td style="text-align:right;">
+                <button type="button" class="btn xs ghost" @click="runDoctor(true)" :disabled="checking" title="重新执行该组件所在的全链路探针">测试连通</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
   </div>
-  <div class="u-mt16">
-    <template x-if="st.isCooling">
-      <div style="background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.25);border-radius:var(--radius-md);padding:14px 16px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-          <div>
-            <div style="font-weight:600;font-size:14px;color:var(--wait);">⏳ 触发风控冷却保护</div>
-            <div style="font-size:12px;color:var(--text-2);margin-top:4px;">
-              触发原因: <code x-text="st.reason || 'FLOOD_WAIT'"></code> · 挂起排队任务: <strong x-text="st.suspendedTasksCount || 0"></strong> 个
+
+  <!-- FloodWait 智能风控冷却监控卡片（保留真实状态与强制重置） -->
+  <div class="card pad-lg u-mb5" id="accountFloodWaitCard" x-data="floodWaitAccountCard()" x-init="init()">
+    <div class="card-head u-jcsb" style="margin-bottom: 12px;">
+      <div class="u-flex-c10">
+        <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-clock"/></svg></span>
+        <div>
+          <h2 class="card-title u-m0">Telegram FloodWait 智能冷却监控</h2>
+        </div>
+      </div>
+      <span :class="'pill ' + (st.isCooling ? 'warn' : 'ok')">
+        <span class="p-dot"></span><span x-text="st.isCooling ? ('风控冷却中 ' + st.formattedRemaining) : '状态正常 · 无限流'"></span>
+      </span>
+    </div>
+    <div>
+      <template x-if="st.isCooling">
+        <div class="acc-fw-box">
+          <div class="acc-fw-row">
+            <div>
+              <div style="font-weight:600;font-size:14px;color:var(--amber);">触发风控冷却保护</div>
+              <div style="font-size:12px;color:var(--text-2);margin-top:4px;">
+                触发原因: <code x-text="st.reason || 'FLOOD_WAIT'"></code> · 挂起排队任务: <strong x-text="st.suspendedTasksCount || 0"></strong> 个
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div class="acc-fw-count tnum" x-text="st.formattedRemaining">00:00</div>
+              <div class="acc-fw-hint">倒计时归零后全自动续跑</div>
             </div>
           </div>
-          <div style="text-align:right;">
-            <div style="font-size:24px;font-weight:800;font-family:var(--font-mono);color:var(--wait);" x-text="st.formattedRemaining">00:00</div>
-            <div style="font-size:11px;color:var(--text-3);">倒计时归零后全自动续跑</div>
+          <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+            <button type="button" class="btn xs ghost" @click="resetCooldown()" :disabled="busy">强制重置冷却状态</button>
           </div>
         </div>
-        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
-          <button type="button" class="btn xs ghost" @click="resetCooldown()" :disabled="busy">强制重置冷却状态</button>
+      </template>
+      <template x-if="!st.isCooling">
+        <div class="alert ok" style="display:flex;align-items:center;gap:8px;">
+          <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
+          <span>当前 Telegram 账号请求速率平稳，未触发服务端 FloodWait 冷却限制。</span>
         </div>
-      </div>
-    </template>
-    <template x-if="!st.isCooling">
-      <div style="color:var(--text-2);font-size:13px;display:flex;align-items:center;gap:8px;">
-        <svg class="icon xs" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ok);width:16px;height:16px;min-width:16px;max-width:16px;flex-shrink:0;"><polyline points="20 6 9 17 4 12"/></svg>
-        <span>当前 Telegram 账号请求速率平稳，未触发服务端 FloodWait 冷却限制。</span>
-      </div>
-    </template>
+      </template>
+    </div>
   </div>
-</div>
 
-<div class="grid g-2">
-  <!-- Session health -->
-  <div class="card pad-lg">
-    <div class="card-head"><h2 class="card-title">Session 健康</h2></div>
-    <div style="display:flex;align-items:center;gap:16px;">
-      <span class="dot {{ tg_dot_class }}" style="width:14px;height:14px;border-radius:50%;{% if tg_state == 'ok' %}background:var(--ok);box-shadow:0 0 12px var(--ok);{% elif tg_state == 'pending' %}background:var(--wait);box-shadow:0 0 12px var(--wait);{% elif tg_state == 'err' %}background:var(--err);box-shadow:0 0 12px var(--err);{% else %}background:var(--text-3);{% endif %}"></span>
-      <div>
-        <div style="font-weight:700;">{{ tg_label }}</div>
-        <div class="sub" style="color:var(--text-2);">{{ tg_sub }}</div>
-      </div>
-    </div>
-    {% if tg_accounts %}
-    <div style="display:grid;gap:10px;margin-top:16px;">
-      {% for a in tg_accounts %}
-      <div class="card" style="padding:12px 14px;display:flex;align-items:center;gap:12px;background:var(--glass-bg-strong);">
-        <span class="avatar" style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--brand-grad);color:#fff;font-weight:700;">{{ (a.name or 'T')[:1] }}</span>
-        <div style="flex:1;min-width:0;">
-          <div style="font-weight:600;font-size:13px;">{{ a.name or 'Telegram 账号' }}</div>
-          <div class="sub tnum" style="color:var(--text-3);font-size:12px;">{{ a.phone[:3] if a.phone and a.phone|length > 7 else (a.phone or '') }}****{{ a.phone[-4:] if a.phone and a.phone|length > 7 else '' }}{% if a.id %} · ID {{ a.id }}{% endif %}</div>
+  <div class="grid g-2">
+    <!-- Session 健康与账号列表 -->
+    <div class="card pad-lg">
+      <div class="card-head"><h2 class="card-title">Session 健康</h2></div>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <span class="icon-orb {% if tg_state == 'ok' %}ok{% elif tg_state in ('pending', 'none') %}amber{% else %}err{% endif %}" style="width:42px;height:42px;border-radius:50%;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:20px;height:20px;"><use href="#ic-user"/></svg>
+        </span>
+        <div>
+          <div style="font-weight:700;font-size:14px;color:var(--text-1);">{{ tg_label }}</div>
+          <div class="sub" style="color:var(--text-2);font-size:12px;">{{ tg_sub }}</div>
         </div>
-        <span class="pill ok" style="color:var(--ok);background:rgba(52,211,153,.16);"><span class="p-dot"></span>已授权</span>
       </div>
-      {% endfor %}
+      {% if tg_accounts %}
+      <div style="display:grid;gap:8px;margin-top:16px;">
+        {% for a in tg_accounts %}
+        <div class="acc-account-item">
+          <span class="avatar">{{ (a.name or 'T')[:1] }}</span>
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:600;font-size:13px;color:var(--text-1);">{{ a.name or 'Telegram 账号' }}</div>
+            <div class="sub tnum" style="color:var(--text-3);font-size:12px;">{{ a.phone[:3] if a.phone and a.phone|length > 7 else (a.phone or '') }}****{{ a.phone[-4:] if a.phone and a.phone|length > 7 else '' }}{% if a.id %} · ID {{ a.id }}{% endif %}</div>
+          </div>
+          <span class="pill ok"><span class="p-dot"></span>已授权</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty" style="padding:20px 0;">
+        <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-user"/></svg></div>
+        <h3>未绑定 Telegram 账号</h3>
+        <p>绑定后即可在此查看账号授权状态。</p>
+      </div>
+      {% endif %}
+      <div class="row u-gap8" style="margin-top:16px;flex-wrap:wrap;">
+        <a class="btn ghost" href="/tg-login">{% if tg_state == 'ok' %}前往登录向导{% else %}前往绑定 / 继续登录{% endif %}</a>
+        {% if tg_state == 'ok' %}
+        <a class="btn primary" href="/tg-login?fresh=1">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
+          添加账号
+        </a>
+        {% endif %}
+      </div>
     </div>
-    {% else %}
-    <div class="empty" style="padding:20px 0;">
-      <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-user"/></svg></div>
-      <h3>未绑定 Telegram 账号</h3>
-      <p>绑定后即可在此查看账号授权状态。</p>
-    </div>
-    {% endif %}
-    <div class="row mt-4" style="gap:10px;">
-      <a class="btn ghost" href="/tg-login">{% if tg_state == 'ok' %}前往登录向导{% else %}前往绑定 / 继续登录{% endif %}</a>
+
+    <!-- 风控建议 -->
+    <div class="card pad-lg">
+      <div class="card-head"><h2 class="card-title">风控建议</h2></div>
       {% if tg_state == 'ok' %}
-      <a class="btn primary" href="/tg-login?fresh=1">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-plus"/></svg>
-        添加账号
-      </a>
+      <div class="alert ok" style="display:flex;align-items:center;gap:8px;">
+        <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
+        账号状态正常
+      </div>
+      {% else %}
+      <div class="alert warn" style="display:flex;align-items:center;gap:8px;">
+        <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
+        TG 账号尚未完成登录，请先在登录向导中完成授权后再查看风控状态。
+      </div>
       {% endif %}
     </div>
   </div>
-
-  <!-- Risk advice -->
-  <div class="card pad-lg">
-    <div class="card-head"><h2 class="card-title">风控建议</h2></div>
-    {% if tg_state == 'ok' %}
-    <div class="alert ok">
-      <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
-      账号状态正常
-    </div>
-    {% else %}
-    <div class="alert warn">
-      <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
-      TG 账号尚未完成登录，请先在登录向导中完成授权后再查看风控状态。
-    </div>
-    {% endif %}
-  </div>
 </div>
-
 {% endblock %}
 
 {% block js %}
 <script>
+  window.accountHealthPage = function () {
+    return {
+      checking: false,
+      exporting: false,
+      report: null,
+      doctorError: '',
+      lastCheckAt: null,
+      pingMs: null,
+      topbarLatency: '',
+      _latObs: null,
+      openlist: {
+        loading: true,
+        ok: false,
+        loggedIn: false,
+        verified: false,
+        username: '',
+        baseUrl: '',
+        message: '',
+        autoReloginStopped: false,
+        reloginWait: 0,
+        writeBlocked: false
+      },
+      fw: {
+        loaded: false,
+        isCooling: false,
+        remainingSeconds: 0,
+        totalWaitSeconds: 0,
+        reason: '',
+        suspendedTasksCount: 0,
+        message: '',
+        formattedRemaining: '00:00'
+      },
+      init: function () {
+        var self = this;
+        var latEl = document.getElementById('latencyText');
+        if (latEl) {
+          self.topbarLatency = (latEl.textContent || '').trim();
+          if (window.MutationObserver) {
+            self._latObs = new MutationObserver(function () {
+              self.topbarLatency = (latEl.textContent || '').trim();
+            });
+            self._latObs.observe(latEl, { childList: true, characterData: true, subtree: true });
+          }
+        }
+        self.loadOpenlist();
+        self.loadFloodwait();
+        self.ping();
+        self.runDoctor(false);
+
+        var fwTimer = setInterval(function () {
+          if (self.fw.isCooling && self.fw.remainingSeconds > 0) {
+            self.fw.remainingSeconds--;
+            self.fw.formattedRemaining = self.fmtRemaining(self.fw.remainingSeconds);
+          }
+        }, 1000);
+        var fwPoll = setInterval(function () {
+          if (!window.__pollAllowed || window.__pollAllowed()) self.loadFloodwait();
+        }, 20000);
+        if (window.__pageOnLeave) {
+          window.__pageOnLeave(function () {
+            clearInterval(fwTimer);
+            clearInterval(fwPoll);
+            if (self._latObs) { self._latObs.disconnect(); self._latObs = null; }
+          });
+        }
+      },
+      fmtRemaining: function (sec) {
+        var n = Math.max(0, parseInt(sec, 10) || 0);
+        var m = Math.floor(n / 60);
+        var s = n % 60;
+        return (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
+      },
+      get latencyLabel() {
+        if (this.pingMs !== null && this.pingMs !== undefined) return this.pingMs + ' ms';
+        return this.topbarLatency || '—';
+      },
+      ping: function () {
+        var self = this;
+        var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+        fetch('/api/system/doctor/ping', { headers: { 'X-Requested-With': 'fetch' }, cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok) {
+              var t1 = (window.performance && performance.now) ? performance.now() : Date.now();
+              self.pingMs = Math.max(1, Math.round(t1 - t0));
+            }
+          })
+          .catch(function () {});
+      },
+      loadOpenlist: function () {
+        var self = this;
+        fetch('/openlist/status', { headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' }, cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            self.openlist.loading = false;
+            if (d && d.ok) {
+              self.openlist.ok = true;
+              self.openlist.loggedIn = !!d.loggedIn;
+              self.openlist.verified = !!d.verified;
+              self.openlist.username = d.username || '';
+              self.openlist.baseUrl = d.baseUrl || '';
+              self.openlist.message = d.message || '';
+              self.openlist.autoReloginStopped = !!d.autoReloginStopped;
+              self.openlist.reloginWait = d.reloginWait || 0;
+              self.openlist.writeBlocked = !!d.writeBlocked;
+            } else {
+              self.openlist.ok = false;
+              self.openlist.message = (d && d.message) || 'OpenList 状态读取失败';
+            }
+          })
+          .catch(function () {
+            self.openlist.loading = false;
+            self.openlist.ok = false;
+            self.openlist.message = 'OpenList 状态接口不可达';
+          });
+      },
+      loadFloodwait: function () {
+        var self = this;
+        fetch('/api/tg/floodwait/status', { headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' }, cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (res && res.ok && res.data) {
+              var d = res.data;
+              self.fw.loaded = true;
+              self.fw.isCooling = !!d.isCooling;
+              self.fw.remainingSeconds = d.remainingSeconds || 0;
+              self.fw.totalWaitSeconds = d.totalWaitSeconds || 0;
+              self.fw.reason = d.reason || '';
+              self.fw.suspendedTasksCount = d.suspendedTasksCount || 0;
+              self.fw.message = d.message || '';
+              self.fw.formattedRemaining = self.fmtRemaining(self.fw.remainingSeconds);
+            }
+          })
+          .catch(function () {});
+      },
+      get mountCount() {
+        var c = this.report && this.report.components && this.report.components.openlist;
+        if (c && c.details && typeof c.details.mountCount === 'number') return c.details.mountCount;
+        return null;
+      },
+      get openlistMounted() {
+        return !!(this.openlist.verified && this.mountCount > 0);
+      },
+      get openlistLabel() {
+        if (this.openlist.loading) return '检测中';
+        if (this.openlistMounted) return '已挂载';
+        if (this.openlist.verified) return this.mountCount === null ? '在线' : '未挂载';
+        if (this.openlist.loggedIn) return '未验证';
+        return '未登录';
+      },
+      get openlistPillClass() {
+        if (this.openlist.loading) return 'pending';
+        if (this.openlistMounted) return 'ok';
+        if (this.openlist.verified) return 'warn';
+        return 'failed';
+      },
+      get openlistDetail() {
+        if (this.openlist.loading) return '正在读取 OpenList 状态…';
+        if (this.openlist.message) return this.openlist.message;
+        if (this.openlist.autoReloginStopped) return '自动重登已停用，请到设置页手动登录';
+        if (this.openlist.verified) {
+          if (this.mountCount === null) return 'OpenList 已验证，正在读取挂载数量…';
+          return this.mountCount > 0 ? ('网盘挂载正常 · 已发现 ' + this.mountCount + ' 个云盘') : 'OpenList 在线，但尚未挂载任何云盘';
+        }
+        return '尚未登录或令牌已失效';
+      },
+      get overallPillClass() {
+        if (!this.report) return 'pending';
+        var st = this.report.overallStatus;
+        if (st === 'healthy') return 'ok';
+        if (st === 'warning') return 'warn';
+        return 'failed';
+      },
+      get overallLabel() {
+        if (!this.report) return '未检测';
+        var st = this.report.overallStatus;
+        if (st === 'healthy') return '全系统健康';
+        if (st === 'warning') return '部分预警';
+        return '组件故障';
+      },
+      get lastCheckLabel() {
+        if (!this.lastCheckAt) return '—';
+        var d = this.lastCheckAt;
+        function p(n) { return (n < 10 ? '0' : '') + n; }
+        return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+      },
+      get checks() {
+        var comps = this.report && this.report.components;
+        if (!comps) return [];
+        var order = ['javaBackend', 'tdlib', 'openlist', 'localStorage', 'btEngine'];
+        var types = {
+          javaBackend: 'Java 后端',
+          tdlib: 'Telegram 会话',
+          openlist: 'OpenList 存储',
+          localStorage: '本地存储',
+          btEngine: 'BT 引擎'
+        };
+        var keys = order.filter(function (k) { return !!comps[k]; });
+        Object.keys(comps).forEach(function (k) {
+          if (keys.indexOf(k) < 0) keys.push(k);
+        });
+        return keys.map(function (k) {
+          var c = comps[k] || {};
+          var st = c.status || 'unknown';
+          var label = st === 'healthy' ? '正常' : (st === 'warning' ? '预警' : (st === 'disabled' ? '未启用' : (st === 'critical' ? '异常' : '未知')));
+          var cls = st === 'healthy' ? 'ok' : (st === 'warning' ? 'warn' : (st === 'disabled' ? 'pending' : 'failed'));
+          var lat = (typeof c.latencyMs === 'number') ? (c.latencyMs.toFixed(1) + ' ms') : '—';
+          return {
+            key: k,
+            name: c.name || k,
+            type: types[k] || k,
+            status: st,
+            statusLabel: label,
+            pillClass: cls,
+            latencyMs: lat,
+            message: c.message || '',
+            recommendation: c.recommendation || ''
+          };
+        });
+      },
+      runDoctor: function (notify) {
+        if (this.checking) return;
+        var self = this;
+        self.checking = true;
+        self.doctorError = '';
+        fetch('/api/system/doctor', { headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' }, cache: 'no-store' })
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (res) {
+            self.checking = false;
+            if (res && res.ok && res.data) {
+              self.report = res.data;
+              self.lastCheckAt = res.data.timestamp ? new Date(res.data.timestamp * 1000) : new Date();
+              self.loadOpenlist();
+              if (notify && window.__toast) {
+                var st = res.data.overallStatus;
+                if (st === 'healthy') window.__toast('系统体检完成', 'success', '全部核心组件探针运行正常');
+                else if (st === 'warning') window.__toast('系统体检完成', 'info', '系统整体在线，发现个别预警项');
+                else window.__toast('发现关键故障', 'error', '检测到组件异常，请查看排查建议');
+              }
+            } else {
+              self.doctorError = (res && res.message) || 'System Doctor 返回异常';
+              if (notify && window.__toast) window.__toast('体检执行失败', 'error', self.doctorError);
+            }
+          })
+          .catch(function (e) {
+            self.checking = false;
+            self.doctorError = '无法连接 System Doctor 诊断服务：' + (e && e.message ? e.message : e);
+            if (notify && window.__toast) window.__toast('体检网络超时', 'error', self.doctorError);
+          });
+      },
+      exportReport: function () {
+        if (this.exporting) return;
+        var self = this;
+        self.exporting = true;
+        fetch('/api/system/doctor', { headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' }, cache: 'no-store' })
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (res) {
+            if (!(res && res.ok && res.data)) throw new Error((res && res.message) || '诊断接口返回异常');
+            self.report = res.data;
+            self.lastCheckAt = res.data.timestamp ? new Date(res.data.timestamp * 1000) : new Date();
+            var d = new Date();
+            function p(n) { return (n < 10 ? '0' : '') + n; }
+            var name = 'tg-doctor-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.json';
+            var blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json;charset=utf-8' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            self.exporting = false;
+            if (window.__toast) window.__toast('诊断报告已导出', 'success', name);
+          })
+          .catch(function (e) {
+            self.exporting = false;
+            if (window.__toast) window.__toast('导出诊断报告失败', 'error', e && e.message ? e.message : String(e));
+          });
+      }
+    };
+  };
+
   (function () {
     function isLight() { return document.documentElement.getAttribute('data-theme') === 'light'; }
-    var charts = [];
-    function renderAll() {
-      charts.forEach(function (c) { c.destroy(); });
-      charts = [];
+    var chart = null;
+    function cssVar(name, fallback) {
+      var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+      return (v || '').trim() || fallback;
+    }
+    function renderChart() {
+      if (chart) { try { chart.destroy(); } catch (e) {} chart = null; }
+      var el = document.getElementById('healthTrendChart');
+      if (!el || !window.ApexCharts) return;
       var light = isLight();
-      var lbl = light ? 'rgba(40,40,90,.5)' : 'rgba(255,255,255,.42)';
-      var grid = light ? 'rgba(40,40,90,.1)' : 'rgba(255,255,255,.08)';
-      var tooltipBg = light ? 'rgba(255,255,255,.9)' : 'rgba(20,20,32,.82)';
-      var tooltipColor = light ? '#141428' : '#fff';
+      var lbl = cssVar('--chart-tick', light ? 'rgba(71,85,105,.8)' : 'rgba(148,163,184,.72)');
+      var grid = cssVar('--chart-grid', light ? 'rgba(15,23,42,.08)' : 'rgba(255,255,255,.06)');
+      var tooltipBg = cssVar('--chart-tooltip-bg', light ? '#FFFFFF' : '#161B22');
+      var tooltipBorder = cssVar('--chart-tooltip-border', light ? 'rgba(15,23,42,.1)' : 'rgba(255,255,255,.1)');
       var days = {{ (stats.get('trend_labels') or [])[-7:] | tojson if stats else [] }};
       var errors = {{ (stats.get('trend_errors') or [])[-7:] | tojson if stats else [] }};
       var taskCounts = {{ (stats.get('trend_tasks') or [])[-7:] | tojson if stats else [] }};
-
-      if (window.ApexCharts) {
-        // 注意：render() 返回 Promise，charts 数组必须存实例而不是 Promise，
-        // 否则主题切换/清理时的 c.destroy() 会因 undefined 而抛错
-        var fc = new ApexCharts(document.getElementById('floodChart'), {
-          chart: { type: 'bar', height: 260, toolbar: { show: false }, background: 'transparent', fontFamily: 'inherit' },
-          series: [{ name: '下载错误', data: errors }],
-          xaxis: { categories: days, labels: { style: { colors: lbl } }, axisBorder: { show: false }, axisTicks: { show: false } },
-          yaxis: { labels: { style: { colors: lbl } } },
-          grid: { borderColor: grid, strokeDashArray: 4 },
-          plotOptions: { bar: { borderRadius: 6, columnWidth: '45%' } },
-          dataLabels: { enabled: false },
-          colors: ['#fb7185'],
-          tooltip: { theme: light ? 'light' : 'dark', background: tooltipBg, style: { color: tooltipColor } }
-        });
-        fc.render();
-
-        var rc = new ApexCharts(document.getElementById('reqChart'), {
-          chart: { type: 'area', height: 260, toolbar: { show: false }, background: 'transparent', fontFamily: 'inherit' },
-          series: [{ name: '任务量', data: taskCounts }],
-          xaxis: { categories: days, labels: { style: { colors: lbl } }, axisBorder: { show: false }, axisTicks: { show: false } },
-          yaxis: { labels: { style: { colors: lbl } } },
-          grid: { borderColor: grid, strokeDashArray: 4 },
-          stroke: { curve: 'smooth', width: 2.5 },
-          fill: { type: 'gradient', gradient: { shadeIntensity: 1, opacityFrom: .5, opacityTo: 0 } },
-          colors: ['#60a5fa'],
-          dataLabels: { enabled: false },
-          tooltip: { theme: light ? 'light' : 'dark', background: tooltipBg, style: { color: tooltipColor } }
-        });
-        rc.render();
-        charts.push(fc, rc);
-      }
+      chart = new ApexCharts(el, {
+        chart: { type: 'line', height: 280, toolbar: { show: false }, background: 'transparent', fontFamily: 'inherit', animations: { enabled: true, speed: 300 } },
+        series: [
+          { name: '任务量', type: 'area', data: taskCounts },
+          { name: '错误数', type: 'line', data: errors }
+        ],
+        xaxis: {
+          categories: days.length ? days : ['—'],
+          labels: { style: { colors: lbl, fontSize: '11px' } },
+          axisBorder: { show: false },
+          axisTicks: { show: false }
+        },
+        yaxis: {
+          min: 0,
+          forceNiceScale: true,
+          labels: { style: { colors: lbl, fontSize: '11px' }, formatter: function (v) { return Math.round(v); } }
+        },
+        grid: { borderColor: grid, strokeDashArray: 4, padding: { left: 4, right: 8, top: 0, bottom: 0 } },
+        stroke: { curve: 'smooth', width: [2.5, 2], lineCap: 'round' },
+        fill: { type: ['gradient', 'solid'], gradient: { shadeIntensity: 1, opacityFrom: 0.3, opacityTo: 0.02, stops: [0, 100] }, opacity: [1, 0] },
+        colors: ['#38BDF8', '#F87171'],
+        dataLabels: { enabled: false },
+        markers: { size: 0, strokeWidth: 2, hover: { size: 5 } },
+        legend: { show: false },
+        tooltip: {
+          theme: light ? 'light' : 'dark',
+          shared: true,
+          intersect: false,
+          background: tooltipBg,
+          borderColor: tooltipBorder,
+          style: { fontSize: '12px' },
+          y: { formatter: function (v) { return v + ' 个'; } }
+        },
+        noData: { text: '暂无趋势数据', style: { color: lbl, fontSize: '12px' } }
+      });
+      chart.render();
     }
-    renderAll();
-    window.addEventListener('themechange', renderAll);
-    // hx-boost 切页不整页刷新：离开本页时销毁图表并解绑监听
-    if (window.__pageOnLeave) window.__pageOnLeave(function () {
-      window.removeEventListener('themechange', renderAll);
-      charts.forEach(function (c) { try { c.destroy(); } catch (e) {} });
-      charts = [];
-    });
+    renderChart();
+    window.addEventListener('themechange', renderChart);
+    function cleanupChart() {
+      window.removeEventListener('themechange', renderChart);
+      if (chart) { try { chart.destroy(); } catch (e) {} chart = null; }
+    }
+    if (window.__pageOnLeave) {
+      window.__pageOnLeave(cleanupChart);
+    } else if (document.readyState === 'loading') {
+      // app.js 为 defer，块内脚本先于它执行；等 DOMContentLoaded 后再注册清理
+      document.addEventListener('DOMContentLoaded', function () {
+        if (window.__pageOnLeave) window.__pageOnLeave(cleanupChart);
+      }, { once: true });
+    }
   })();
 </script>
 {% endblock %}

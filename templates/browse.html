@@ -3,30 +3,200 @@
 {% block page_id %}browse{% endblock %}
 {% block active_nav %}browse{% endblock %}
 {% block page_title %}浏览下载{% endblock %}
-{% block ctx_chip %}
-{# 聊天搜索直接放顶栏（仅本页出现）：输入实时过滤左侧会话列表 #}
-<button type="button" class="btn sm ghost" id="browseSwitchChatBtn"
-        onclick="window.__browseToggleSidePanel()"
-        title="切换会话：打开会话列表面板（可搜索、可管理）">
-  <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-folder"/></svg>
-  切换会话
-</button>
-<span class="ctx-chip">浏览下载 · <span class="tnum" id="browseTopCount">{{ browse_count }}</span> 个文件</span>
+{% block page_subtitle %}浏览 Telegram 频道与会话中的可下载媒体{% endblock %}
+
+{% block head %}
+<style>
+/* =====================================================================
+   browse.html — 「浏览下载」页面专属样式（暗夜极客风）
+   只覆盖本页结构与卡片细节；通用令牌 / 皮肤在 tokens.css、skin.css。
+   ===================================================================== */
+.browse-layout { padding-bottom: 84px; }
+
+/* ---------- 顶部筛选条（.toolbar-card） ---------- */
+.browse-filterbar { padding: 12px 16px; margin-bottom: 18px; }
+.browse-filterbar .toolbar { gap: 10px 12px; }
+.bf-chat {
+  position: relative; display: inline-flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 12px; min-width: 0; max-width: 250px;
+  border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+  color: var(--text-2); transition: border-color .2s ease, box-shadow .2s ease;
+}
+.bf-chat:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(56, 189, 248, .12); }
+.bf-chat > svg { width: 15px; height: 15px; flex: none; opacity: .8; }
+.bf-chat select {
+  appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  background: transparent; border: none; outline: none; color: var(--text-1);
+  font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.2;
+  height: 100%; padding: 0 22px 0 0; margin: 0; cursor: pointer; min-width: 0; max-width: 180px;
+  text-overflow: ellipsis;
+}
+.bf-chat select option, .bf-chat select optgroup { background: var(--surface-popover); color: var(--text-1); }
+.bf-chat .bf-caret { position: absolute; right: 10px; width: 14px; height: 14px; pointer-events: none; color: var(--text-3); }
+.bf-sep { width: 1px; height: 20px; background: var(--border); flex: none; }
+.browse-filterbar .type-chips { display: inline-flex; gap: 6px; background: transparent; border: none; padding: 0; border-radius: 0; }
+.browse-filterbar .type-chip { height: 34px; padding: 0 16px; font-size: 12.5px; }
+.bf-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.bf-check {
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px;
+  border-radius: 999px; border: 1px solid transparent; cursor: pointer; user-select: none;
+  font-size: 12.5px; font-weight: 500; color: var(--text-2); white-space: nowrap;
+  transition: background .2s ease, color .2s ease, border-color .2s ease;
+}
+.bf-check:hover { background: var(--hover-bg); color: var(--text-1); border-color: var(--border-subtle); }
+.bf-check .check { width: 15px; height: 15px; }
+.browse-side-toggle { display: none; }
+@media (max-width: 1199px) { .browse-side-toggle { display: inline-flex; } }
+
+/* ---------- 会话面板（宽屏常驻左列 / 窄屏右上弹层） ---------- */
+.browse-side { padding: 14px 12px 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 18px; }
+.browse-side .side-tools { gap: 6px; padding: 2px 4px 12px; margin-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
+.browse-side .side-title {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 13px; font-weight: 650; letter-spacing: 0; text-transform: none; color: var(--text-1);
+}
+.browse-side .side-title svg { width: 15px; height: 15px; color: var(--brand); opacity: .9; }
+.browse-side .group-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: none;
+  color: var(--text-3); padding: 8px 8px 4px;
+}
+.browse-side .acc-group { gap: 2px; margin-bottom: 8px; }
+.chat-item {
+  gap: 10px; padding: 8px 10px; border-radius: 12px;
+  border: 1px solid transparent; background: transparent; color: var(--text-2);
+  font-size: 13px; transition: background .2s ease, border-color .2s ease, color .2s ease;
+}
+.chat-item:hover { background: var(--hover-bg); color: var(--text-1); }
+.chat-item.active {
+  background: var(--brand-wash); border-color: rgba(56, 189, 248, .32);
+  color: #E0F2FE; box-shadow: none;
+}
+[data-theme="light"] .chat-item.active { color: #0369A1; }
+.chat-item .chat-avatar {
+  width: 32px; height: 32px; border-radius: 50%; flex: none;
+  display: grid; place-items: center;
+  background: var(--av, #38BDF8); color: #06121B;
+  font-size: 12px; font-weight: 700; line-height: 1;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+.chat-item .chat-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.chat-item .t { font-weight: 500; font-size: 13px; color: inherit; }
+.chat-item.active .t { color: var(--text-1); font-weight: 600; }
+.chat-item .chat-sub { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-item .star { color: var(--amber); flex: none; margin-left: auto; }
+@media (min-width: 1200px) {
+  .browse-layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 18px; align-items: start; }
+  #browseSide.browse-side {
+    position: sticky; top: calc(var(--topbar-h) + 20px);
+    right: auto; bottom: auto; left: auto; width: auto;
+    max-height: calc(100vh - var(--topbar-h) - 40px); min-height: 360px;
+    transform: none; opacity: 1; visibility: visible; pointer-events: auto;
+    overflow: hidden;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .025) inset, 0 10px 28px rgba(0, 0, 0, .16);
+  }
+  #browseSideScrim { display: none !important; }
+  .browse-side .side-close { display: none; }
+}
+@media (max-width: 1199px) {
+  .browse-side { box-shadow: 0 24px 60px rgba(0, 0, 0, .5); }
+}
+
+/* ---------- 右侧媒体区 ---------- */
+.browse-main { min-width: 0; }
+.browse-head { display: flex; align-items: center; gap: 10px; margin: 2px 2px 12px; min-width: 0; }
+.browse-head .card-title { font-size: 15px; font-weight: 650; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-head .card-sub {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 10px; border-radius: 999px;
+  background: var(--surface-1); border: 1px solid var(--border); color: var(--text-3); font-size: 11.5px;
+}
+/* 左列常驻后主区变窄：列宽下限收到 240px，1344/1440 桌面仍保持 3 列（与效果图一致） */
+.browse-main .thumb-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; }
+
+/* 媒体卡：时长落右下（与右上状态胶囊错开），状态徽标统一为胶囊 */
+.browse-card .vc-dur { top: auto; bottom: 10px; right: 10px; }
+.browse-card .vc-preview-label { left: 10px; bottom: 10px; }
+.browse-card .t-badge { flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: calc(100% - 64px); }
+.browse-card .t-badge .pill { box-shadow: 0 4px 14px rgba(0, 0, 0, .28); }
+.browse-card .t-badge .pill svg { width: 12px; height: 12px; }
+.browse-card:has(.vc-more[open]) { z-index: 20; }
+.browse-card .vc-foot { gap: 10px; }
+.browse-card .vc-primary .btn { border-radius: 10px; }
+.browse-card .vc-btn-queue { background: var(--brand); border-color: transparent; color: var(--brand-ink); font-weight: 700; box-shadow: 0 6px 16px rgba(56, 189, 248, .24); }
+.browse-card .vc-btn-queue:hover { background: #5CC9FA; border-color: transparent; color: var(--brand-ink); }
+.browse-card .vc-btn-queue:disabled { box-shadow: none; }
+.browse-card .vc-btn-done, .browse-card .vc-btn-done:disabled {
+  background: var(--amber-wash); border: 1px solid rgba(245, 158, 11, .3);
+  color: #FBBF24; box-shadow: none; opacity: 1; cursor: default;
+}
+[data-theme="light"] .browse-card .vc-btn-done, [data-theme="light"] .browse-card .vc-btn-done:disabled { color: #B45309; }
+.browse-card .vc-more > summary { width: 40px; height: 40px; padding: 0; }
+.browse-card .vc-more > summary svg { width: 18px; height: 18px; }
+.browse-link-card .t-img { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.browse-link-card .vc-foot { margin-top: auto; }
+
+/* ---------- 浮动批量条（暗色毛玻璃） ---------- */
+.browse-batch-bar {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  z-index: 70; display: flex; align-items: center; gap: 16px;
+  padding: 10px 12px 10px 18px; white-space: nowrap;
+  background: rgba(19, 22, 28, .86);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 16px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 255, 255, .05) inset;
+  color: var(--text-1);
+  animation: bb-in .22s cubic-bezier(.16, 1, .3, 1);
+}
+[data-theme="light"] .browse-batch-bar { background: rgba(255, 255, 255, .9); border-color: rgba(15, 23, 42, .1); box-shadow: 0 18px 44px rgba(15, 23, 42, .16); }
+@keyframes bb-in { from { opacity: 0; transform: translate(-50%, 14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.browse-batch-bar .bb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 4px rgba(56, 189, 248, .16); flex: none; }
+.browse-batch-bar .bb-info { font-size: 13px; font-weight: 500; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.browse-batch-bar .bb-info strong { color: var(--text-1); font-weight: 700; }
+.browse-batch-bar .bb-actions { display: flex; align-items: center; gap: 10px; }
+.browse-batch-bar .btn { min-height: 36px; padding: 0 14px; border-radius: 10px; }
+.browse-batch-bar .btn.primary { box-shadow: 0 6px 16px rgba(56, 189, 248, .26); }
+@media (max-width: 640px) {
+  .browse-batch-bar { left: 12px; right: 12px; bottom: 14px; transform: none; justify-content: space-between; gap: 8px; padding: 10px 12px; animation: none; }
+  .browse-batch-bar .bb-info { white-space: normal; }
+  .browse-filterbar .bf-chat { max-width: 100%; flex: 1 1 180px; }
+  .bf-chat select { max-width: none; flex: 1 1 auto; }
+  .bf-sep { display: none; }
+  .bf-actions { margin-left: 0; width: 100%; }
+}
+
+/* 管理会话弹窗微调 */
+#browseManageBackdrop .manage-tag { background: var(--brand-wash); border-color: rgba(56, 189, 248, .22); color: #7DD3FC; font-weight: 600; }
+[data-theme="light"] #browseManageBackdrop .manage-tag { color: #0369A1; }
+
+/* 链接解析多文件选择器（JS 动态创建 .lk-mask / .lk-dialog，统一到新皮肤） */
+.lk-mask { background: rgba(4, 6, 9, .72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.lk-dialog { background: var(--surface-popover); border: 1px solid var(--border-strong); border-radius: 18px; box-shadow: 0 32px 80px rgba(0, 0, 0, .6); }
+.lk-row { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); }
+.lk-row:hover { border-color: rgba(56, 189, 248, .3); }
+.lk-thumb { border-radius: 10px; background: var(--surface-2); }
+.lk-name .lk-dup { border-radius: 999px; padding: 1px 8px; font-weight: 600; }
+.lk-foot .btn { border-radius: 10px; }
+</style>
 {% endblock %}
 
 {% block content %}
 <div class="browse-layout" id="browseLayout">
 
-  {# ---------------- 会话面板（原左侧竖列，改为顶栏「切换会话」弹层） ----------------
-     用户要求把左列让给文件网格。Jinja2 服务端直出保留（免疫切页竞态）；
-     .browse-side 加 .open 类显示，点按钮开、点遮罩/Esc 关。
-     .browse-side 内部不滚动，列表在 .side-scroll 里滚（头部恒定可见）。 #}
+  {# ---------------- 会话面板 ----------------
+     宽屏（≥1200px）：常驻左列圆角卡片（.browse-layout 第一列，sticky 跟随），
+     由 __browseReparentSidePanel 留在网格内；窄屏：搬到 body 直下作右上弹层
+     （.open 显示，点遮罩/Esc 关）。Jinja2 服务端直出保留（免疫切页竞态）。 #}
   <div class="side-scrim" id="browseSideScrim" onclick="window.__browseToggleSidePanel()"></div>
-  <aside class="card browse-side" id="browseSide">
+  <aside class="card browse-side" id="browseSide" aria-label="频道与会话">
     <div class="side-tools">
-      <span class="side-title">会话</span>
+      <span class="side-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-layers"/></svg>
+        频道与会话
+      </span>
       <span class="u-flex1"></span>
-      <button type="button" class="icon-btn xs" aria-label="关闭会话面板"
+      <button type="button" class="icon-btn xs side-close" aria-label="关闭会话面板"
               onclick="window.__browseToggleSidePanel()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-x"/></svg>
       </button>
@@ -38,6 +208,7 @@
       </button>
     </div>
     <div class="side-scroll" id="browseSideScroll">
+    {% set _av_colors = ['#38BDF8', '#F59E0B', '#A78BFA', '#34D399', '#F472B6', '#60A5FA'] %}
     {% for acc in tree %}
     <div class="acc-group" data-tg="{{ acc.telegramId }}">
       <div class="group-label">{{ acc.name }}</div>
@@ -45,15 +216,20 @@
       {# 会话行内曾有一个悬停出现的「固定/图钉」小按钮。已移除：它是无文字图标，
          用户看不出功能，且「管理会话」面板（勾选 + 搜索）已完全覆盖该能力。
          置顶状态仍由服务端收窄逻辑与「管理会话」面板管理。 #}
+      {% set _avc = _av_colors[(loop.index0 + (c.title|string|length)) % 6] %}
       <button type="button" class="chat-item {% if sel_tg == (acc.telegramId|string) and sel_chat == (c.chatId|string) %}active{% endif %}"
               data-tg="{{ acc.telegramId }}"
               data-chat="{{ c.chatId }}"
               data-title="{{ c.title }}"
               onclick="window.__browseSelectChat(this)">
+        <span class="chat-avatar" style="--av: {{ _avc }};" aria-hidden="true">{{ (c.title|string|trim)[:1] or '#' }}</span>
+        <span class="chat-meta">
+          <span class="t">{{ c.title }}</span>
+          <span class="chat-sub">{% if c.saved %}收藏会话 · 转发入口{% else %}{{ acc.name }}{% endif %}</span>
+        </span>
         {% if c.saved %}
         <svg class="star" viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
         {% endif %}
-        <span class="t">{{ c.title }}</span>
       </button>
       {% endfor %}
     </div>
@@ -64,42 +240,84 @@
 
   {# ---------------- 文件列表 ---------------- #}
   <section class="browse-main">
-    <div class="card pad-lg">
-      <div class="card-head browse-toolbar">
-        <div class="browse-toolbar-title" style="min-width:0;">
-          <h2 class="card-title" id="browseCurTitle">{{ cur_title }}</h2>
-          <span class="card-sub"><span class="tnum" id="browseCount">{{ browse_count }}</span> 个文件</span>
+    {# 顶部筛选条（.toolbar-card）：会话下拉 + 类型胶囊 + 批量操作，沿用原有 id / handler / data-type #}
+    <div class="toolbar-card browse-filterbar">
+      <div class="toolbar">
+        <div class="bf-chat" title="切换会话">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-folder"/></svg>
+          <select id="browseChatSelect" aria-label="切换会话" onchange="window.__browseSelectChatValue(this)">
+            {% for acc in tree %}
+            <optgroup label="{{ acc.name }}">
+              {% for c in acc.chats %}
+              <option value="{{ acc.telegramId }}|{{ c.chatId }}"{% if sel_tg == (acc.telegramId|string) and sel_chat == (c.chatId|string) %} selected{% endif %}>{{ '★ ' if c.saved else '' }}{{ c.title }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endfor %}
+            {% if not tree %}<option value="">暂无会话</option>{% endif %}
+          </select>
+          <svg class="bf-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-chevron"/></svg>
         </div>
+        <button type="button" class="btn sm ghost browse-side-toggle" id="browseSwitchChatBtn"
+                onclick="window.__browseToggleSidePanel()"
+                title="打开会话列表面板（可搜索、可管理）">
+          <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-folder"/></svg>
+          切换会话
+        </button>
+        <span class="bf-sep" aria-hidden="true"></span>
         <div class="browse-tools">
           <div class="type-chips" role="tablist" aria-label="文件类型筛选">
             {% for val, label in browse_types %}
-            <button type="button" class="type-chip {% if sel_type == val %}active{% endif %}"
+            <button type="button" class="type-chip fpill {% if sel_type == val %}active{% endif %}"
                     data-type="{{ val }}"
                     onclick="window.__browseSetType('{{ val }}')">{{ label }}</button>
             {% endfor %}
           </div>
-          <label class="selall" style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;" title="隐藏已经归档到网盘的文件">
+        </div>
+        <div class="bf-actions">
+          <label class="bf-check" title="隐藏已经归档到网盘的文件">
             <input type="checkbox" class="check" id="browseHideArchived" {% if hide_archived %}checked{% endif %} onchange="window.__browseToggleHideArchived(this)">
-            <span style="font-size:12px;">隐藏已归档</span>
+            <span>隐藏已归档</span>
           </label>
-          <label class="selall"><input type="checkbox" class="check" onchange="window.__browseSelAll(this)"> 全选</label>
-          <button type="button" class="btn primary" onclick="window.__browseDownloadSelected()">
+          <label class="bf-check" title="全选 / 取消全选当前列表">
+            <input type="checkbox" class="check" id="browseSelAll" onchange="window.__browseSelAll(this)">
+            <span>全选</span>
+          </label>
+          <button type="button" class="btn primary sm" onclick="window.__browseDownloadSelected()">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
             下载所选
           </button>
         </div>
       </div>
-      <div class="thumb-grid" id="browse-rows">
-        {# 「链接」不是文件：数据来自 TDLib 消息历史，行结构与文件卡片不同，
-           用独立片段渲染（同一 /partials/browse-files 端点内按 type 分派）。 #}
-        {% if sel_type == 'link' %}
-          {% include "partials/_browse_links.html" %}
-        {% else %}
-          {% include "partials/_browse_files.html" %}
-        {% endif %}
-      </div>
+    </div>
+
+    <div class="browse-head">
+      <h2 class="card-title" id="browseCurTitle">{{ cur_title }}</h2>
+      <span class="card-sub"><span class="tnum" id="browseCount">{{ browse_count }}</span> 个文件</span>
+    </div>
+
+    <div class="thumb-grid" id="browse-rows">
+      {# 「链接」不是文件：数据来自 TDLib 消息历史，行结构与文件卡片不同，
+         用独立片段渲染（同一 /partials/browse-files 端点内按 type 分派）。 #}
+      {% if sel_type == 'link' %}
+        {% include "partials/_browse_links.html" %}
+      {% else %}
+        {% include "partials/_browse_files.html" %}
+      {% endif %}
     </div>
   </section>
+
+  {# ---------------- 浮动批量操作条（有勾选时由 __browseUpdateBatchBar 显示） ---------------- #}
+  <div id="browseBatchBar" class="browse-batch-bar" style="display:none;" role="region" aria-label="批量操作条">
+    <span class="bb-dot" aria-hidden="true"></span>
+    <span class="bb-info">已选择 <strong id="browseBatchCount" class="tnum">0</strong> 项<span id="browseBatchSize" class="tnum"></span></span>
+    <div class="bb-actions">
+      <button type="button" class="btn ghost sm" onclick="window.__browseClearSelection()">取消</button>
+      <button type="button" class="btn primary sm" onclick="window.__browseDownloadSelected()">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg>
+        <span id="browseBatchVerb">批量加入队列</span>
+      </button>
+    </div>
+  </div>
 </div>
 
 {# ---------------- 管理会话弹窗：手动挑选侧栏要显示的会话 ---------------- #}
@@ -194,6 +412,7 @@
     });
     var titleEl = document.getElementById('browseCurTitle');
     if (titleEl) titleEl.textContent = title;
+    if (window.__browseSyncChatSelect) window.__browseSyncChatSelect(tg, chat);
     window.__browseToggleSidePanel(true);   // 弹层形态：选中即收起
     window.__browseRemember();
     window.__browseReload();
@@ -622,10 +841,23 @@
       btn.dataset.chat = String(cid);
       btn.dataset.title = title || '聊天';
       btn.setAttribute('onclick', 'window.__browseSelectChat(this)');
+      var av = document.createElement('span');
+      av.className = 'chat-avatar';
+      av.setAttribute('aria-hidden', 'true');
+      av.style.setProperty('--av', window.__browseAvatarColor(String(cid)));
+      av.textContent = String(title || '聊').trim().slice(0, 1) || '#';
+      var meta = document.createElement('span');
+      meta.className = 'chat-meta';
       var span = document.createElement('span');
       span.className = 't';
       span.textContent = title || '聊天';
-      btn.appendChild(span);
+      var sub = document.createElement('span');
+      sub.className = 'chat-sub';
+      sub.textContent = '会话';
+      meta.appendChild(span);
+      meta.appendChild(sub);
+      btn.appendChild(av);
+      btn.appendChild(meta);
       grp.appendChild(btn);
     } else {
       // 隐藏：无条件移除该行（白名单语义 —— 没打开就不在侧栏）
@@ -688,19 +920,34 @@
   });
 
   /* ---------------- 会话面板开关（顶栏「切换会话」按钮） ----------------
-     关键：面板原本在 #content 内，而 #content 有 view-transition-name
-     （页面切换动画用）→ 它是独立层叠上下文，z-index 只在其内部生效。
-     顶栏(80)在更外层，把面板(85)整个压住 —— 头部（会话标题/×/管理会话）
-     永远藏在顶栏下面，用户看到的是"管理会话按钮被隐藏"。
-     修复：把面板与遮罩搬到 body 直下，脱离该层叠上下文，z-index 才是全局的。 */
+     宽屏（≥1200px）：会话面板常驻左列（样式见本页 <style> 的 #browseSide 规则），
+     留在 #browseLayout 网格第一列里；不搬 body，避免脱离网格。
+     窄屏：面板是右上弹层，必须搬到 body 直下 —— #content 带 view-transition-name
+     会形成独立层叠上下文，面板 z-index 只在其内部生效，会被顶栏(80)压住，
+     导致头部（会话标题/×/管理会话）藏在顶栏下面。 */
   window.__browseReparentSidePanel = function () {
     var side = document.getElementById('browseSide');
     var scrim = document.getElementById('browseSideScrim');
+    var layout = document.getElementById('browseLayout');
+    var docked = window.innerWidth >= 1200;
     try {
-      if (side && side.parentElement !== document.body) document.body.appendChild(side);
+      if (side) {
+        if (docked) {
+          if (layout && side.parentElement !== layout) layout.insertBefore(side, layout.firstChild);
+        } else if (side.parentElement !== document.body) {
+          document.body.appendChild(side);
+        }
+      }
       if (scrim && scrim.parentElement !== document.body) document.body.appendChild(scrim);
     } catch (e) {}
+    if (docked && side) {
+      side.classList.remove('open');
+      if (scrim) scrim.classList.remove('show');
+    }
   };
+  window.addEventListener('resize', function () {
+    if (window.__browseReparentSidePanel) window.__browseReparentSidePanel();
+  });
   window.__browseReparentSidePanel();
 
   window.__browseToggleSidePanel = function (forceClose) {
@@ -737,6 +984,96 @@
     };
   };
 
+  /* ---- 顶部会话下拉：与侧栏列表共用同一份状态（__browseSelectChat） ---- */
+  window.__browseAvatarColor = function (key) {
+    var p = ['#38BDF8', '#F59E0B', '#A78BFA', '#34D399', '#F472B6', '#60A5FA'];
+    var s = String(key || ''), h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return p[h % p.length];
+  };
+  window.__browseSyncChatSelect = function (tg, chat) {
+    var sel = document.getElementById('browseChatSelect');
+    if (!sel) return;
+    var want = String(tg) + '|' + String(chat);
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === want) { sel.selectedIndex = i; return; }
+    }
+  };
+  window.__browseSelectChatValue = function (sel) {
+    var v = String((sel && sel.value) || '');
+    var i = v.indexOf('|');
+    if (i < 0) return;
+    var tg = v.slice(0, i), chat = v.slice(i + 1);
+    var item = null;
+    document.querySelectorAll('.browse-side .chat-item').forEach(function (el) {
+      if (String(el.dataset.tg) === tg && String(el.dataset.chat) === chat) item = el;
+    });
+    if (item) { window.__browseSelectChat(item); return; }
+    /* 侧栏暂未渲染该会话（例如刚被隐藏）：直接切状态并刷新 */
+    var s = window.__BROWSE_STATE || (window.__BROWSE_STATE = {});
+    s.tg = tg; s.chat = chat;
+    var opt = sel.options[sel.selectedIndex];
+    var t = opt ? String(opt.textContent || '').replace(/^★\s*/, '') : '聊天';
+    var titleEl = document.getElementById('browseCurTitle');
+    if (titleEl) titleEl.textContent = t;
+    window.__browseRemember();
+    window.__browseReload();
+  };
+
+  /* ---- 浮动批量条：统计已勾选卡片数量与真实大小（data-size 为服务端格式化值） ---- */
+  window.__browseSizeBytes = function (raw) {
+    var m = String(raw || '').trim().match(/^([\d.]+)\s*(B|KB|MB|GB|TB)$/i);
+    if (!m) return 0;
+    var mult = { B: 1, KB: 1024, MB: 1048576, GB: 1073741824, TB: 1099511627776 };
+    return (parseFloat(m[1]) || 0) * (mult[m[2].toUpperCase()] || 0);
+  };
+  window.__browseFmtBytes = function (n) {
+    if (!(n > 0)) return '0 B';
+    var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? Math.round(n) : (n >= 100 ? n.toFixed(1) : n.toFixed(2))) + ' ' + u[i];
+  };
+  window.__browseUpdateBatchBar = function () {
+    var cards = document.querySelectorAll('#browse-rows .browse-card');
+    var n = 0, bytes = 0, withSize = 0, enabled = 0, allOn = true;
+    cards.forEach(function (card) {
+      var cb = card.querySelector('.browse-check');
+      if (!cb) return;
+      var on = !!cb.checked;
+      card.classList.toggle('selected', on);
+      if (!cb.disabled) { enabled++; if (!on) allOn = false; }
+      if (on) {
+        n++;
+        var b = window.__browseSizeBytes(card.dataset.size);
+        if (b > 0) { bytes += b; withSize++; }
+      }
+    });
+    var bar = document.getElementById('browseBatchBar');
+    if (bar) {
+      bar.style.display = n > 0 ? 'flex' : 'none';
+      var cEl = document.getElementById('browseBatchCount');
+      if (cEl) cEl.textContent = String(n);
+      var sEl = document.getElementById('browseBatchSize');
+      if (sEl) sEl.textContent = withSize ? (' · ' + window.__browseFmtBytes(bytes)) : '';
+      var verb = document.getElementById('browseBatchVerb');
+      if (verb) verb.textContent = (window.__BROWSE_STATE && window.__BROWSE_STATE.type === 'link') ? '批量解析下载' : '批量加入队列';
+    }
+    var selAll = document.getElementById('browseSelAll');
+    if (selAll) {
+      selAll.checked = enabled > 0 && allOn;
+      selAll.indeterminate = n > 0 && !(enabled > 0 && allOn);
+    }
+  };
+  window.__browseClearSelection = function () {
+    document.querySelectorAll('#browse-rows .browse-check:checked').forEach(function (cb) { cb.checked = false; });
+    window.__browseUpdateBatchBar();
+  };
+  document.addEventListener('change', function (evt) {
+    var el = evt.target;
+    if (el && el.matches && el.matches('.browse-check')) window.__browseUpdateBatchBar();
+  });
+  document.addEventListener('htmx:afterSwap', function () { window.__browseUpdateBatchBar(); });
+
   /* ---- 勾选 / 下载动作（fragment 重新插入后由内联 onclick 触发，无需重新绑定） ---- */
   window.__browseToggleHideArchived = function (cb) {
     var hide = !!(cb && cb.checked);
@@ -751,6 +1088,7 @@
       var c = card.querySelector('.browse-check:not([disabled])');
       if (c) c.checked = cb.checked;
     });
+    if (window.__browseUpdateBatchBar) window.__browseUpdateBatchBar();
   };
   window.__browseChecked = function () {
     var seenUid = {}, seenKey = {}, out = [];
@@ -783,7 +1121,10 @@
       return;
     }
     var cb = card.querySelector('.browse-check');
-    if (cb && !cb.disabled) cb.checked = !cb.checked;
+    if (cb && !cb.disabled) {
+      cb.checked = !cb.checked;
+      if (window.__browseUpdateBatchBar) window.__browseUpdateBatchBar();
+    }
   };
 
   /* ---- OpenList 直达（已归档卡片旁按钮）----
@@ -875,7 +1216,7 @@
       // 缩略图徽章 → 下载中
       var badge = card.querySelector('.t-badge');
       if (badge) {
-        badge.innerHTML = '<span class="badge accent">下载中</span>';
+        badge.innerHTML = '<span class="pill download"><span class="p-dot"></span>下载中</span>';
       }
       // 底部按钮 → 胶囊「已提交」态（与 OpenList 胶囊同构，不再用内联直角小块）
       var foot = card.querySelector('.t-foot');
@@ -885,7 +1226,18 @@
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
           '<use href="#ic-check"/></svg><span>已提交</span></button>';
       }
+      // 新卡片底栏（.vc-foot > .vc-primary）：主按钮原地变禁用「已提交」，不动右侧 ··· 菜单
+      var vcPrim = card.querySelector('.vc-primary');
+      if (vcPrim) {
+        vcPrim.innerHTML = '<button type="button" class="btn primary vc-btn-queue" disabled ' +
+          'title="已加入下载队列，进度见任务队列页">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+          '<use href="#ic-check"/></svg><span>已提交</span></button>';
+      }
+      var cb = card.querySelector('.browse-check');
+      if (cb) cb.checked = false;
     });
+    if (window.__browseUpdateBatchBar) window.__browseUpdateBatchBar();
   };
   window.__browseDownloadSelected = function () {
     /* 「链接」页的卡片没有 fileId：不能走 /browse/download，
@@ -935,14 +1287,23 @@
       if (!card) return;
       card.classList.add('done', 'is-downloaded');
       var badge = card.querySelector('.t-badge');
-      if (badge) badge.innerHTML = '<span class="badge accent">下载中</span>';
+      if (badge) badge.innerHTML = '<span class="pill download"><span class="p-dot"></span>下载中</span>';
       var foot = card.querySelector('.t-foot');
       if (foot) {
         foot.innerHTML = '<button type="button" class="cap-btn" disabled title="已加入下载队列，进度见任务队列页">' +
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
           '<use href="#ic-check"/></svg><span>已提交</span></button>';
       }
+      var vcPrim = card.querySelector('.vc-primary');
+      if (vcPrim) {
+        vcPrim.innerHTML = '<button type="button" class="btn primary vc-btn-queue" disabled title="已加入下载队列，进度见任务队列页">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+          '<use href="#ic-check"/></svg><span>已提交</span></button>';
+      }
+      var cb = card.querySelector('.browse-check');
+      if (cb) cb.checked = false;
     });
+    if (window.__browseUpdateBatchBar) window.__browseUpdateBatchBar();
   };
   /* 缩略图回填 —— 一条链接里有几个视频就铺几张（用户 m02245）。
      t.me 相册/图集的候选里每个视频都带 thumbnailUniqueId，后端 /browse/link-thumbs
@@ -1056,7 +1417,7 @@
         var ab = badge.querySelector('.lk-arch-badge');
         if (!ab) {
           ab = document.createElement('span');
-          ab.className = 'badge ok lk-arch-badge';
+          ab.className = 'pill ok lk-arch-badge';
           badge.insertBefore(ab, badge.firstChild);
         }
         ab.textContent = label;
@@ -1064,8 +1425,8 @@
       }
       var dl = card.querySelector('.cap-dl');
       if (dl) {
-        dl.outerHTML = '<button type="button" class="cap-btn" disabled title="链接里的视频已自动屏蔽，不会重复下载">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
+        dl.outerHTML = '<button type="button" class="btn vc-btn-deep vc-btn-done" disabled title="链接里的视频已自动屏蔽，不会重复下载">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
           '<use href="#ic-check"/></svg><span>' + label + '</span></button>';
       }
     });
@@ -1436,5 +1797,8 @@
       scheduleSafetyReset();
     }
   })();
+
+  /* 首屏同步一次批量条 / 全选状态（无勾选时保持隐藏） */
+  window.__browseUpdateBatchBar();
 </script>
 {% endblock %}

@@ -2169,6 +2169,10 @@ window.__csrfToken = csrfToken;
       try {
         es = new EventSource(getUrl());
       } catch (e) { return; }
+      es.onopen = function () {
+        retryDelay = 2000;
+        if (typeof wrapper.onopen === 'function') { try { wrapper.onopen(); } catch (_) {} }
+      };
       es.onmessage = function (e) {
         retryDelay = 2000; // 正常收到消息即重置退避
         try { onMessage(JSON.parse(e.data)); } catch (_) { onMessage(e.data); }
@@ -2184,6 +2188,8 @@ window.__csrfToken = csrfToken;
     }
     connect();
     var wrapper = {
+      onopen: null,
+      isOpen: function () { return !!(es && es.readyState === 1); },
       close: function () {
         closedByUser = true;
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -3944,6 +3950,7 @@ window.openlistCard = function openlistCard() {
         remote_missing: 0
       },
       failedJobs: [],
+      activeCategory: 'all',
       busy: false,
       // 可重试的失败数：永久性错误（本地文件已丢失等）不计入。
       // 用它驱动「一键重试」按钮的可用态，避免用户对着注定失败的任务反复点。
