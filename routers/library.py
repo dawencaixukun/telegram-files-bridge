@@ -367,14 +367,16 @@ async def library_cloud_detail(path: str = ""):
 
 def _cover_status_payload(rp: str, st: Dict[str, Any]) -> Dict[str, Any]:
     token = st.get("token") or ""
+    rev = int(st.get("rev") or 0)
     items = [{**it, "url": "/library/cloud/cover/candidate?token="
-              + _url_quote(token, safe="") + "&index=" + str(it["index"])}
+              + _url_quote(token, safe="") + "&index=" + str(it["index"])
+              + ("&v=" + str(rev) if rev else "")}
              for it in st.get("items") or []]
     return {"ok": True, "state": st.get("state") or "none", "token": token,
             "duration": st.get("duration") or 0,
             "batch": st.get("batch") or 0, "items": items,
             "expires_at": st.get("expires_at") or 0,
-            "error": st.get("error") or ""}
+            "rev": rev, "error": st.get("error") or ""}
 
 
 @router.post("/library/cloud/cover/candidates")
@@ -411,7 +413,8 @@ async def library_cloud_cover_status(path: str = ""):
     if _cloud_frame_source(rp) is None:
         return JSONResponse({"ok": False, "message": "文件不在云端归档范围内"},
                             status_code=404)
-    return JSONResponse(_cover_status_payload(rp, cover_job_status(rp)))
+    return JSONResponse(_cover_status_payload(rp, cover_job_status(rp)),
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/library/cloud/cover/candidate")

@@ -845,6 +845,9 @@ def cover_job_status(remote_path: str) -> Dict[str, Any]:
             "duration": float(meta.get("duration") or 0),
             "batch": int(meta.get("batch") or 0), "items": items,
             "expires_at": expires_at,
+            # 候选图版本号：同一视频重抽后 token/index 不变，必须靠它换 URL，
+            # 否则浏览器会继续显示上一批的缓存图（max-age=1800）。
+            "rev": int(float(meta.get("created") or 0) * 1000),
             "error": meta.get("error") or ""}
 
 
