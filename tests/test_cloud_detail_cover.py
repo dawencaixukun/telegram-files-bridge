@@ -4,6 +4,7 @@ import asyncio
 import os
 import pathlib
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -101,6 +102,60 @@ class CoverCandidateFlowTest(unittest.TestCase):
         asyncio.run(run())
         res = tf.start_cloud_cover_job("/onedrive/a.zip", "a.zip")
         self.assertEqual(res["state"], "failed")
+
+    def test_expired_unpicked_deleted_picked_kept(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                with mock.patch.object(tf.paths, "cache",
+                                       lambda name="": os.path.join(td, name)):
+                    for name, picked in (("old.mp4", False), ("keep.mp4", True)):
+                        path = "/onedrive/yello/" + name
+                        d = tf._cover_dir(path)
+                        os.makedirs(d)
+                        with open(os.path.join(d, "frame-0.jpg"), "wb") as fh:
+                            fh.write(b"x")
+                        tf._save_cover_meta(path, {
+                            "path": path, "state": "done", "batch": 0,
+                            "duration": 60.0, "picked": picked,
+                            "items": [{"index": 0, "seek": 5.0,
+                                       "blank": False, "file": "frame-0.jpg"}],
+                            "created": time.time() - 3700})
+                    self.assertEqual(
+                        tf.cover_job_status("/onedrive/yello/old.mp4")["state"],
+                        "expired")
+                    self.assertFalse(os.path.exists(
+                        tf._cover_dir("/onedrive/yello/old.mp4")))
+                    st = tf.cover_job_status("/onedrive/yello/keep.mp4")
+                    self.assertEqual(st["state"], "done")
+                    self.assertEqual(st["expires_at"], 0.0)
+        asyncio.run(run())
+
+    def test_direct_fail_falls_back_to_download_temp(self):
+        frames = [{"seek": 5.0, "data": b"jpeg-x", "blank": False}]
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                tmp = os.path.join(td, "dl.mp4")
+                with open(tmp, "wb") as fh:
+                    fh.write(b"video")
+                extract = mock.AsyncMock(side_effect=[[], frames])
+                with mock.patch.object(tf.paths, "cache",
+                                       lambda name="": os.path.join(td, name)), \
+                     mock.patch.object(tf, "_cloud_direct_url",
+                                       new=mock.AsyncMock(return_value="https://x/v.mp4")), \
+                     mock.patch.object(tf, "probe_duration",
+                                       new=mock.AsyncMock(side_effect=[0.0, 120.0])), \
+                     mock.patch.object(tf, "extract_candidate_frames", new=extract), \
+                     mock.patch.object(tf, "_download_temp",
+                                       new=mock.AsyncMock(return_value=tmp)):
+                    path = "/onedrive/yello/frag.mp4"
+                    tf.start_cloud_cover_job(path, "frag.mp4")
+                    await tf._cover_tasks[path]
+                    st = tf.cover_job_status(path)
+                    self.assertEqual(st["state"], "done")
+                    self.assertEqual(st["duration"], 120.0)
+                    self.assertGreater(st["expires_at"], time.time())
+                    self.assertFalse(os.path.exists(tmp))  # 临时文件已删
+        asyncio.run(run())
 
 
 class DetailUiWiringTest(unittest.TestCase):

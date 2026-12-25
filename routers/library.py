@@ -344,6 +344,7 @@ def _cover_status_payload(rp: str, st: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "state": st.get("state") or "none", "token": token,
             "duration": st.get("duration") or 0,
             "batch": st.get("batch") or 0, "items": items,
+            "expires_at": st.get("expires_at") or 0,
             "error": st.get("error") or ""}
 
 

@@ -199,6 +199,13 @@ async def _startup():
     # 预热完「已下载好的视频」缩略图就能直接走网盘原生 thumb。
     asyncio.create_task(_prewarm_cloud_thumbs())
 
+    # 封面候选过期清理：抽好 1 小时没选封面删候选图（已选的不删）
+    try:
+        from services.thumb_frame_service import cover_cleanup_loop
+        asyncio.create_task(cover_cleanup_loop())
+    except Exception as _cce:  # noqa: BLE001
+        log.warning("封面候选清理启动失败: %s", _cce)
+
     # 种子下载轮询：每 3s 刷进度，完成即入队归档，到期/磁盘告急清本地。
     # 引擎（rqbit）不可达时循环内部自己跳过，不影响其它后台任务。
     try:
