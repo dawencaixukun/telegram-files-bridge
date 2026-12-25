@@ -5,10 +5,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class CloudCardPathTest(unittest.TestCase):
-    def test_path_line_shows_dir_not_filename(self):
+    def test_card_has_no_path_line(self):
+        # 卡片不显示 onedrive/yello/ 路径行，完整路径在详情弹窗里
         tpl = (ROOT / "templates/partials/_cloud_cards.html").read_text(encoding="utf-8")
-        self.assertIn('class="cloud-path" title="{{ f.cloud_path }}">{{ f.cloud_dir', tpl)
-        self.assertNotIn('class="cloud-path" title="{{ f.cloud_path }}">{{ f.cloud_path }}', tpl)
+        self.assertNotIn('class="cloud-path"', tpl)
 
     def test_rows_carry_cloud_dir(self):
         src = (ROOT / "services/archive_service.py").read_text(encoding="utf-8")

@@ -219,8 +219,6 @@ window.cloudLibrary = function cloudLibrary() {
                         mc.querySelectorAll('[data-cloud-path]').forEach(function(el) {
                           el.setAttribute('data-cloud-path', newCloudPath);
                         });
-                        var pathEl = mc.querySelector('.cloud-path');
-                        if (pathEl) { pathEl.textContent = pollDst || '/'; pathEl.setAttribute('title', newCloudPath); }
                         var olLink = mc.querySelector('a[data-openlist-url]');
                         if (olLink && window.__cloudOpenListUrl) {
                           var nUrl = window.__cloudOpenListUrl(newCloudPath, '');
@@ -634,18 +632,6 @@ window.cloudLibrary = function cloudLibrary() {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-5);
   padding: 0;
-}
-/* 云端路径：等宽小字，超长省略 */
-.cloud-card .cloud-path {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;          /* 长路径保住文件名一端（右侧）可见 */
-  text-align: left;
-  margin-bottom: var(--space-2);
 }
 /* 云端失效卡片整卡降饱和提示 */
 .cloud-card.is-missing .t-img { opacity: 0.55; }
