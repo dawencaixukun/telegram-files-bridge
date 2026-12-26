@@ -22,7 +22,8 @@ import base64
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import parse_qsl, quote
 
 import httpx
 
@@ -101,6 +102,41 @@ def magnet_info_hash(magnet: str) -> str:
         except Exception:  # noqa: BLE001
             return ""
     return ""
+
+
+def magnet_trackers(magnet: str) -> List[str]:
+    """取出磁力里已有的 tr= 参数（已 URL 解码，去重）。"""
+    q = str(magnet or "").strip()
+    idx = q.find("?")
+    if not _MAGNET_RE.match(q) or idx < 0:
+        return []
+    out: List[str] = []
+    for k, v in parse_qsl(q[idx + 1:], keep_blank_values=False):
+        v = v.strip()
+        if k.lower() == "tr" and v and v not in out:
+            out.append(v)
+    return out
+
+
+def magnet_add_trackers(magnet: str, trackers: Sequence[str]) -> str:
+    """把配置的 Tracker 补进磁力：已有 tr= 保留在前，缺的按顺序追加。
+
+    rqbit 只在入队时读取 magnet 的 tr=，之后没有追加接口，所以必须在
+    交给 rqbit 之前拼好。已有 Tracker 大小写不敏感去重，不覆盖用户自带。
+    """
+    q = str(magnet or "").strip()
+    seen = {t.lower() for t in magnet_trackers(q)}
+    extra: List[str] = []
+    for t in trackers or []:
+        u = str(t or "").strip()
+        if not u or u.lower() in seen:
+            continue
+        seen.add(u.lower())
+        extra.append(u)
+    if not extra:
+        return q
+    sep = "&" if ("?" in q and not q.endswith(("?", "&"))) else ""
+    return q + sep + "&".join("tr=" + quote(t, safe="") for t in extra)
 
 
 def _client(timeout: float = _TIMEOUT_SHORT) -> httpx.AsyncClient:

@@ -23,8 +23,10 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import paths
+from core.bencode import BencodeError, torrent_add_trackers
 from core.rqbit_client import (
     RqbitError,
+    magnet_add_trackers,
     magnet_info_hash,
     magnet_valid,
     rqbit_action,
@@ -50,11 +52,40 @@ _BT_TASKS: Dict[str, Dict[str, Any]] = {}
 _BT_LOADED = False
 _BT_CONFIG: Dict[str, Any] = {}
 
+# 公共 Tracker（取自 ngosang/trackerslist 的 trackers_best，2026-12 实测列表）。
+# 磁力不带 tr= 时 rqbit 只能靠 DHT 找 peer，在 VPS 上经常很慢甚至找不到；
+# 入队前由本模块把这里的 Tracker 合并进磁力 / .torrent。可在设置页增删，清空则只用 DHT。
+_BT_DEFAULT_TRACKERS = [
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://open.tracker.cl:1337/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://tracker.theoks.net:6969/announce",
+    "udp://tracker-udp.gbitt.info:80/announce",
+    "udp://tracker.corpscorp.online:80/announce",
+    "udp://tracker.startwork.cv:1337/announce",
+    "udp://tracker.bittor.pw:1337/announce",
+    "udp://tracker2.dler.org:80/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "udp://explodie.org:6969/announce",
+    "http://tracker.dler.com:6969/announce",
+    "udp://retracker01-msk-virt.corbina.net:80/announce",
+    "udp://tracker.t-rb.org:6969/announce",
+    "udp://tracker.ixuexi.click:6969/announce",
+    "udp://tracker.edkj.club:6969/announce",
+]
+_BT_TRACKER_MAX = 50
+_BT_TRACKER_RE = re.compile(r"^(udp|https?)://[^\s/]+", re.I)
+
 _BT_DEFAULT_CONFIG: Dict[str, Any] = {
     "autoArchive": True,
     "keepHours": 12,
     "maxActive": 3,
     "maxQueue": 50,
+    "trackers": list(_BT_DEFAULT_TRACKERS),
 }
 
 _STATE_ACTIVE = ("queued", "downloading", "paused")
@@ -71,6 +102,36 @@ def _bt_int(val: Any, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
+def _bt_trackers_clean(raw: Any) -> List[str]:
+    """Tracker 列表归一：缺省用内置公共列表；显式 [] 表示只用 DHT。
+
+    支持数组或换行/逗号/空格分隔的字符串；只接受 udp/http/https，
+    去重、限量，避免把 wss 之类 rqbit 不支持的地址塞进去。
+    """
+    if raw is None:
+        return list(_BT_DEFAULT_TRACKERS)
+    if isinstance(raw, str):
+        items = re.split(r"[\s,]+", raw)
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        return list(_BT_DEFAULT_TRACKERS)
+    out: List[str] = []
+    seen = set()
+    for it in items:
+        u = str(it or "").strip()
+        if not u or not _BT_TRACKER_RE.match(u):
+            continue
+        key = u.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(u)
+        if len(out) >= _BT_TRACKER_MAX:
+            break
+    return out
+
+
 def _bt_config_clean(raw: Any) -> Dict[str, Any]:
     src = raw if isinstance(raw, dict) else {}
     return {
@@ -78,6 +139,7 @@ def _bt_config_clean(raw: Any) -> Dict[str, Any]:
         "keepHours": _bt_int(src.get("keepHours", 12), 12, 1, 720),
         "maxActive": _bt_int(src.get("maxActive", 3), 3, 1, 10),
         "maxQueue": _bt_int(src.get("maxQueue", 50), 50, 1, 200),
+        "trackers": _bt_trackers_clean(src.get("trackers")),
     }
 
 
@@ -220,14 +282,22 @@ async def submit_bt(payload: Any, remote_dir: str = "") -> Tuple[Dict[str, Any],
     if not rqbit_available():
         raise RqbitError("BT 引擎未配置（缺少 rqbit 凭据）")
 
+    trackers = list(cfg.get("trackers") or [])
     if isinstance(payload, str):
         if not magnet_valid(payload):
             raise RqbitError("磁力链接不合法：必须含 xt=urn:btih: 与 40/32 位 info_hash")
         ih = magnet_info_hash(payload)
         source = "magnet"
+        # rqbit 只在入队时读 magnet 的 tr=，入队后无法追加：先补 Tracker 再交出去
+        send_payload: Any = magnet_add_trackers(payload, trackers)
     elif isinstance(payload, (bytes, bytearray)):
         ih = ""
         source = "torrent"
+        # 同理，.torrent 要在入队前写进 announce / announce-list（info 原样保留）
+        try:
+            send_payload = torrent_add_trackers(bytes(payload), trackers)
+        except BencodeError as e:
+            raise RqbitError(f".torrent 解析失败：{e}") from e
     else:
         raise RqbitError("不支持的种子入参")
 
@@ -239,7 +309,7 @@ async def submit_bt(payload: Any, remote_dir: str = "") -> Tuple[Dict[str, Any],
         raise RqbitError("BT 队列已满，请先清理任务")
 
     os.makedirs(DOWNLOADS_DIR, exist_ok=True)
-    res = await rqbit_add(payload, list_only=False, output_folder=DOWNLOADS_DIR)
+    res = await rqbit_add(send_payload, list_only=False, output_folder=DOWNLOADS_DIR)
     details = res.get("details") if isinstance(res, dict) else None
     details = details if isinstance(details, dict) else {}
     info_hash = str(details.get("info_hash") or ih or "").lower()
@@ -255,6 +325,7 @@ async def submit_bt(payload: Any, remote_dir: str = "") -> Tuple[Dict[str, Any],
     files = _bt_files_from_details(details, out_folder)
     total = sum(int(f.get("size") or 0) for f in files)
     task = _bt_new_task(info_hash, name, total, files, out_folder, source, str(remote_dir or ""))
+    task["trackers"] = list(trackers)
     try:
         task["rid"] = int(res.get("id"))
     except (TypeError, ValueError):

@@ -762,6 +762,17 @@
                 <span class="set-mini">个任务</span>
               </div>
             </div>
+            <div class="set-row" style="align-items:flex-start;">
+              <div class="sr-info">
+                <div class="sr-label">Tracker 列表</div>
+                <div class="sr-desc">提交磁力 / .torrent 时自动补进种子；每行一条，清空则只用 DHT</div>
+              </div>
+              <div class="sr-control grow" style="align-items:stretch;">
+                <textarea class="textarea" rows="5" x-model="trackersText" @change="save()"
+                  placeholder="udp://tracker.opentrackr.org:1337/announce"
+                  style="width:100%;min-height:96px;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;"></textarea>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1550,14 +1561,18 @@
   /* 种子下载（BT）：独立的 Alpine 组件，卡内自行读写 /api/bt/config */
   function btSettingsCard() {
     return {
-      cfg: { autoArchive: true, keepHours: 12, maxActive: 3, maxQueue: 50 },
+      cfg: { autoArchive: true, keepHours: 12, maxActive: 3, maxQueue: 50, trackers: [] },
+      trackersText: '',
       alive: false,
       load: function () {
         var self = this;
         fetch('/api/bt/status', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            if (d && d.config) self.cfg = d.config;
+            if (d && d.config) {
+              self.cfg = d.config;
+              self.trackersText = (d.config.trackers || []).join('\n');
+            }
             self.alive = !!(d && d.alive);
             return null;
           })
@@ -1573,11 +1588,13 @@
             autoArchive: !!this.cfg.autoArchive,
             keepHours: n(this.cfg.keepHours, 12),
             maxActive: n(this.cfg.maxActive, 3),
-            maxQueue: n(this.cfg.maxQueue, 50)
+            maxQueue: n(this.cfg.maxQueue, 50),
+            trackers: this.trackersText.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean)
           })
         }).then(function (r) { return r.json(); }).then(function (d) {
           if (d && d.ok) {
             self.cfg = d.config;
+            self.trackersText = (d.config.trackers || []).join('\n');
             window.__toast('种子下载设置已保存', 'success');
           } else {
             window.__toast('保存失败', 'error', (d && d.message) || '后端返回错误');

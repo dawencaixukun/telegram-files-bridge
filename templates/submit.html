@@ -400,7 +400,7 @@
       </div>
       <textarea class="textarea sl-src-input" id="btMagnets" name="magnets" x-ref="btText" @input="parseBt()"
         placeholder="magnet:?xt=urn:btih:...&#10;一行一条，可一次提交多个"></textarea>
-      <div class="sc-note">种子内含多文件时按原目录结构归档；本地保留 12 小时做种，到期自动清理。</div>
+      <div class="sc-note">没带 tr 的磁力会自动补上「设置 → 种子下载」里的公共 Tracker；多文件按原目录结构归档，本地保留 12 小时做种。</div>
       <div class="sc-badlist" x-show="btBad > 0">
         <div class="fmt-row bad">
           <svg class="t-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
