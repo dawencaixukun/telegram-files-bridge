@@ -765,12 +765,21 @@
             <div class="set-row" style="align-items:flex-start;">
               <div class="sr-info">
                 <div class="sr-label">Tracker 列表</div>
-                <div class="sr-desc">提交磁力 / .torrent 时自动补进种子；每行一条，清空则只用 DHT</div>
+                <div class="sr-desc">提交磁力 / .torrent 时自动补进种子；每行一条（最多 50 条），清空则只用 DHT；也可粘贴列表链接导入</div>
               </div>
-              <div class="sr-control grow" style="align-items:stretch;">
+              <div class="sr-control grow" style="align-items:stretch;flex-direction:column;">
                 <textarea class="textarea" rows="5" x-model="trackersText" @change="save()"
                   placeholder="udp://tracker.opentrackr.org:1337/announce"
                   style="width:100%;min-height:96px;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;"></textarea>
+                <div style="display:flex;gap:8px;width:100%;align-items:center;">
+                  <input class="input" type="url" x-model="trackerUrl" @keydown.enter.prevent="importTrackers()"
+                    placeholder="Tracker 列表链接，如 https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt"
+                    style="flex:1 1 auto;min-width:0;font-size:12px;">
+                  <button type="button" class="btn sm" @click="importTrackers()" :disabled="importing">
+                    <span x-show="importing" class="spinner"></span>
+                    <span x-text="importing ? '导入中…' : '从链接导入'"></span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1563,6 +1572,8 @@
     return {
       cfg: { autoArchive: true, keepHours: 12, maxActive: 3, maxQueue: 50, trackers: [] },
       trackersText: '',
+      trackerUrl: '',
+      importing: false,
       alive: false,
       load: function () {
         var self = this;
@@ -1578,10 +1589,10 @@
           })
           .catch(function () { return null; });
       },
-      save: function () {
+      save: function (silent) {
         var self = this;
         var n = function (v, dflt) { var x = Number(v); return isFinite(x) ? x : dflt; };
-        fetch('/api/bt/config', {
+        return fetch('/api/bt/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
           body: JSON.stringify({
@@ -1595,13 +1606,58 @@
           if (d && d.ok) {
             self.cfg = d.config;
             self.trackersText = (d.config.trackers || []).join('\n');
-            window.__toast('种子下载设置已保存', 'success');
+            if (!silent) window.__toast('种子下载设置已保存', 'success');
           } else {
             window.__toast('保存失败', 'error', (d && d.message) || '后端返回错误');
           }
-          return null;
+          return d;
         }).catch(function (e) {
           window.__toast('保存失败', 'error', '网络错误：' + e);
+          return null;
+        });
+      },
+      /* 从链接导入 Tracker：服务端拉取解析 → 与当前列表去重合并 → 自动保存 */
+      importTrackers: function () {
+        var self = this;
+        var url = (this.trackerUrl || '').trim();
+        if (!url) { window.__toast('请填写 Tracker 列表链接', 'error'); return; }
+        if (this.importing) return;
+        this.importing = true;
+        fetch('/api/bt/trackers/fetch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify({ url: url })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          self.importing = false;
+          if (!d || !d.ok) {
+            window.__toast('导入失败', 'error', (d && d.message) || '后端返回错误');
+            return null;
+          }
+          var cur = (self.trackersText || '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+          var seen = {};
+          cur.forEach(function (s) { seen[s.toLowerCase()] = true; });
+          var added = 0;
+          (d.trackers || []).forEach(function (t) {
+            var k = String(t || '').trim();
+            if (!k || seen[k.toLowerCase()]) return;
+            seen[k.toLowerCase()] = true;
+            cur.push(k);
+            added++;
+          });
+          self.trackersText = cur.join('\n');
+          if (!added) {
+            window.__toast('没有新增 Tracker', 'info', '链接里的 ' + (d.count || 0) + ' 条都已在列表中');
+            return null;
+          }
+          return self.save(true).then(function (saved) {
+            if (saved && saved.ok) {
+              window.__toast('已导入 ' + added + ' 条 Tracker', 'success', '链接共 ' + (d.count || 0) + ' 条，已自动保存');
+            }
+            return null;
+          });
+        }).catch(function (e) {
+          self.importing = false;
+          window.__toast('导入失败', 'error', '网络错误：' + e);
           return null;
         });
       }

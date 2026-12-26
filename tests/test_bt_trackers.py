@@ -4,6 +4,7 @@
 背景：rqbit v9.1.0 的 HTTP API 只在入队时读 Tracker，入队后没有追加接口；
 不带 tr 的磁力只能靠 DHT，在 VPS 上经常长时间找不到 peer。
 """
+import asyncio
 import hashlib
 import unittest
 
@@ -14,8 +15,13 @@ from core.bencode import (
     torrent_add_trackers,
     torrent_info_hash,
 )
-from core.rqbit_client import magnet_add_trackers, magnet_trackers
-from services.bt_service import _bt_config_clean, _bt_trackers_clean
+from core.rqbit_client import RqbitError, magnet_add_trackers, magnet_trackers
+from services.bt_service import (
+    _bt_config_clean,
+    _bt_trackers_clean,
+    fetch_trackers_from_url,
+    parse_trackers_text,
+)
 
 TR_A = "udp://tracker.opentrackr.org:1337/announce"
 TR_B = "udp://open.stealth.si:80/announce"
@@ -116,6 +122,35 @@ class TrackerConfigTest(unittest.TestCase):
     def test_string_input(self):
         got = _bt_trackers_clean(TR_A + "\n" + TR_B + ", " + TR_C)
         self.assertEqual(got, [TR_A, TR_B, TR_C])
+
+
+class TrackerImportTest(unittest.TestCase):
+    def test_parse_plain_text_list(self):
+        text = "\n".join([
+            TR_A,
+            "",
+            TR_B,
+            "wss://tracker.webtorrent.dev/",
+            "ftp://bad.example/announce",
+            TR_A,
+        ])
+        self.assertEqual(parse_trackers_text(text), [TR_A, TR_B])
+
+    def test_parse_html_and_markdown_links(self):
+        text = ('<p>best trackers</p><a href="udp://tracker.opentrackr.org:1337/announce">x</a>\n'
+                '- `udp://open.stealth.si:80/announce`\n'
+                'http://tracker.dler.com:6969/announce.')
+        self.assertEqual(parse_trackers_text(text),
+                         [TR_A, TR_B, "http://tracker.dler.com:6969/announce"])
+
+    def test_parse_empty_or_no_tracker(self):
+        self.assertEqual(parse_trackers_text(""), [])
+        self.assertEqual(parse_trackers_text("<html>no links here</html>"), [])
+
+    def test_fetch_rejects_non_http_scheme(self):
+        for bad in ("", "file:///etc/passwd", "ftp://x/y", "javascript:alert(1)"):
+            with self.assertRaises(RqbitError):
+                asyncio.run(fetch_trackers_from_url(bad))
 
 
 if __name__ == "__main__":
