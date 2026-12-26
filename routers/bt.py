@@ -19,6 +19,7 @@ from services.bt_service import (
     bt_engine_status,
     cancel_bt_task,
     delete_bt_task,
+    fetch_trackers_from_url,
     get_bt_tasks,
     retry_bt_task,
     submit_bt,
@@ -164,3 +165,21 @@ async def bt_config_set(request: Request):
     body = await _bt_body(request)
     cfg = body.get("config") if isinstance(body.get("config"), dict) else body
     return JSONResponse({"ok": True, "config": bt_config_save(cfg)})
+
+
+@router.post("/api/bt/trackers/fetch")
+async def bt_trackers_fetch(request: Request):
+    """按链接导入 Tracker 列表：服务端拉取并解析，返回可用 Tracker 给设置页合并。"""
+    body = await _bt_body(request)
+    url = str(body.get("url") or "").strip()
+    if not url:
+        return _bt_err("请填写 Tracker 列表链接")
+    if len(url) > 2048:
+        return _bt_err("链接过长")
+    try:
+        items = await fetch_trackers_from_url(url)
+    except Exception as e:  # noqa: BLE001
+        return _bt_err(str(e))
+    if not items:
+        return _bt_err("该链接里没有可用的 Tracker（支持 udp / http / https）")
+    return JSONResponse({"ok": True, "trackers": items, "count": len(items)})

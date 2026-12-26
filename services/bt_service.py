@@ -22,6 +22,8 @@ import secrets
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
+
 from core import paths
 from core.bencode import BencodeError, torrent_add_trackers
 from core.rqbit_client import (
@@ -130,6 +132,33 @@ def _bt_trackers_clean(raw: Any) -> List[str]:
         if len(out) >= _BT_TRACKER_MAX:
             break
     return out
+
+
+def parse_trackers_text(text: Any) -> List[str]:
+    """从文本 / HTML / Markdown 里抽出 Tracker 链接（udp/http/https），去重限量。
+
+    兼容 ngosang/trackerslist 这类每行一条的纯文本，也兼容网页里散落的链接；
+    其余内容一律忽略，不会把页面文字当成 Tracker。
+    """
+    raw = str(text or "")
+    found = [m.rstrip(".,;") for m in
+             re.findall(r"(?:udp|https?)://[^\s<>\"'`,)\]]+", raw, re.I)]
+    return _bt_trackers_clean(found)
+
+
+async def fetch_trackers_from_url(url: str) -> List[str]:
+    """服务端拉取 Tracker 列表链接（避免浏览器 CORS），返回可用的 Tracker。"""
+    u = str(url or "").strip()
+    if not re.match(r"^https?://[^\s/]+", u, re.I):
+        raise RqbitError("链接必须以 http:// 或 https:// 开头")
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+            r = await c.get(u, headers={"User-Agent": "tg-files-bridge/tracker-import"})
+    except httpx.HTTPError as e:
+        raise RqbitError(f"拉取 Tracker 列表失败：{e}") from e
+    if r.status_code != 200:
+        raise RqbitError(f"拉取 Tracker 列表失败（HTTP {r.status_code}）")
+    return parse_trackers_text(r.text[:200000])
 
 
 def _bt_config_clean(raw: Any) -> Dict[str, Any]:
