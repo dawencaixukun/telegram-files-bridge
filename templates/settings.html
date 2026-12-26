@@ -1468,7 +1468,7 @@
   /* Telegram 后端卡：状态/单活切换/api 凭据/回填 */
   function backendCard() {
     return {
-      backend: 'tdlib', healthy: false, healthMessage: '', switching: false,
+      backend: 'kurigram', healthy: false, healthMessage: '', switching: false,
       apiId: '', apiHash: '', backfillInfo: null, shaInfo: null,
       get statusText() {
         if (this.switching) return '切换中…';
@@ -1488,7 +1488,7 @@
           .then(function (r) { return r.json(); })
           .then(function (d) {
             if (!d) return;
-            self.backend = d.backend || 'tdlib';
+            self.backend = d.backend || 'kurigram';
             self.healthy = !!d.healthy;
             self.healthMessage = d.healthMessage || '';
             self.switching = !!d.switching;

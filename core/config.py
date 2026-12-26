@@ -21,10 +21,10 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 
 TG_API_URL = os.environ.get("TG_API_URL", "http://127.0.0.1:8123/api").rstrip("/")
-# 多后端选择（单活）：tdlib=现有 Java telegram-files 后端；kurigram=内嵌
-# Python MTProto 后端（实现中，未就绪时启动明确报错，不静默回退）。
+# 多后端选择（单活）：kurigram=内嵌 Python MTProto 后端（默认/推荐）；
+# tdlib=外部 Java telegram-files 后端（可选，兼容保留）。
 # 所有账号共享这一个选定后端，不按账号绑后端。见 docs/plan-multi-backend-kurigram-tdlib.md
-TG_BACKEND = os.environ.get("TG_BACKEND", "tdlib").strip().lower() or "tdlib"
+TG_BACKEND = os.environ.get("TG_BACKEND", "kurigram").strip().lower() or "kurigram"
 BRIDGE_PORT = int(os.environ.get("BRIDGE_PORT", "8000"))
 BRIDGE_HOST = os.environ.get("BRIDGE_HOST", "127.0.0.1")
 SECURE_COOKIE = os.environ.get("BRIDGE_SECURE_COOKIE", "") == "1"
