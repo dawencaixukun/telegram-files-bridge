@@ -103,7 +103,7 @@ Telegram 接入层有两个后端，**全局单选、单活运行**——同一�
 
 ## 界面预览
 
-> 截图取自真实运行实例，文件名与缩略图已做模糊处理。
+> 截图取自真实运行实例；文件名、路径、聊天名与缩略图均已自动打码处理。
 
 <table>
   <tr>
@@ -139,7 +139,7 @@ Telegram 接入层有两个后端，**全局单选、单活运行**——同一�
     <td align="center" width="50%">
       <a href="readme-assets/display/06-settings.png"><img src="readme-assets/display/06-settings.png" width="360" alt="设置"></a>
       <br><strong>设置</strong>
-      <br><sub>归档模板、OpenList 与通知</sub>
+      <br><sub>下载并发、rqbit 种子策略与自动归档</sub>
     </td>
   </tr>
 </table>
