@@ -68,9 +68,9 @@
 
 ## 双后端：Kurigram / TDLib
 
-Telegram 接入层有两个后端，**全局单选、单活运行**——同一时间只跑选中的那个，切换时自动关闭另一个，绝不后台双跑。所有账号共用同一个后端，不按账号绑定。设置页顶部「Telegram 后端」卡可查看当前后端、健康状态与索引进度，并一键「切到 TDLib / 切到 Kurigram」；选择会落盘，重启不丢。初始默认值可用环境变量 `TG_BACKEND=kurigram|tdlib` 指定。
+Telegram 接入层有两个后端，**默认 `kurigram`（推荐），`tdlib` 作为可选兼容后端保留**；**全局单选、单活运行**——同一时间只跑选中的那个，切换时自动关闭另一个，绝不后台双跑。所有账号共用同一个后端，不按账号绑定。设置页顶部「Telegram 后端」卡可查看当前后端、健康状态与索引进度，并一键「切到 TDLib / 切到 Kurigram」；选择会落盘，重启不丢。初始默认值可用环境变量 `TG_BACKEND=kurigram|tdlib` 覆盖，设置页落盘选择优先于环境变量。
 
-| | Kurigram（推荐小内存机器） | TDLib |
+| | Kurigram（默认 / 推荐） | TDLib（可选） |
 |---|---|---|
 | 形态 | 内嵌 Python（Pyrogram 系），随主程序跑 | 独立 Java 容器 `tg-files-api`（默认 `127.0.0.1:8123`） |
 | 内存 | tgb 本体约 80MB（下载时峰值约 220MB） | Java 容器约 650MB，2GB 机器上很吃紧 |
@@ -148,9 +148,7 @@ Telegram 接入层有两个后端，**全局单选、单活运行**——同一�
 
 ## 快速开始
 
-**准备**：Python 3.10+、可直连 Telegram 的网络、OpenList（默认 `127.0.0.1:5244`）、[my.telegram.org](https://my.telegram.org) 申请的 API ID / Hash。后端二选一：用 Kurigram 无需额外服务（依赖已在 `requirements.txt`）；用 TDLib 需另行运行 `tg-files-api` 容器（默认 `127.0.0.1:8123`）。
-
-> 双后端、缓存白名单、暂停/继续、哈希查重、上传收藏等新功能目前在 **`test` 分支**，尚未合并 `main`；想用新功能请 checkout `test`。
+**准备**：Python 3.10+、可直连 Telegram 的网络、OpenList（默认 `127.0.0.1:5244`）、[my.telegram.org](https://my.telegram.org) 申请的 API ID / Hash。后端二选一：默认用 Kurigram，无需额外服务（依赖已在 `requirements.txt`）；只有显式选择 TDLib 时才需另行运行 `tg-files-api` 容器（默认 `127.0.0.1:8123`）。
 
 ```bash
 git clone https://github.com/dawencaixukun/telegram-files-bridge.git
@@ -160,7 +158,7 @@ python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activa
 pip install -r requirements.txt
 
 export TG_DATA_DIR=/root/tg-files/app-data
-export TG_BACKEND=kurigram            # 或 tdlib（默认 tdlib，设置页切换后以落盘选择为准）
+export TG_BACKEND=kurigram            # 默认 kurigram；可选 tdlib，设置页切换后以落盘选择为准
 export TELEGRAM_API_ID=<你的 api_id>   # Kurigram 用；也可启动后在设置页后端卡填写
 export TELEGRAM_API_HASH=<你的 api_hash>
 export TG_API_URL=http://127.0.0.1:8123/api   # 仅 TDLib 后端需要
