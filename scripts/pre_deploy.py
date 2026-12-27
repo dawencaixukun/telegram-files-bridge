@@ -246,7 +246,10 @@ def main():
     total_dur = time.time() - start_all
     print(f"\n{'#'*75}")
     print(f"  [SUCCESS] Pre-deploy 自动化质量与安全流水线 100% 成功通过！(总耗时: {total_dur:.2f}s)")
-    print(f"{'#'*75}\n")
+    print(f"{'#'*75}")
+    # 发布流程（docs/release-process.md）：先 vps1 部署验证，通过后才 push 到 GitHub
+    print("  [NEXT] 已通过本地检查，下一步 vps1 部署验证（pytest 0 failed/9 skipped、服务启动与软链自愈、UI 冒烟），")
+    print("         通过后才 push 到 GitHub；未通过先回滚 vps1。详见 docs/release-process.md\n")
     sys.exit(0)
 
 
