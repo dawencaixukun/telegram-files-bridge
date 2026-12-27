@@ -75,17 +75,38 @@ if __name__ == "__main__":
     unittest.main()
 
 class WarmTemplatesTest(unittest.TestCase):
+    # 这条用例要真的走到「缓存里已经有别的模板、目标模板还没编译」的路径，
+    # 不能靠用例执行顺序碰运气（unittest 按类名排序，pytest 按文件顺序）。
+    FILLER = "partials/_cloud_groups.html"
+
     def test_warm_templates_fills_cache_and_tolerates_missing(self):
         from core.templates import warm_templates, templates
         names = ["library_cloud.html", "partials/_cloud_cards.html", "no_such_template.html"]
-        # 先清掉云端模板缓存再暖一遍，确认 warm_templates 真的编译并进缓存
-        for k in [k for k in list(templates.env.cache.keys()) if k[1] in names[:2]]:
-            templates.env.cache.pop(k, None)
-        n = warm_templates(names)
-        self.assertEqual(n, 2)   # 前两个成功，缺的那个被容忍
-        cached = {k[1] for k in templates.env.cache.keys()}
-        self.assertIn("library_cloud.html", cached)
-        self.assertIn("partials/_cloud_cards.html", cached)
+
+        # 先把目标模板从缓存里踢掉——LRUCache 只有 __delitem__/clear，没有 pop
+        def _evict(targets):
+            for k in [k for k in list(templates.env.cache.keys()) if k[1] in targets]:
+                del templates.env.cache[k]
+
+        try:
+            # 1) 先塞一个别的模板进缓存，确保后续预热是在「缓存非空」的前提下发生
+            #    （warm_templates 的 190ms 冷编译路径正是在这个状态下被测到的）
+            templates.env.get_template(self.FILLER)
+            _evict(names[:2])
+            self.assertTrue(list(templates.env.cache.keys()),
+                            "预热前缓存不该是空的，否则覆盖不到「非空再预热」")
+            self.assertNotIn(self.FILLER, names[:2])
+
+            # 2) 缓存已有内容、目标又确实不在 → warm_templates 必须真的重新编译并写回
+            n = warm_templates(names)
+            self.assertEqual(n, 2)   # 前两个成功，缺的那个被容忍
+            cached = {k[1] for k in templates.env.cache.keys()}
+            self.assertIn("library_cloud.html", cached)
+            self.assertIn("partials/_cloud_cards.html", cached)
+            self.assertIn(self.FILLER, cached)   # 原有缓存没被清掉
+        finally:
+            # 别把改过的缓存状态遗留给其它用例（删掉自己塞进去的 filler）
+            _evict([self.FILLER])
 
 
 class OpenlistMountsSingleFlightTest(unittest.TestCase):
