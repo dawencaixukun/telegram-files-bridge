@@ -68,12 +68,16 @@ class PathsMigrationTest(unittest.TestCase):
 
 
     def test_repair_dangling_symlink(self):
-        # 旧版 Windows 迁移留下的断链：软链在、目标经软链打不开，重跑迁移应重建
+        # 旧版 Windows 迁移留下的断链：软链在、目标经软链打不开，重跑迁移应重建。
+        # 注：正斜杠目标只在 Windows 上是断链；POSIX 上它合法能打开，所以那边用
+        # 一个确实不存在的旧目标来造断链，两个平台都测到 _rebuild_dangling_link。
         link = os.path.join(self.base, ".subscriptions.json")
         new = os.path.join(self.base, "state", ".subscriptions.json")
         os.remove(link)
         os.makedirs(os.path.dirname(new), exist_ok=True)
-        os.symlink("state/.subscriptions.json", link)
+        target = "state/.subscriptions.json" if os.name == "nt" else "state/.subscriptions.old.json"
+        os.symlink(target, link)
+        self.assertFalse(os.path.exists(link))
         with open(new, "w") as f:
             f.write("{}")
         self.assertTrue(os.path.islink(link))
