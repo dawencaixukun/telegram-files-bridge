@@ -35,6 +35,23 @@
       {% endfor %}
     </div>
   </div>
+  {% elif _click == 'cloud' %}
+  {# pm-007：云端归档累计卡 = 整卡 <a> 链到云端归档页（Ctrl 点击新标签、Tab 可聚焦、Enter 跳转）；
+     卡片数字/delta/sparkline 与原来一致，底部加「查看明细 ›」提示（沿用 .kpi-clickable / .kpi-hint 样式） #}
+  <a class="card kpi kpi-clickable" href="/library/cloud">
+    <div class="k-head">
+      <span class="k-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#{{ k.icon }}"/></svg></span>
+      {{ k.label }}
+    </div>
+    <div class="k-value tnum"{% if k.id %} id="{{ k.id }}"{% endif %}>{{ k.value }}<small>{{ k.unit }}</small></div>
+    <div class="k-foot">
+      <span class="delta {{ k.d }}" style="{% if not k.delta %}display:none;{% endif %}">{{ k.delta }}</span>
+      <span class="kpi-hint">查看明细 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-arrow-right"/></svg></span>
+      <svg class="spark" width="92" height="30" viewBox="0 0 92 30" fill="none" aria-hidden="true">
+        <polyline points="{{ k.points }}" stroke="{{ k.spark }}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  </a>
   {% elif _click == 'disk' %}
   <div class="card kpi kpi-clickable" role="button" tabindex="0" title="点击查看目录级占用明细"
        onclick="window.__openDiskBreakdown && window.__openDiskBreakdown(this)"

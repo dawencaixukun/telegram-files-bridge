@@ -1314,8 +1314,10 @@ async def _dashboard_stats(tasks: List[Dict[str, Any]], disk: Dict[str, Any]) ->
          "value": str(int(disk.get("used_gb", 0))), "unit": "GB",
          "delta": "", "d": "flat", "spark": "#38BDF8", "points": _spark_points(trend_disk),
          "click": "disk"},
+        # pm-007：云端归档累计卡整卡可点 → 跳 /library/cloud（模板里渲染成 <a>，支持 Ctrl 新标签/键盘 Enter）
         {"label": "云端归档累计", "icon": "ic-cloud", "value": f"{archived_total:,}", "unit": "个",
-         "delta": _arch_delta_label, "d": "up", "spark": "#34D399", "points": _spark_points(trend_archived)},
+         "delta": _arch_delta_label, "d": "up", "spark": "#34D399", "points": _spark_points(trend_archived),
+         "click": "cloud"},
     ]
     # 「实时速率」摘要卡（用户要求：两卡合一 —— 同一折线图内同时绘制
     # 上传（旧金 #c8a45e）与下载（蓝晒青 #7ba0a8）两条曲线，图例显示各自实时值）。

@@ -738,6 +738,8 @@ body.drawer-open .scrim {
 .kpi .spark { flex-shrink: 0; }
 /* 可点 KPI 卡（当前只有「本地磁盘占用」）：必须给出可点的视觉与键盘可达性，
    否则用户不知道这个数字还能点进去看目录明细。 */
+/* pm-007：整卡 <a>（云端归档累计）——去掉链接默认下划线/蓝色，视觉与 div 卡片一致 */
+a.card.kpi { text-decoration: none; color: inherit; }
 .kpi-clickable { cursor: pointer; transition: border-color 0.16s ease, transform 0.16s ease; }
 .kpi-clickable:hover { border-color: var(--brand-b); transform: translateY(-1px); }
 .kpi-clickable:focus-visible { outline: 2px solid var(--brand-b); outline-offset: 2px; }
