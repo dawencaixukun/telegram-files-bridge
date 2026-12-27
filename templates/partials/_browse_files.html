@@ -3,9 +3,9 @@
    追加新卡片 + 新游标块）、切换聊天/类型后整格 innerHTML 重铺。
    片段末尾的脚本会同步总数到工具栏（htmx 默认求值 swap 内容中的 script）。
    整卡可点切换勾选（按钮/复选框除外），缩略图为 16:10 大图。
-   卡片结构与云端 / 本地卡同构：.thumb > .t-img（毛玻璃角标 .vc-badge/.vc-dur/
-   .vc-play + .card-check + .t-badge 状态胶囊） + .t-body（.vc-title-row /
-   .vc-chips / .vc-foot > .vc-primary + .vc-more 更多菜单）。 #}
+   卡片结构：.thumb > .t-img（pm-004 起封面只剩 .vc-dur 时长 + .card-check 勾选，
+   无播放按钮/「视频预览」浮签）+ .t-body（.vc-title-row / .vc-chips：
+   [.t-badge 状态胶囊] [类型 · 分辨率] [大小] [时间] / .vc-foot > .vc-primary + .vc-more）。 #}
 {% for f in browse_rows %}
 {% set _is_done = (f.dl == 'completed' or f.is_downloaded) %}
 <div class="thumb browse-card{% if _is_done %} done is-downloaded{% endif %}{% if f.is_archived %} is-archived{% endif %}"
@@ -38,36 +38,13 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><use href="#ic-file"/></svg>
     <span class="t-ext">{{ f.ext }}</span>
     {% endif %}
-    {# 毛玻璃角标：扩展名 · 分辨率 / 时长（时长落右下，避开右上状态胶囊） #}
-    {% if f.res_label %}<span class="vc-badge vc-badge-res tnum">{{ f.res_label }}</span>{% endif %}
+    {# pm-004：封面只留选中勾选与右下时长；分辨率 + 状态胶囊挪到下方 .vc-chips；
+       浏览下载页不提供播放（播放入口在云端归档页），不再渲染 .vc-play / 「视频预览」浮签 #}
     {% if f.dur_str %}<span class="vc-dur tnum">{{ f.dur_str }}</span>{% endif %}
-    {% if f.is_archived and f.cloud_path %}
-    <button type="button" class="vc-play" title="播放" aria-label="播放 {{ f.name }}"
-            onclick="event.stopPropagation(); var c=this.closest('.browse-card'); window.__playCloudVideo(c.dataset.cloudPath, c.dataset.name)">
-      <svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-    </button>
-    <span class="vc-preview-label">视频预览</span>
-    {% endif %}
     <label class="card-check" title="选择" onclick="event.stopPropagation()">
       <input type="checkbox" class="check browse-check" {% if _is_done or f.is_archived %}disabled{% endif %}
              aria-label="选择 {{ f.name }}">
     </label>
-    <span class="t-badge">
-      {% if f.is_archived %}
-        <span class="pill ok" title="已归档到网盘：{{ f.cloud_path }}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-cloud"/></svg>已归档
-        </span>
-      {% elif f.is_archiving %}
-        <span class="pill warn" title="正在排队归档中…"><span class="p-dot"></span>归档中</span>
-      {% elif _is_done %}
-        <span class="pill download" title="本地在存：{{ f.local_path }}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-hdd"/></svg>本地在存
-        </span>
-      {% elif f.dl == 'downloading' %}<span class="pill download"><span class="p-dot"></span>下载中</span>
-      {% elif f.dl == 'paused' %}<span class="pill warn">已暂停</span>
-      {% elif f.dl == 'error' %}<span class="pill err">失败</span>
-      {% else %}<span class="pill">未下载</span>{% endif %}
-    </span>
   </div>
   <div class="t-body">
     <div class="vc-title-row">
@@ -76,9 +53,27 @@
               onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">详细</button>
     </div>
     <div class="vc-chips">
+      {# 状态胶囊（7 种状态一起）排第一，随后是「类型 · 分辨率」合并 chip、大小、时间；放不下自动折行 #}
+      <span class="t-badge">
+        {% if f.is_archived %}
+          <span class="pill ok" title="已归档到网盘：{{ f.cloud_path }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-cloud"/></svg>已归档
+          </span>
+        {% elif f.is_archiving %}
+          <span class="pill warn" title="正在排队归档中…"><span class="p-dot"></span>归档中</span>
+        {% elif _is_done %}
+          <span class="pill download" title="本地在存：{{ f.local_path }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><use href="#ic-hdd"/></svg>本地在存
+          </span>
+        {% elif f.dl == 'downloading' %}<span class="pill download"><span class="p-dot"></span>下载中</span>
+        {% elif f.dl == 'paused' %}<span class="pill warn">已暂停</span>
+        {% elif f.dl == 'error' %}<span class="pill err">失败</span>
+        {% else %}<span class="pill">未下载</span>{% endif %}
+      </span>
+      {% set _type_res = (f.type_label ~ (' · ' ~ f.res_label if f.res_label else '')) if f.type_label else (f.res_label or '') %}
+      {% if _type_res %}<span class="vc-chip tnum">{{ _type_res }}</span>{% endif %}
       {% if f.size_str %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-hdd"/></svg>{{ f.size_str }}</span>{% endif %}
       {% if f.date_str %}<span class="vc-chip tnum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-clock"/></svg>{{ f.date_str }}</span>{% endif %}
-      {% if f.type_label %}<span class="vc-chip">{{ f.type_label }}</span>{% endif %}
     </div>
     {% if f.is_archived and f.cloud_path %}
     {# 已归档：次级 ghost「OpenList」 + 主操作琥珀「取回」（归档流转）；改名/详情/删除收进 ··· 菜单 #}

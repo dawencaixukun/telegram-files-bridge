@@ -2193,6 +2193,12 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   position: absolute;
   inset: 0;
 }
+/* pm-004：浏览下载的文件卡缩略图改成 cover 铺满 16:10（竖屏 9:16 取 50% 30% 保住人物上半身），
+   t-bg 模糊铺底层隐藏（cover 已铺满，少解码一张图）。
+   限定 :not(.browse-link-card)：链接卡的预览图（.lk-thumb / .lk-mosaic）不受影响；
+   云端归档 / 本地缓存页的 .thumb .t-img img 通用规则不动，仍是 contain。 */
+.browse-card:not(.browse-link-card) .t-img img.t-fg { object-fit: cover; object-position: 50% 30%; }
+.browse-card:not(.browse-link-card) .t-img img.t-bg { display: none; }
 .browse-card .t-ext {
   font-size: 11px;
   font-family: var(--font-mono);

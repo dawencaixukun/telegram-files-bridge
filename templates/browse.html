@@ -113,12 +113,11 @@
 /* 左列常驻后主区变窄：列宽下限收到 240px，1344/1440 桌面仍保持 3 列（与效果图一致） */
 .browse-main .thumb-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; }
 
-/* 媒体卡：时长落右下（与右上状态胶囊错开），状态徽标统一为胶囊 */
+/* 媒体卡：封面只留选中勾选与右下时长（pm-004 起播放按钮/「视频预览」浮签已移除） */
 .browse-card .vc-dur { top: auto; bottom: 10px; right: 10px; }
-.browse-card .vc-preview-label { left: 10px; bottom: 10px; }
-.browse-card .t-badge { flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: calc(100% - 64px); }
-.browse-card .t-badge .pill { box-shadow: 0 4px 14px rgba(0, 0, 0, .28); }
-.browse-card .t-badge .pill svg { width: 12px; height: 12px; }
+/* pm-004：状态胶囊（7 种状态）挪到下方 .vc-chips 第一位，随 chip 行一起折行，不再是封面角标 */
+.browse-card .vc-chips .t-badge { display: inline-flex; align-items: center; }
+.browse-card .vc-chips .t-badge .pill svg { width: 12px; height: 12px; }
 .browse-card:has(.vc-more[open]) { z-index: 20; }
 .browse-card .vc-foot { gap: 10px; }
 .browse-card .vc-primary .btn { border-radius: 10px; }
