@@ -287,8 +287,12 @@ window.__csrfToken = csrfToken;
   // 遮蔽页（浏览下载 / 云端归档 / 本地缓存，含网格与列表）的卡片里，title / alt / aria-label
   // 都可能带片名：悬停会弹原生 tooltip、读屏会念出来。遮蔽期间把这些属性暂存到 data-mask-*
   // 再摘掉，解除时写回；htmx 局部刷新出的新卡片由 htmx:afterSwap 再扫一次。
+  // 卡片之外，浏览页「已移除 N 条」popover 的片名（.bf-removed-name）同样带完整片名 title，
+  // 一并纳入 MASK_CARD_SEL；popover 是打开时现铺 DOM 的，所以打开/重铺后要在模板里补扫一次。
   var MASK_PAGES = { 'browse': 1, 'library-cloud': 1, 'library-local': 1 };
-  var MASK_CARD_SEL = '.browse-card, .cloud-card, .local-grid > .thumb, .local-row';
+  // 带片名属性、且遮蔽时会被 CSS 虚掉的节点：三页的卡片 + 浏览页「已移除 N 条」popover 的片名
+  // （.bf-removed-name 的 title 也是完整片名，悬停会弹 tooltip —— pm-005 复验补上）。
+  var MASK_CARD_SEL = '.browse-card, .cloud-card, .local-grid > .thumb, .local-row, .bf-removed-name';
   var MASK_ATTRS = ['title', 'alt', 'aria-label'];
   // scope（可选）：本次 htmx 交换收到的元素（htmx 1.9.10 的 afterSwap 是逐个 swapped-in 元素派发的，
   // detail.elt 就是它；outerHTML 追加新卡时每个新卡各自派发一次）。不传则扫整个 #content。
@@ -328,6 +332,13 @@ window.__csrfToken = csrfToken;
       }
     }
   }
+  /* 页面脚本（如 browse.html 的「已移除 N 条」popover 打开时现铺 DOM）在插完节点后
+     调这个补脱敏：按当前遮蔽状态扫 scope（省略则扫整个 #content）。未遮蔽时为空操作。 */
+  window.__maskScrub = function (scope) {
+    var on = !!(document.body && document.body.classList.contains('mask-on'));
+    if (!on) return;
+    maskScrubAttrs(true, scope || null);
+  };
   function applyMask(on, persist) {
     var html = document.documentElement;
     on = !!on;

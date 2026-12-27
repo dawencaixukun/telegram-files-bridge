@@ -1192,6 +1192,8 @@
     pop.hidden = !open;
     if (pill) pill.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) return;
+    // 先按服务端渲染好的那几条脱敏一次（不等 fetch 回来，避免闪一下明文 title）
+    if (window.__maskScrub) window.__maskScrub(pop);
     // 每次打开都向服务端拿一份最新的（别的标签页/设备也可能改过）
     fetch('/browse/removed', { headers: { 'Accept': 'application/json' } })
       .then(function (r) { return r.json(); })
@@ -1222,6 +1224,9 @@
           row.appendChild(btn);
           list.appendChild(row);
         });
+        // 遮蔽态（安静模式）下，popover 的片名 title 也是完整片名，得跟着脱敏
+        // （app.js 的 maskScrubAttrs 只扫 #content，popover 是这里现铺的，补扫一次）
+        if (window.__maskScrub) window.__maskScrub(list);
         return null;
       })
       .catch(function () { /* 拿不到列表就保留现有那几条，不影响恢复 */ });

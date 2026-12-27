@@ -65,6 +65,28 @@ class QuietMaskCssTest(unittest.TestCase):
         # 标题不再用实心色块
         self.assertNotIn('background: var(--surface-3)', self.css)
 
+    def test_removed_popover_name_frosted(self):
+        """pm-005 复验：遮蔽态下「已移除 N 条」popover 的片名同样虚掉（不能是清晰文字）。"""
+        # 与 .t-name 同一组虚字规则（同一份 color/text-shadow/user-select）
+        self.assertIn('body[data-page="browse"] .bf-removed-name', self.css)
+        m = re.search(r'([^{}]*\.bf-removed-name[^{}]*)\{([^}]*)\}', self.css)
+        self.assertTrue(m, ".bf-removed-name 必须有一条 mask-on 规则")
+        sel, body = m.group(1), m.group(2)
+        self.assertIn('mask-on', sel)
+        self.assertRegex(body, r'color:\s*transparent')
+        self.assertIn('text-shadow: 0 0 var(--qm-title-blur) var(--qm-title-glow)', body)
+        self.assertRegex(body, r'user-select:\s*none')
+
+    def test_removed_popover_title_scrubbed_by_js(self):
+        """pm-005 复验：popover 片名的 title 也要脱敏（悬停不能弹完整片名）。"""
+        js = open(os.path.join(_ROOT, "static", "js", "app.js"), encoding="utf-8").read()
+        m = re.search(r'var MASK_CARD_SEL\s*=\s*(.+?);', js)
+        self.assertTrue(m, "app.js 里应有 MASK_CARD_SEL")
+        self.assertIn('.bf-removed-name', m.group(1))
+        # popover 是打开时现铺 DOM 的，模板里重铺完要补扫一次
+        tpl = open(os.path.join(_ROOT, "templates", "browse.html"), encoding="utf-8").read()
+        self.assertIn("__maskScrub", tpl)
+
     def test_no_page_wide_blur_left(self):
         for sel in (".mask-on #content", ".mask-on .toast-stack",
                     ".mask-on .modal", ".mask-on .dropdown"):

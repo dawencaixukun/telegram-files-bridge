@@ -3986,7 +3986,8 @@ html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini video 
 html.mask-on body[data-page="browse"] .browse-card .t-name,
 html.mask-on body[data-page="library-cloud"] .cloud-card .t-name,
 html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-name,
-html.mask-on body[data-page="library-local"] .local-row .local-file-name {
+html.mask-on body[data-page="library-local"] .local-row .local-file-name,
+html.mask-on body[data-page="browse"] .bf-removed-name {
   /* 虚掉的字：文字本身透明，只留柔光阴影；仍占原位，行高/换行/点击不变 */
   color: transparent;
   text-shadow: 0 0 var(--qm-title-blur) var(--qm-title-glow);
