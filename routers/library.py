@@ -453,6 +453,15 @@ async def library_cloud_cover_select(request: Request):
                          + _url_quote(rp, safe="")})
 
 
+async def _timed_ms(name: str, coro, sink: Dict[str, int]):
+    """pm-006 诊断打点：只记录这一步耗时（毫秒）到 sink，不改任何行为/返回值。"""
+    _t0 = time.monotonic()
+    try:
+        return await coro
+    finally:
+        sink[name] = int(round((time.monotonic() - _t0) * 1000))
+
+
 @router.get("/library/cloud", response_class=HTMLResponse)
 async def library_cloud(request: Request):
     # 云端归档 = bridge 实际上传到 OpenList 的文件（归档日志为源，尽力经
@@ -460,11 +469,15 @@ async def library_cloud(request: Request):
     # 后端存活一并探掉：本页缩略图全部经 /preview 从 Java 后端取字节，
     # 后端离线时整页只剩空白破图，与「图片本身坏了」无法区分。放在同一批
     # gather 里并发，不额外串一个 RTT。
+    # pm-006：各分支单独计时（只观测，不改行为）；gather 并发，所以各分支耗时
+    # 互不叠加——谁慢谁撑大了总耗时一目了然。
+    _t_page0 = time.monotonic()
+    _perf: Dict[str, int] = {}
     cloud_files, mounts_res, backend_probe, ctx = await asyncio.gather(
-        _cloud_archive_rows(),
-        openlist_mounts(),
-        BACKEND.ping(),
-        _ctx(request, "library-cloud", "library", "cloud"),
+        _timed_ms("cloud_archive_rows", _cloud_archive_rows(), _perf),
+        _timed_ms("openlist_mounts", openlist_mounts(), _perf),
+        _timed_ms("backend_ping", BACKEND.ping(), _perf),
+        _timed_ms("ctx", _ctx(request, "library-cloud", "library", "cloud"), _perf),
     )
     backend_ok, backend_msg = backend_probe
     mounts = list(mounts_res.get("mounts") or [])
@@ -487,7 +500,15 @@ async def library_cloud(request: Request):
         "backend_ok": bool(backend_ok),
         "backend_msg": str(backend_msg or ""),
     })
-    return templates.TemplateResponse("library_cloud.html", ctx)
+    _t_render = time.monotonic()
+    _resp = templates.TemplateResponse("library_cloud.html", ctx)
+    _perf["render"] = int(round((time.monotonic() - _t_render) * 1000))
+    _perf["total"] = int(round((time.monotonic() - _t_page0) * 1000))
+    _ctx_perf = ctx.pop("_ctx_perf", None) or {}
+    log.info("云端归档页计时(ms) %s | ctx内 %s",
+             " ".join("%s=%d" % (k, _perf[k]) for k in sorted(_perf)),
+             " ".join("%s=%d" % (k, _ctx_perf[k]) for k in sorted(_ctx_perf)) or "-")
+    return _resp
 
 
 @router.get("/partials/cloud-cards", response_class=HTMLResponse)

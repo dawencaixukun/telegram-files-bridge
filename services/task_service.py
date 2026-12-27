@@ -1455,14 +1455,22 @@ async def _ctx(request: Any, page_id="", active_nav="", active_page="", extra=No
         "done_today": 0,
         "now_fmt": time.strftime("%H:%M"),
     }
+    _ctx_perf: Dict[str, int] = {}   # pm-006 诊断打点：只计时，不改行为
     try:
-        # 并发并行拉取基础状态与任务，将原本串行的多个远端往返合并为单次并发（耗时减少 60%+）
+        # 并发并行拉取基础状态与任务，将原本串行的多个远端往返合并成单次并发（耗时减少 60%+）
+        # pm-006：每一路单独计时（写进 _ctx_perf），gather 合并等待，谁慢看日志就知道
+        async def _timed_ctx(name: str, coro):
+            _t0 = time.monotonic()
+            try:
+                return await coro
+            finally:
+                _ctx_perf[name] = int(round((time.monotonic() - _t0) * 1000))
         state, tg_state, tasks, disk, tg_accounts = await asyncio.gather(
-            _session_state(),
-            _tg_account_state(),
-            tasks_all(force=force),
-            _disk_usage_async(),
-            _tg_accounts(),
+            _timed_ctx("session_state", _session_state()),
+            _timed_ctx("tg_account_state", _tg_account_state()),
+            _timed_ctx("tasks_all", tasks_all(force=force)),
+            _timed_ctx("disk_usage", _disk_usage_async()),
+            _timed_ctx("tg_accounts", _tg_accounts()),
         )
         alerts = alerts_snapshot()
         ctx = {
@@ -1508,6 +1516,8 @@ async def _ctx(request: Any, page_id="", active_nav="", active_page="", extra=No
         # 从可降级错误升级成整页 500。
         ctx = dict(stale)
         ctx["request"] = request
+    if page_id == "library-cloud":
+        ctx["_ctx_perf"] = _ctx_perf   # 仅诊断用，路由记录后 pop 掉，不进模板
     if extra:
         ctx.update(extra)
     return ctx
