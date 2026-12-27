@@ -10,7 +10,7 @@
 total_except: 821
 swallowed: 367
 intentional: 0
-baseline_commit: bffe5b9
+baseline_commit: f92b7bb
 ```
 
 ## 总览
@@ -84,16 +84,16 @@ baseline_commit: bffe5b9
 
 | 行 | 函数 | 异常类型 | 子类 | 热点 |
 |---:|---|---|---|---|
-| 251 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
-| 257 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
-| 263 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
 | 269 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
 | 275 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
-| 285 | `_shutdown` | `Exception` | bare-pure |  |
-| 290 | `_shutdown` | `Exception` | bare-pure |  |
-| 295 | `_shutdown` | `Exception` | bare-pure |  |
-| 304 | `_shutdown` | `Exception` | bare-pure |  |
-| 364 | `__setattr__` | `Exception` | bare-pure |  |
+| 281 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
+| 287 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
+| 293 | `_shutdown` | `asyncio.CancelledError` | bare-pure |  |
+| 303 | `_shutdown` | `Exception` | bare-pure |  |
+| 308 | `_shutdown` | `Exception` | bare-pure |  |
+| 313 | `_shutdown` | `Exception` | bare-pure |  |
+| 322 | `_shutdown` | `Exception` | bare-pure |  |
+| 382 | `__setattr__` | `Exception` | bare-pure |  |
 
 ### `core/auth.py`
 
