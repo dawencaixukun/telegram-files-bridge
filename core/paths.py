@@ -125,9 +125,28 @@ def _move_with_symlink(base: str, old_rel: str, new_rel: str, report: list) -> N
     if os.path.exists(new) and not os.path.lexists(old):
         # 旧位置留相对软链，外部引用（Java 容器/rqbit unit）继续可用
         try:
-            os.symlink(new_rel, old)
+            # Windows 上软链目标必须用本地分隔符，否则相对链接解析失败(Errno 22)
+            target = os.path.relpath(new, os.path.dirname(old))
+            os.symlink(target, old)
         except OSError as e:
             report.append(f"软链失败 {old_rel}: {e}")
+
+
+def _rebuild_dangling_link(base: str, old_rel: str, new_rel: str,
+                            report: list) -> None:
+    """启动自检：旧位置软链断了（如旧版 Windows 正斜杠目标）而新目标在，重建它。"""
+    old = os.path.join(base, old_rel)
+    new = os.path.join(base, new_rel)
+    if not os.path.islink(old) or os.path.exists(old):
+        return
+    if not os.path.exists(new):
+        return
+    try:
+        os.unlink(old)
+        os.symlink(os.path.relpath(new, os.path.dirname(old)), old)
+        report.append(f"重建软链: {old_rel} -> {new_rel}")
+    except OSError as e:
+        report.append(f"重建软链失败 {old_rel}: {e}")
 
 
 def _migrate_downloads(base: str, report: list) -> None:
@@ -216,6 +235,7 @@ def migrate(base: str = "") -> list:
         _ensure_dirs(base)
         for old_rel, new_rel in MIGRATION_MAP:
             _move_with_symlink(base, old_rel, new_rel, report)
+            _rebuild_dangling_link(base, old_rel, new_rel, report)
         _clean_dead(base, report)
         # secrets 权限收紧
         secrets_dir = os.path.join(base, "secrets")
