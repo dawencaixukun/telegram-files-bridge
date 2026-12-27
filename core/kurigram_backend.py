@@ -125,6 +125,7 @@ class KurigramIndex:
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
         self.db_path = db_path
         self._lock = threading.RLock()
+        self._closed = False
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -144,12 +145,16 @@ class KurigramIndex:
             pass
 
     def close(self) -> None:
+        """关闭 sqlite 连接（幂等）。Windows 上不关会锁住 index.db，临时目录清理报 WinError 32。"""
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
             try:
                 self._conn.commit()
-                self._conn.close()
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001
+                log.debug("Kurigram 索引关闭前提交失败（忽略）: %s", e)
+            self._conn.close()
 
     # -- 通用 ---------------------------------------------------------
     def _execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
@@ -663,6 +668,7 @@ class KurigramBackend:
         # 同源同文件）；测试可注入。provider(chat_id, telegram_id)->bool
         self._is_hidden = hidden_chat_ids_provider or is_chat_hidden
         self._backfill_task: Optional[asyncio.Task] = None
+        self._dialog_tasks: set = set()             # 会话刷新后台任务（close 时取消）
         self._backfill_queue: List[tuple] = []
         self._backfill_pause = asyncio.Event()
         self._backfill_pause.set()
@@ -956,7 +962,7 @@ class KurigramBackend:
             phone=str(getattr(me, "phone_number", "") or ""),
             session_name=session_name, authorized=True)
         self._register_handlers(tg_id, client)
-        asyncio.create_task(self._refresh_dialogs(tg_id))
+        self._spawn_dialog_refresh(tg_id)
         log.info("Kurigram 账号已连接: %s (%s)", tg_id, name)
         return tg_id
 
@@ -966,11 +972,20 @@ class KurigramBackend:
 
     async def close(self) -> None:
         self._started = False
-        if self._backfill_task and not self._backfill_task.done():
-            self._backfill_task.cancel()
-        for task in list(self._download_tasks.values()):
-            task.cancel()
+        pending: List[asyncio.Task] = []
+        for task in [self._backfill_task, self._hash_backfill_task,
+                     *self._download_tasks.values(),
+                     *list(self._thumb_inflight.values()),
+                     *list(self._dialog_tasks)]:
+            if task is not None and not task.done():
+                task.cancel()
+                pending.append(task)
         self._download_tasks.clear()
+        self._backfill_task = None
+        self._hash_backfill_task = None
+        if pending:
+            # 等被取消的后台任务真正退出，避免它们还握着 sqlite 句柄
+            await asyncio.gather(*pending, return_exceptions=True)
         for tg_id, client in list(self._clients.items()):
             try:
                 await client.stop()
@@ -980,11 +995,13 @@ class KurigramBackend:
         if self._wizard:
             try:
                 await self._wizard["client"].disconnect()
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001
+                log.debug("Kurigram 向导 client 断开失败: %s", e)
             self._wizard = None
         self._chmod_sessions()
-        # 索引连接不关：切换回滚时还要用；进程退出由 OS 回收
+        # 释放 sqlite 句柄：close() 是生命周期终点，切换/回滚都会新建实例，
+        # 不复用本对象；不关的话 Windows 上 index.db 被占用，临时目录清理报 WinError 32
+        self.index.close()
 
     async def ping(self, ttl: float = 15.0) -> tuple:
         if not self.has_api_credentials() and self._client_factory is None:
@@ -1150,6 +1167,11 @@ class KurigramBackend:
             for cid in ids:
                 self._schedule_backfill(full=False, chat_id=cid)
         return {"ok": True, "backfillScheduled": True}
+
+    def _spawn_dialog_refresh(self, tg_id: int) -> None:
+        task = asyncio.create_task(self._refresh_dialogs(tg_id))
+        self._dialog_tasks.add(task)
+        task.add_done_callback(self._dialog_tasks.discard)
 
     async def _refresh_dialogs(self, tg_id: int) -> None:
         _tg, client = self._client_for(tg_id)
@@ -2223,7 +2245,7 @@ class KurigramBackend:
             session_name=session_name, authorized=True)
         self._register_handlers(tg_id, client)
         self._chmod_sessions()
-        asyncio.create_task(self._refresh_dialogs(tg_id))
+        self._spawn_dialog_refresh(tg_id)
         self._schedule_backfill(full=False)
         log.info("Kurigram 新账号登录完成: %s (%s)", tg_id, name)
 

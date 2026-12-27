@@ -227,6 +227,7 @@ class BackendFlowTest(unittest.IsolatedAsyncioTestCase):
                                       "password123456") \
                 if status["required"] else {"ok": True}
             self.assertTrue(res["ok"])
+            await be.close()
 
 
 class DownloadProgressThreadTest(unittest.IsolatedAsyncioTestCase):

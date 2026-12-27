@@ -7,21 +7,21 @@
 ## 基线字段
 
 ```text
-total_except: 820
-swallowed: 368
+total_except: 821
+swallowed: 367
 intentional: 0
-baseline_commit: 8dc1408
+baseline_commit: bffe5b9
 ```
 
 ## 总览
 
 | 指标 | 数量 |
 |---|---:|
-| except 处理器总数 | 820 |
-| 已处理（有 log/raise/可观测返回） | 452 |
-| **裸吞（待修）** | **368** |
-| ├ 仅 pass/continue/return None（pure） | 210 |
-| └ 赋值/兜底但无日志（fallback） | 158 |
+| except 处理器总数 | 821 |
+| 已处理（有 log/raise/可观测返回） | 454 |
+| **裸吞（待修）** | **367** |
+| ├ 仅 pass/continue/return None（pure） | 208 |
+| └ 赋值/兜底但无日志（fallback） | 159 |
 | 显式豁免（`# intentional-silent: 原因`） | 0 |
 | 裸吞中位于热点路径（函数名含 poll/watch/loop 等） | 21 |
 
@@ -30,7 +30,7 @@ baseline_commit: 8dc1408
 | 文件 | 裸吞数 |
 |---|---:|
 | `services/thumb_frame_service.py` | 33 |
-| `core/kurigram_backend.py` | 22 |
+| `core/kurigram_backend.py` | 20 |
 | `services/openlist_service.py` | 19 |
 | `core/backend.py` | 17 |
 | `core/state.py` | 17 |
@@ -48,15 +48,15 @@ baseline_commit: 8dc1408
 | `core/config.py` | 8 |
 | `core/logging.py` | 8 |
 | `services/local_thumb_service.py` | 8 |
-| `routers/api.py` | 7 |
+| `core/paths.py` | 7 |
 
 ## 裸吞按异常类型分布
 
 | 异常类型 | 裸吞数 |
 |---|---:|
-| `Exception` | 167 |
+| `Exception` | 165 |
 | `(TypeError, ValueError)` | 67 |
-| `OSError` | 51 |
+| `OSError` | 52 |
 | `FileNotFoundError` | 16 |
 | `asyncio.CancelledError` | 14 |
 | `(ValueError, TypeError)` | 13 |
@@ -153,28 +153,26 @@ baseline_commit: 8dc1408
 
 | 行 | 函数 | 异常类型 | 子类 | 热点 |
 |---:|---|---|---|---|
-| 143 | `__init__` | `OSError` | bare-pure |  |
-| 151 | `close` | `Exception` | bare-pure |  |
-| 272 | `find_file` | `(TypeError, ValueError)` | bare-fallback |  |
-| 281 | `find_file` | `(TypeError, ValueError)` | bare-fallback |  |
-| 554 | `file_row_to_rec` | `Exception` | bare-fallback |  |
-| 647 | `__init__` | `OSError` | bare-pure |  |
-| 739 | `_seed_admin_from_saved_credentials` | `Exception` | bare-fallback |  |
-| 904 | `_session_names` | `OSError` | bare-pure |  |
-| 913 | `_chmod_sessions` | `OSError` | bare-pure |  |
-| 915 | `_chmod_sessions` | `OSError` | bare-pure |  |
-| 983 | `close` | `Exception` | bare-pure |  |
-| 1023 | `_client_for` | `(TypeError, ValueError)` | bare-fallback |  |
-| 1041 | `_register_handlers` | `Exception` | bare-pure |  |
-| 1135 | `on_chat_visibility_changed` | `(TypeError, ValueError)` | bare-pure |  |
-| 1503 | `_publish_task` | `Exception` | bare-pure |  |
-| 1541 | `_hash_and_mark` | `Exception` | bare-fallback |  |
-| 1710 | `_run_download` | `OSError` | bare-pure |  |
-| 1762 | `start_download_multiple` | `Exception` | bare-fallback |  |
-| 1911 | `fetch_file_bytes` | `OSError` | bare-pure |  |
-| 1955 | `_fetch_thumb_remote` | `OSError` | bare-pure |  |
-| 2155 | `wizard_reset` | `Exception` | bare-pure |  |
-| 2212 | `_wizard_finish` | `Exception` | bare-pure |  |
+| 144 | `__init__` | `OSError` | bare-pure |  |
+| 277 | `find_file` | `(TypeError, ValueError)` | bare-fallback |  |
+| 286 | `find_file` | `(TypeError, ValueError)` | bare-fallback |  |
+| 559 | `file_row_to_rec` | `Exception` | bare-fallback |  |
+| 652 | `__init__` | `OSError` | bare-pure |  |
+| 745 | `_seed_admin_from_saved_credentials` | `Exception` | bare-fallback |  |
+| 910 | `_session_names` | `OSError` | bare-pure |  |
+| 919 | `_chmod_sessions` | `OSError` | bare-pure |  |
+| 921 | `_chmod_sessions` | `OSError` | bare-pure |  |
+| 1040 | `_client_for` | `(TypeError, ValueError)` | bare-fallback |  |
+| 1058 | `_register_handlers` | `Exception` | bare-pure |  |
+| 1152 | `on_chat_visibility_changed` | `(TypeError, ValueError)` | bare-pure |  |
+| 1525 | `_publish_task` | `Exception` | bare-pure |  |
+| 1563 | `_hash_and_mark` | `Exception` | bare-fallback |  |
+| 1732 | `_run_download` | `OSError` | bare-pure |  |
+| 1784 | `start_download_multiple` | `Exception` | bare-fallback |  |
+| 1933 | `fetch_file_bytes` | `OSError` | bare-pure |  |
+| 1977 | `_fetch_thumb_remote` | `OSError` | bare-pure |  |
+| 2177 | `wizard_reset` | `Exception` | bare-pure |  |
+| 2234 | `_wizard_finish` | `Exception` | bare-pure |  |
 
 ### `core/logging.py`
 
@@ -195,10 +193,11 @@ baseline_commit: 8dc1408
 |---:|---|---|---|---|
 | 109 | `_ensure_dirs` | `OSError` | bare-pure |  |
 | 131 | `_move_with_symlink` | `OSError` | bare-fallback |  |
-| 172 | `_rewrite_download_paths` | `OSError` | bare-pure |  |
-| 187 | `_rewrite_download_paths` | `Exception` | bare-fallback |  |
-| 202 | `_clean_dead` | `OSError` | bare-pure |  |
-| 230 | `migrate` | `OSError` | bare-pure |  |
+| 148 | `_rebuild_dangling_link` | `OSError` | bare-fallback |  |
+| 189 | `_rewrite_download_paths` | `OSError` | bare-pure |  |
+| 204 | `_rewrite_download_paths` | `Exception` | bare-fallback |  |
+| 219 | `_clean_dead` | `OSError` | bare-pure |  |
+| 248 | `migrate` | `OSError` | bare-pure |  |
 
 ### `core/rqbit_client.py`
 
