@@ -11,6 +11,7 @@ import asyncio
 import httpx
 from typing import Any, Dict
 from core.config import BASE_DIR, _mask_secret, _fmt_size
+from core import paths   # _doctor_probe_local_storage 用 paths.cache()/paths.root()（漏导入会让探针误报 NameError → 显示成只读/磁盘满）
 from core.state import _OPENLIST, _is_flood_wait_active
 from core.backend import BACKEND
 from services.openlist_service import _openlist_ready, openlist_dirs
