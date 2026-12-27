@@ -290,35 +290,38 @@ window.__csrfToken = csrfToken;
   var MASK_PAGES = { 'browse': 1, 'library-cloud': 1, 'library-local': 1 };
   var MASK_CARD_SEL = '.browse-card, .cloud-card, .local-grid > .thumb, .local-row';
   var MASK_ATTRS = ['title', 'alt', 'aria-label'];
-  function maskScrubAttrs(on) {
+  // scope（可选）：本次 htmx 交换收到的元素（htmx 1.9.10 的 afterSwap 是逐个 swapped-in 元素派发的，
+  // detail.elt 就是它；outerHTML 追加新卡时每个新卡各自派发一次）。不传则扫整个 #content。
+  function maskScrubAttrs(on, scope) {
     var page = (document.body && document.body.dataset) ? document.body.dataset.page : '';
     if (!MASK_PAGES[page]) return;
     var root = document.getElementById('content');
     if (!root) return;
-    var i, j, k, el, a, nodes;
+    var i, k, el, a, nodes, list = [];
     if (on) {
-      var cards = root.querySelectorAll(MASK_CARD_SEL);
-      for (i = 0; i < cards.length; i++) {
-        nodes = [cards[i]];
-        var kids = cards[i].querySelectorAll('*');
-        for (j = 0; j < kids.length; j++) nodes.push(kids[j]);
-        for (j = 0; j < nodes.length; j++) {
-          el = nodes[j];
-          for (k = 0; k < MASK_ATTRS.length; k++) {
-            a = MASK_ATTRS[k];
-            if (el.hasAttribute(a) && !el.hasAttribute('data-mask-' + a)) {
-              el.setAttribute('data-mask-' + a, el.getAttribute(a) || '');
-              el.removeAttribute(a);
-            }
+      // 每次现查（不缓存节点列表）：只命中还带着属性的节点，已脱敏的节点属性已摘掉，不会再进结果集
+      var host = (scope && scope.querySelectorAll) ? scope : root;
+      if (host.nodeType === 1 && host.matches && host.matches('[title], [alt], [aria-label]')) list.push(host);
+      nodes = host.querySelectorAll('[title], [alt], [aria-label]');
+      for (i = 0; i < nodes.length; i++) list.push(nodes[i]);
+      for (i = 0; i < list.length; i++) {
+        el = list[i];
+        if (!el.closest(MASK_CARD_SEL)) continue;
+        for (k = 0; k < MASK_ATTRS.length; k++) {
+          a = MASK_ATTRS[k];
+          if (el.hasAttribute(a) && !el.hasAttribute('data-mask-' + a)) {
+            el.setAttribute('data-mask-' + a, el.getAttribute(a) || '');
+            el.removeAttribute(a);
           }
         }
       }
     } else {
+      // 解除遮蔽：整页还原，不受 scope 限制
       for (k = 0; k < MASK_ATTRS.length; k++) {
         a = MASK_ATTRS[k];
         nodes = root.querySelectorAll('[data-mask-' + a + ']');
-        for (j = 0; j < nodes.length; j++) {
-          el = nodes[j];
+        for (i = 0; i < nodes.length; i++) {
+          el = nodes[i];
           el.setAttribute(a, el.getAttribute('data-mask-' + a) || '');
           el.removeAttribute('data-mask-' + a);
         }
@@ -423,8 +426,12 @@ window.__csrfToken = csrfToken;
           if (_mt) document.documentElement.dataset.maskTitle = _mt.trim();
         } catch (err) { /* 解析失败沿用旧标题 */ }
       }
-      syncMaskUi(document.documentElement.classList.contains('mask-on'));
-      maskScrubAttrs(document.documentElement.classList.contains('mask-on'));
+      var masked = document.documentElement.classList.contains('mask-on');
+      syncMaskUi(masked);
+      // 局部刷新（加载更多 / 重渲染）：htmx 1.9.10 逐个 swapped-in 元素派发 afterSwap，
+      // ev.detail.elt 就是本次换进来的元素（innerHTML/beforeend 时是目标容器本身，
+      // outerHTML 追加新卡时每个新卡各自派发一次）——只扫它，新卡片就能自动脱敏。
+      maskScrubAttrs(masked, (ev && ev.detail && ev.detail.elt) || null);
     });
   }
 

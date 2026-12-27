@@ -27,14 +27,27 @@ class QuietMaskCssTest(unittest.TestCase):
                     'html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img img',
                     'html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini img'):
             self.assertIn(sel, self.css)
-        self.assertIn('filter: blur(var(--qm-cover-blur)) saturate(var(--qm-cover-sat)) brightness(var(--qm-cover-bright))', self.css)
+        self.assertIn('filter: blur(var(--qm-cover-blur)) saturate(var(--qm-cover-sat)) brightness(var(--qm-cover-bright)) contrast(var(--qm-cover-contrast))', self.css)
         self.assertIn('transform: scale(var(--qm-cover-scale))', self.css)
         m = re.search(r'--qm-cover-blur:\s*(\d+)px', self.css)
         self.assertTrue(m and int(m.group(1)) >= 24, m and m.group(1))
         self.assertIn('overflow: hidden', self.css)
         self.assertIn('contain: paint', self.css)
-        # 不再用 visibility:hidden 藏原图
+        # PM/Designer 终稿数值：28px / .45 / .52 / 1.05 / 1.14
+        for var, val in (('--qm-cover-sat', '.45'), ('--qm-cover-bright', '.52'),
+                         ('--qm-cover-contrast', '1.05'), ('--qm-cover-scale', '1.14')):
+            self.assertRegex(self.css, r'%s:\s*%s' % (re.escape(var), re.escape(val)))
+        # 不再用 visibility:hidden 藏原图；不再有占位眼睛图标
         self.assertNotIn('visibility: hidden', self.css)
+        self.assertNotIn('::after', self.css)
+
+    def test_video_hidden_under_mask(self):
+        for sel in ('html.mask-on body[data-page="browse"] .browse-card .t-img video',
+                    'html.mask-on body[data-page="library-cloud"] .cloud-card .t-img video',
+                    'html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img video',
+                    'html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini video'):
+            self.assertIn(sel, self.css)
+        self.assertRegex(self.css, r'display:\s*none')
 
     def test_title_frosted_not_solid_block(self):
         for sel in ('body[data-page="browse"] .browse-card .t-name',
@@ -45,6 +58,10 @@ class QuietMaskCssTest(unittest.TestCase):
         self.assertIn('color: transparent', self.css)
         self.assertIn('text-shadow: 0 0 var(--qm-title-blur) var(--qm-title-glow)', self.css)
         self.assertIn('user-select: none', self.css)
+        self.assertRegex(self.css, r'--qm-title-blur:\s*12px')
+        self.assertIn('--qm-title-glow: rgba(148, 163, 184, .62)', self.css)
+        self.assertIn(':root[data-theme="light"]', self.css)
+        self.assertIn('--qm-title-glow: rgba(51, 65, 85, .55)', self.css)
         # 标题不再用实心色块
         self.assertNotIn('background: var(--surface-3)', self.css)
 
