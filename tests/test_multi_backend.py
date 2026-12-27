@@ -2,6 +2,7 @@
 """多后端单元测试：索引/下载队列/切换状态机/别名映射（fake client）。"""
 import os
 import sys
+import shutil
 import asyncio
 import tempfile
 import unittest
@@ -732,6 +733,8 @@ class PauseResumeHashUploadTest(unittest.IsolatedAsyncioTestCase):
             hidden_chat_ids_provider=lambda cid, tg=None: False)
         be._started = True
         be._clients[777] = client
+        self.addAsyncCleanup(be.close)
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
         return be, tmp
 
     async def test_pause_resume_stream_and_hash(self):
