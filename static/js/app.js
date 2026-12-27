@@ -406,7 +406,7 @@ window.__csrfToken = csrfToken;
   if (firstBoot && typeof document !== 'undefined') {
     // 离开当前页面前：断开 SSE、销毁图表等（注册表见文件头）
     document.addEventListener('htmx:beforeSwap', runPageCleanups);
-    document.addEventListener('htmx:afterSwap', function () {
+    document.addEventListener('htmx:afterSwap', function (ev) {
       if (document.body) {
         document.body.style.overflow = '';
         document.body.classList.remove('drawer-open');

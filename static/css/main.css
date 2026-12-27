@@ -3888,65 +3888,54 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 
 
 /* ===== 安静模式（pm-001 · 顶栏眼睛开关） =====
-   遮蔽态下只把「浏览下载 / 云端归档 / 本地缓存」三页卡片的封面与片名换成中性占位块：
-   - 封面：img/video 直接 visibility:hidden（不模糊），.t-img 原位换成深色渐变底 + 中央
-     斜杠眼睛图标（::after）；分辨率/时长/状态角标、勾选框、播放三角、按钮行照常显示可点。
-   - 标题：文字层 color:transparent + 圆角色块，行高/换行/点击不变。
-   页面用 body[data-page] 限定、元素用卡片类限定 —— htmx 局部刷新（加载更多/重渲染）出的
-   新卡片自动继承，不逐张改 DOM。带片名的属性（title/alt/aria-label）由 app.js 在切换时
-   摘除、解除时还原。其余页面/元素一律不受影响。 */
+   遮蔽态下把「浏览下载 / 云端归档 / 本地缓存」三页卡片的封面与片名做成磨砂玻璃（高斯模糊）：
+   - 封面：img 高斯模糊 + 压饱和压亮度 + 略放大（防边缘漏出原像素），.t-img 深色底 + overflow:hidden；
+     角标（分辨率/时长/状态）、勾选框、播放三角、按钮行照常显示可点。
+   - 标题：文字透明 + 柔光 text-shadow（虚掉的字，读不出来，仍占原位不跳版）。
+   模糊参数都收在变量里，调重/调轻只改 --qm-* 这几个值。
+   页面用 body[data-page] 限定、元素用卡片类限定 —— htmx 局部刷新出的新卡片自动继承。
+   filter 只在 .mask-on 下生效，解除后立即撤掉；contain:paint 把每张封面的合成/重绘限制在卡片内。
+   带片名的属性（title/alt/aria-label）由 app.js 在切换时摘除、解除时还原。 */
+:root {
+  --qm-cover-blur: 28px;
+  --qm-cover-sat: .5;
+  --qm-cover-bright: .6;
+  --qm-cover-scale: 1.08;
+  --qm-title-blur: 10px;
+  --qm-title-glow: rgba(203, 213, 225, .6);
+}
 html.mask-on body[data-page="browse"] .browse-card .t-img,
 html.mask-on body[data-page="library-cloud"] .cloud-card .t-img,
 html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img,
 html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini {
+  /* 磨砂玻璃底：模糊放大后露出的边缘用深色填充兜底 */
   background: linear-gradient(160deg, var(--surface-2), var(--bg-canvas));
-}
-html.mask-on body[data-page="browse"] .browse-card .t-img::after,
-html.mask-on body[data-page="library-cloud"] .cloud-card .t-img::after,
-html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img::after,
-html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
-  z-index: 2;
-  background-color: var(--text-3);
-  opacity: .55;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M17.94%2017.94A10.07%2010.07%200%200%201%2012%2020c-7%200-11-8-11-8a18.45%2018.45%200%200%201%205.06-5.94M9.9%204.24A9.12%209.12%200%200%201%2012%204c7%200%2011%208%2011%208a18.5%2018.5%200%200%201-2.16%203.19m-6.72-1.07a3%203%200%201%201-4.24-4.24%27%2F%3E%3Cline%20x1%3D%271%27%20y1%3D%271%27%20x2%3D%2723%27%20y2%3D%2723%27%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M17.94%2017.94A10.07%2010.07%200%200%201%2012%2020c-7%200-11-8-11-8a18.45%2018.45%200%200%201%205.06-5.94M9.9%204.24A9.12%209.12%200%200%201%2012%204c7%200%2011%208%2011%208a18.5%2018.5%200%200%201-2.16%203.19m-6.72-1.07a3%203%200%201%201-4.24-4.24%27%2F%3E%3Cline%20x1%3D%271%27%20y1%3D%271%27%20x2%3D%2723%27%20y2%3D%2723%27%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
-  pointer-events: none;
+  overflow: hidden;
+  contain: paint;
 }
 html.mask-on body[data-page="browse"] .browse-card .t-img img,
-html.mask-on body[data-page="browse"] .browse-card .t-img video,
 html.mask-on body[data-page="library-cloud"] .cloud-card .t-img img,
-html.mask-on body[data-page="library-cloud"] .cloud-card .t-img video,
 html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img img,
-html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img video,
 html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini img,
+html.mask-on body[data-page="browse"] .browse-card .t-img video,
+html.mask-on body[data-page="library-cloud"] .cloud-card .t-img video,
+html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img video,
 html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini video {
-  visibility: hidden;
-}
-html.mask-on body[data-page="browse"] .browse-card .vc-preview-label,
-html.mask-on body[data-page="library-cloud"] .cloud-card .vc-preview-label,
-html.mask-on body[data-page="library-local"] .local-grid > .thumb .vc-preview-label {
-  display: none;
+  filter: blur(var(--qm-cover-blur)) saturate(var(--qm-cover-sat)) brightness(var(--qm-cover-bright));
+  transform: scale(var(--qm-cover-scale));
 }
 html.mask-on body[data-page="browse"] .browse-card .t-name,
 html.mask-on body[data-page="library-cloud"] .cloud-card .t-name,
 html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-name,
-html.mask-on body[data-page="library-local"] .local-row .local-name-cell,
 html.mask-on body[data-page="library-local"] .local-row .local-file-name {
+  /* 虚掉的字：文字本身透明，只留柔光阴影；仍占原位，行高/换行/点击不变 */
   color: transparent;
+  text-shadow: 0 0 var(--qm-title-blur) var(--qm-title-glow);
   user-select: none;
   -webkit-user-select: none;
 }
-html.mask-on body[data-page="browse"] .browse-card .t-name,
-html.mask-on body[data-page="library-cloud"] .cloud-card .t-name,
-html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-name,
 html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
-  background: var(--surface-3);
-  border-radius: 4px;
+  color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
 }

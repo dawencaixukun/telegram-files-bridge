@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""安静模式（pm-001 收敛版）CSS 作用范围测试。
+"""安静模式（pm-001 定稿）CSS 作用范围测试。
 
-遮蔽态只对「浏览下载 / 云端归档 / 本地缓存」三页卡片的封面与片名做中性占位块：
-原图 visibility:hidden（不模糊）、.t-img::after 斜杠眼睛占位、标题 color:transparent 色块；
-其余页面/元素不受影响。
+遮蔽态只对「浏览下载 / 云端归档 / 本地缓存」三页卡片的封面与片名做磨砂玻璃处理：
+封面 img 高斯模糊（blur≥24px）+ scale + 容器 overflow:hidden；标题 color:transparent + 柔光
+text-shadow；其余页面/元素不受影响；不再整页模糊、不再 visibility:hidden。
 """
 import os
 import re
@@ -12,12 +12,6 @@ import unittest
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CSS = os.path.join(_ROOT, "static", "css", "main.css")
 _MARKER = "/* ===== 安静模式（pm-001 · 顶栏眼睛开关） ====="
-_CARDS = {
-    'browse': '.browse-card',
-    'library-cloud': '.cloud-card',
-    'library-local.grid': '.local-grid > .thumb',
-    'library-local.list': '.local-row .t-img.local-mini',
-}
 
 
 class QuietMaskCssTest(unittest.TestCase):
@@ -27,29 +21,32 @@ class QuietMaskCssTest(unittest.TestCase):
         idx = full.rindex(_MARKER)
         self.css = re.sub(r"/\*.*?\*/", "", full[idx:], flags=re.S)
 
-    def test_cover_images_hidden_not_blurred(self):
+    def test_cover_blur_scoped_to_three_pages(self):
         for sel in ('html.mask-on body[data-page="browse"] .browse-card .t-img img',
                     'html.mask-on body[data-page="library-cloud"] .cloud-card .t-img img',
                     'html.mask-on body[data-page="library-local"] .local-grid > .thumb .t-img img',
                     'html.mask-on body[data-page="library-local"] .local-row .t-img.local-mini img'):
             self.assertIn(sel, self.css)
-        self.assertIn('visibility: hidden', self.css)
-        # 不再用模糊遮罩
-        self.assertNotIn('blur(', self.css)
+        self.assertIn('filter: blur(var(--qm-cover-blur)) saturate(var(--qm-cover-sat)) brightness(var(--qm-cover-bright))', self.css)
+        self.assertIn('transform: scale(var(--qm-cover-scale))', self.css)
+        m = re.search(r'--qm-cover-blur:\s*(\d+)px', self.css)
+        self.assertTrue(m and int(m.group(1)) >= 24, m and m.group(1))
+        self.assertIn('overflow: hidden', self.css)
+        self.assertIn('contain: paint', self.css)
+        # 不再用 visibility:hidden 藏原图
+        self.assertNotIn('visibility: hidden', self.css)
 
-    def test_placeholder_eye_icon(self):
-        self.assertIn('::after', self.css)
-        self.assertIn('-webkit-mask: url("data:image/svg+xml,', self.css)
-        self.assertIn('opacity: .55', self.css)
-
-    def test_title_redaction_block(self):
+    def test_title_frosted_not_solid_block(self):
         for sel in ('body[data-page="browse"] .browse-card .t-name',
                     'body[data-page="library-cloud"] .cloud-card .t-name',
                     'body[data-page="library-local"] .local-grid > .thumb .t-name',
-                    'body[data-page="library-local"] .local-row .local-name-cell'):
+                    'body[data-page="library-local"] .local-row .local-file-name'):
             self.assertIn(sel, self.css)
         self.assertIn('color: transparent', self.css)
-        self.assertIn('background: var(--surface-3)', self.css)
+        self.assertIn('text-shadow: 0 0 var(--qm-title-blur) var(--qm-title-glow)', self.css)
+        self.assertIn('user-select: none', self.css)
+        # 标题不再用实心色块
+        self.assertNotIn('background: var(--surface-3)', self.css)
 
     def test_no_page_wide_blur_left(self):
         for sel in (".mask-on #content", ".mask-on .toast-stack",
