@@ -292,6 +292,7 @@ window.__csrfToken = csrfToken;
     if (!stack) return;
     var el = document.createElement('div');
     el.className = 'toast ' + (type || 'success');
+    if (type === 'error') el.setAttribute('role', 'alert');
     var icon = type === 'error' ? 'ic-alert' : (type === 'info' ? 'ic-info' : (type === 'warn' ? 'ic-alert' : 'ic-check'));
     // msg/sub 来自后端错误文本（不可信），必须用 textContent 注入，不能 innerHTML
     var box = document.createElement('div');
@@ -1509,7 +1510,7 @@ window.__csrfToken = csrfToken;
           { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) { if (cloudDetail && cloudDetail.path === path) cdCoverState(d); })
-      .catch(function () {});
+      .catch(function () { /* 合理忽略: 详情封面状态轮询，失败下个周期再取 */ });
   };
   window.__cloudDetailCover = function () {
     if (!cloudDetail) return;
@@ -2245,9 +2246,9 @@ window.openlistCard = function openlistCard() {
         fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            self.publicBase = (d && d.config && d.config.publicBaseUrl) || '';
-          })
-          .catch(function () {});
+      self.publicBase = (d && d.config && d.config.publicBaseUrl) || '';
+    })
+    .catch(function () { /* 合理忽略: 仅预填表单值，失败保持空值 */ });
       },
       savePublicBase: function () {
         if (this.savingBase) return;
@@ -2412,9 +2413,9 @@ window.openlistCard = function openlistCard() {
             var active = d.status.enabled &&
               ((d.status.used || 0) > 0 || (d.status.queuedCount || 0) > 0);
             var bar = document.getElementById('throttleBar');
-            if (bar && active) bar.style.display = '';
-          })
-          .catch(function () {});
+        if (bar && active) bar.style.display = '';
+      })
+      .catch(function () { /* 合理忽略: 节流状态轮询，失败等下个周期 */ });
       }
     };
   };
@@ -2473,12 +2474,12 @@ window.openlistCard = function openlistCard() {
         var self = this;
         fetch('/api/throttle/config', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
-          .then(function (d) { if (d && d.ok && d.config) self.cfg = d.config; })
-          .catch(function () {});
+      .then(function (d) { if (d && d.ok && d.config) self.cfg = d.config; })
+      .catch(function () { /* 合理忽略: 节流页初始加载，失败保留默认值 */ });
         fetch('/api/throttle/status', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
-          .then(function (d) { if (d && d.ok && d.status) self.st = d.status; })
-          .catch(function () {});
+      .then(function (d) { if (d && d.ok && d.status) self.st = d.status; })
+      .catch(function () { /* 合理忽略: 节流状态初始加载，失败下个周期再取 */ });
       },
       applyProfile: function () {
         var p = this.cfg.profiles && this.cfg.profiles[this.cfg.profile];
@@ -2607,10 +2608,10 @@ window.openlistCard = function openlistCard() {
             if (d && d.ok) {
               disk = { usage: Number(d.usagePercent) || 0, free: Number(d.freeGB) || 0 };
               self.cfg.diskUsagePercent = disk.usage;
-              self.cfg.diskFreeGB = disk.free;
-            }
-          })
-          .catch(function () {});
+        self.cfg.diskFreeGB = disk.free;
+      }
+    })
+    .catch(function () { /* 合理忽略: 磁盘用量刷新，失败保留上次数值 */ });
         fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) {
@@ -2631,7 +2632,7 @@ window.openlistCard = function openlistCard() {
               }
             }
           })
-          .catch(function () {});
+          .catch(function () { /* 合理忽略: 归档目录预填，失败时点归档按钮会再取 */ });
       },
       /* 关键词分流规则表（用户 m06028）：{id, keyword, dir, enabled}。
          id 只用于 Alpine x-for 的稳定 key，后端按 id 原样回存。 */
@@ -2771,10 +2772,10 @@ window.openlistCard = function openlistCard() {
           .then(function (r) { return r.json(); })
           .then(function (d) {
             if (d && d.ok && d.config) {
-              self.cfg = d.config;
-            }
-          })
-          .catch(function () {});
+        self.cfg = d.config;
+      }
+    })
+    .catch(function () { /* 合理忽略: 通知设置初始加载，失败保持默认值 */ });
       },
       save: function () {
         var self = this;
@@ -2851,10 +2852,10 @@ window.openlistCard = function openlistCard() {
               self.cfg.token = d.token || '';
               self.cfg.masked = d.masked || '';
               self.cfg.length = d.length || 0;
-              self.cfg.path = d.path || '.ext_token';
-            }
-          })
-          .catch(function () {});
+      self.cfg.path = d.path || '.ext_token';
+    }
+  })
+  .catch(function () { /* 合理忽略: 扩展令牌状态加载，失败保持空白 */ });
       },
       copyToken: function () {
         var t = this.cfg.token || '';
@@ -3053,8 +3054,8 @@ window.openlistCard = function openlistCard() {
         if (direct && viaProxy && video.dataset.usingFallback !== '1') {
           video.dataset.usingFallback = '1';
           if (window.__toast) window.__toast('代理流失败，已回退直链播放（本次流量不计入统计）', 'info');
-          video.src = direct;
-          video.play().catch(function () {});
+      video.src = direct;
+      video.play().catch(function () { /* 合理忽略: 自动播放被浏览器策略拦截，用户点播放即可 */ });
         }
       });
     }
@@ -3074,8 +3075,8 @@ window.openlistCard = function openlistCard() {
             video.dataset.directUrl = d.url;
             video.dataset.proxyUrl = proxyUrl;
             video.src = proxyUrl;
-            video.style.display = 'block';
-            video.play().catch(function () {});
+    video.style.display = 'block';
+    video.play().catch(function () { /* 合理忽略: 自动播放被浏览器策略拦截，用户点播放即可 */ });
           }
         } else {
           if (errEl) {
@@ -3183,10 +3184,10 @@ window.openlistCard = function openlistCard() {
         .then(function (r) { return r.json(); })
         .then(function (res) {
           if (res && res.ok && res.data) {
-            updateUI(res.data);
-          }
-        })
-        .catch(function () {});
+        updateUI(res.data);
+      }
+    })
+    .catch(function () { /* 合理忽略: FloodWait 状态轮询，失败下个周期重试 */ });
     }
 
     if (typeof window !== 'undefined') {
@@ -3264,10 +3265,10 @@ window.openlistCard = function openlistCard() {
               self.st.suspendedTasksCount = res.data.suspendedTasksCount || 0;
               var m = Math.floor(self.st.remainingSeconds / 60);
               var s = self.st.remainingSeconds % 60;
-              self.st.formattedRemaining = (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
-            }
-          })
-          .catch(function () {});
+      self.st.formattedRemaining = (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
+    }
+  })
+  .catch(function () { /* 合理忽略: 节流倒计时轮询，失败下个周期重试 */ });
       },
       resetCooldown: function () {
         var self = this;
@@ -3991,10 +3992,10 @@ window.openlistCard = function openlistCard() {
             if (d && d.ok && d.summary) {
               self.total = d.summary.total || 0;
               self.categories = d.summary.categories || self.categories;
-              self.failedJobs = d.failedJobs || [];
-            }
-          })
-          .catch(function () {});
+      self.failedJobs = d.failedJobs || [];
+      }
+    })
+    .catch(function () { /* 合理忽略: 归档摘要轮询，失败下个周期重试 */ });
       },
       get filteredJobs() {
         if (this.activeCategory === 'all') return this.failedJobs;
@@ -4066,7 +4067,9 @@ window.openlistCard = function openlistCard() {
               self.load();
             }
           })
-          .catch(function () {});
+          .catch(function () {
+            window.__toast(verifyOnly ? '核验没成功' : '重试没成功', 'error', '网络连接中断，检查后重试');
+          });
       },
       /* 删除失败记录：从告警中心移除死记录（只删记录，不动文件本体）。
          即时生效 + toast 反馈，无确认框（用户交互偏好）。
@@ -4326,7 +4329,7 @@ window.openlistCard = function openlistCard() {
             window.__DEFAULT_ARCH_DIR = d.config.defaultDir;
           }
         })
-        .catch(function () {});
+        .catch(function () { /* 合理忽略: 仅预取归档默认目录，失败时打开弹窗会重取 */ });
     }
     if (document.querySelector('[data-arch-btn], [data-arch-pill]')) {
       __archPollStart();
@@ -4392,7 +4395,7 @@ window.openlistCard = function openlistCard() {
         prefetchInflight++;
         try {
           fetch(href, { method: 'GET', credentials: 'same-origin', priority: 'low' })
-            .catch(function () {})
+            .catch(function () { /* 合理忽略: 链接预取失败，最多多等一次正常导航 */ })
             .then(function () { prefetchInflight--; });
         } catch (e) {
           prefetchInflight--;

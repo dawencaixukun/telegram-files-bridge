@@ -348,5 +348,60 @@
       if (window.__pageOnLeave) window.__pageOnLeave(function () { if (timer) clearInterval(timer); });
     })();
   </script>
+
+  <script>
+    /* 全局 htmx 失败提示（全站唯一一份，所有页面共用）：请求 4xx/5xx 或网络断时弹 error toast。
+       只负责“告诉用户”，不拦截 htmx 自身的 swap/afterSwap；文案永不含状态码、路径、堆栈。 */
+    (function () {
+      var lastShown = {};          // "msg|status|path" -> 时间戳，3 秒内同错误只弹一次
+      var WINDOW_MS = 3000;
+      function subFor(status, networkErr) {
+        if (networkErr || !status) return '网络连接中断，检查后重试';
+        if (status === 401 || status === 403) return '登录可能已过期，请重新登录';
+        if (status === 404) return '内容已被移除，刷新看看';
+        if (status === 409 || status === 422) return '数据已变化，刷新后再试';
+        if (status === 408 || status === 504) return '等太久了，后台可能还在处理，稍后刷新';
+        return '服务端开小差了，稍后再试一次';
+      }
+      var BAD_RE = /Traceback|File\s*"|errno|[A-Za-z]:\\|\/Users\/|\/home\/|\/root\/|token/i;
+      function pickSub(status, networkErr, xhr) {
+        var h = '';
+        try { h = (xhr && xhr.getResponseHeader && xhr.getResponseHeader('X-Error-Message')) || ''; } catch (e) { h = ''; }
+        h = String(h).trim();
+        try { h = decodeURIComponent(h); } catch (e) { /* 非百分号编码就原样用 */ }
+        if (h && h.length <= 80 && !BAD_RE.test(h)) return h;
+        return subFor(status, networkErr);
+      }
+      function onError(evt, networkErr) {
+        try {
+          var d = (evt && evt.detail) || {};
+          var xhr = d.xhr || null;
+          var elt = d.elt || (evt && evt.target) || null;
+          if (elt && elt.classList) elt.classList.remove('htmx-request');
+          var status = networkErr ? 0 : ((xhr && xhr.status) || 0);
+          var path = (d.pathInfo && d.pathInfo.requestPath) || (xhr && xhr.responseURL) || window.location.pathname;
+          var msg = '操作没成功';
+          var sub = pickSub(status, networkErr, xhr);
+          var key = msg + '|' + status + '|' + path;
+          var now = Date.now();
+          if (lastShown[key] && now - lastShown[key] < WINDOW_MS) return;
+          lastShown[key] = now;
+          if (Object.keys(lastShown).length > 50) { lastShown = {}; lastShown[key] = now; }
+          if (typeof window.__toast !== 'function' || !document.getElementById('toastStack')) {
+            if (window.console && console.error) console.error('[htmx-error]', status, path);
+            return;
+          }
+          try { window.__toast(msg, 'error', sub); } catch (e) {
+            if (window.console && console.error) console.error('[htmx-error]', status, path);
+          }
+        } catch (e) { /* 提示失败也不能影响页面 */ }
+      }
+      function bind() {
+        document.body.addEventListener('htmx:responseError', function (evt) { onError(evt, false); });
+        document.body.addEventListener('htmx:sendError', function (evt) { onError(evt, true); });
+      }
+      if (document.body) bind(); else document.addEventListener('DOMContentLoaded', bind);
+    })();
+  </script>
 </body>
 </html>

@@ -83,6 +83,24 @@ async def _app_auth_gate(request: Request, call_next):
 app.middleware("http")(_app_auth_gate)
 app.middleware("http")(security_headers)
 
+# 验收调试入口：?__simulate_error=1 返回 500 + X-Error-Message（前端 toast 联调用）。
+# 默认关闭，只有环境变量 TGB_DEBUG_SIMULATE_ERROR=1 时才生效；未开启时等同普通参数，被各路由忽略。
+@app.middleware("http")
+async def _debug_simulate_error(request: Request, call_next):
+    if (os.environ.get("TGB_DEBUG_SIMULATE_ERROR") == "1"
+            and request.query_params.get("__simulate_error") == "1"):
+        from fastapi.responses import JSONResponse
+        from urllib.parse import quote
+        # HTTP 头只能放 latin-1：中文文案按 UTF-8 百分号编码，前端 decodeURIComponent 还原
+        return JSONResponse(
+            {"ok": False, "message": "模拟的服务端错误"},
+            status_code=500,
+            headers={"X-Error-Message": quote("服务端开小差了，稍后再试一次", safe=""),
+                     "Cache-Control": "no-store"},
+        )
+    return await call_next(request)
+
+
 # ---------------------------------------------------------------------
 # 4. 挂载领域子路由
 # ---------------------------------------------------------------------
