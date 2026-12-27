@@ -27,11 +27,10 @@ patch_backup.py
 htmlcov/
 # 设计评审用的本地渲染产物（真实页面快照 + 截图），不入库
 .design/
-# 本地 pytest 回归套件：只在本机运行，不入库（多后端测试例外，随 test 分支验证）
-/tests/*
-!/tests/test_multi_backend.py
-!/tests/test_state_io.py
-!/tests/test_archive_job_pick.py
+# 回归测试默认入库（tests/test_*.py 全部跟踪）；仅忽略本地临时产物
+/tests/*.log
+/tests/*.tmp
+/tests/.pytest_cache/
 
 # Kurigram PoC / 后端 session 产物（等同账号凭据，绝不入库）
 *.session
