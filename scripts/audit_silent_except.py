@@ -48,9 +48,9 @@ HOT_FUNC_RE = re.compile(r"(poll|tick|heartbeat|watch|monitor|loop|retry|_bg|bac
 
 
 class Finding:
-    __slots__ = ("path", "lineno", "func", "exc_type", "category", "reason", "hot")
+    __slots__ = ("path", "lineno", "func", "exc_type", "category", "reason", "hot", "tier")
 
-    def __init__(self, path, lineno, func, exc_type, category, reason="", hot=False):
+    def __init__(self, path, lineno, func, exc_type, category, reason="", hot=False, tier="wide"):
         self.path = path
         self.lineno = lineno
         self.func = func
@@ -58,6 +58,7 @@ class Finding:
         self.category = category      # bare-pure | bare-fallback | intentional | handled
         self.reason = reason
         self.hot = hot
+        self.tier = tier              # wide | narrow
 
 
 def _exc_type_name(handler):
@@ -68,6 +69,20 @@ def _exc_type_name(handler):
         return ast.unparse(t)
     except Exception:
         return "?"
+
+
+_WIDE_EXC_RE = re.compile(r"\b(Exception|BaseException)\b")
+
+
+def _is_wide_exc(handler):
+    """wide = 裸 except / Exception / BaseException（含元组里带它们的）；其余算 narrow。"""
+    if handler.type is None:
+        return True
+    try:
+        text = ast.unparse(handler.type)
+    except Exception:
+        return True
+    return bool(_WIDE_EXC_RE.search(text))
 
 
 def _is_log_call(call):
@@ -168,7 +183,8 @@ class Visitor(ast.NodeVisitor):
                 cat = "intentional"
             else:
                 cat = _classify(body)
-        self.findings.append(Finding(self.relpath, node.lineno, cur, exc, cat, reason, hot))
+        tier = "wide" if _is_wide_exc(node) else "narrow"
+        self.findings.append(Finding(self.relpath, node.lineno, cur, exc, cat, reason, hot, tier))
         self.generic_visit(node)
 
 
@@ -205,7 +221,7 @@ def scan(include_tests):
 
 
 def _baseline_commit():
-    """\u5F53\u524D HEAD \u7684\u77ED hash\uFF08\u786E\u5B9A\u6027\u5B57\u6BB5\uFF1A\u540C\u4E00 commit \u6C38\u8FDC\u540C\u503C\uFF09\uFF1B\u5931\u8D25\u8FD4\u56DE unknown\u3002"""
+    """当前 HEAD 的短 hash（确定性字段：同一 commit 永远同值）；失败返回 unknown。"""
     try:
         import subprocess
         res = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=_ROOT,
@@ -226,6 +242,8 @@ def _summary(findings, broken, include_tests, commit):
         "total_except": len(findings),
         "handled": len(handled),
         "swallowed": len(bare),
+        "bare_wide": len([f for f in bare if f.tier == "wide"]),
+        "bare_narrow": len([f for f in bare if f.tier == "narrow"]),
         "intentional": len(intentional),
         "swallowed_pure": len([f for f in bare if f.category == "bare-pure"]),
         "swallowed_fallback": len([f for f in bare if f.category == "bare-fallback"]),
@@ -244,63 +262,69 @@ def render_report(findings, broken, include_tests, commit):
     fallback = [f for f in bare if f.category == "bare-fallback"]
     hot_bare = [f for f in bare if f.hot]
 
-    # \u6B63\u6587\u4E0D\u542B\u4EFB\u4F55\u65F6\u95F4\u6233\uFF08\u8F93\u51FA\u5BF9\u540C\u4E00 commit \u9010\u5B57\u8282\u53EF\u590D\u73B0\uFF09\uFF1B\u65F6\u95F4\u53EA\u5199\u8FDB\u6587\u4EF6\u540D
+    # 正文不含任何时间戳（输出对同一 commit 逐字节可复现）；时间只写进文件名
     L = []
-    L.append("# \u9759\u9ED8\u5F02\u5E38\u5BA1\u8BA1\u62A5\u544A\uFF08audit_silent_except\uFF09")
+    L.append("# 静默异常审计报告（audit_silent_except）")
     L.append("")
-    L.append("- \u626B\u63CF\u8303\u56F4\uFF1A%s" % ("\u5168\u90E8\uFF08\u542B tests/\u3001scripts/\uFF09" if include_tests else "\u751F\u4EA7\u4EE3\u7801\uFF08\u4E0D\u542B tests/\u3001scripts/\uFF09"))
-    L.append("- \u5224\u5B9A\u89C4\u5219\uFF1A\u89C1 `scripts/audit_silent_except.py` \u5934\u90E8\u6CE8\u91CA\uFF08AST \u5224\u5B9A\uFF0C\u4E0D\u9760\u4EBA\u773C\uFF09")
-    L.append("- \u590D\u8DD1\uFF1A`python scripts/audit_silent_except.py`\uFF08\u52A0 `--json` \u8F93\u51FA\u673A\u5668\u53EF\u8BFB\u6458\u8981\uFF09")
+    L.append("- 扫描范围：%s" % ("全部（含 tests/、scripts/）" if include_tests else "生产代码（不含 tests/、scripts/）"))
+    L.append("- 判定规则：见 `scripts/audit_silent_except.py` 头部注释（AST 判定，不靠人眼）")
+    L.append("- 复跑：`python scripts/audit_silent_except.py`（加 `--json` 输出机器可读摘要）")
     L.append("")
-    L.append("## \u57FA\u7EBF\u5B57\u6BB5")
+    L.append("## 基线字段")
     L.append("")
     L.append("```text")
     L.append("total_except: %d" % len(findings))
     L.append("swallowed: %d" % len(bare))
+    L.append("bare_wide: %d" % len([f for f in bare if f.tier == "wide"]))
+    L.append("bare_narrow: %d" % len([f for f in bare if f.tier == "narrow"]))
     L.append("intentional: %d" % len(intentional))
     L.append("baseline_commit: %s" % commit)
     L.append("```")
     L.append("")
-    L.append("## \u603B\u89C8")
+    L.append("## 总览")
     L.append("")
-    L.append("| \u6307\u6807 | \u6570\u91CF |")
+    L.append("| 指标 | 数量 |")
     L.append("|---|---:|")
-    L.append("| except \u5904\u7406\u5668\u603B\u6570 | %d |" % len(findings))
-    L.append("| \u5DF2\u5904\u7406\uFF08\u6709 log/raise/\u53EF\u89C2\u6D4B\u8FD4\u56DE\uFF09 | %d |" % len(handled))
-    L.append("| **\u88F8\u541E\uFF08\u5F85\u4FEE\uFF09** | **%d** |" % len(bare))
-    L.append("| \u251C \u4EC5 pass/continue/return None\uFF08pure\uFF09 | %d |" % len(pure))
-    L.append("| \u2514 \u8D4B\u503C/\u515C\u5E95\u4F46\u65E0\u65E5\u5FD7\uFF08fallback\uFF09 | %d |" % len(fallback))
-    L.append("| \u663E\u5F0F\u8C41\u514D\uFF08`# intentional-silent: \u539F\u56E0`\uFF09 | %d |" % len(intentional))
-    L.append("| \u88F8\u541E\u4E2D\u4F4D\u4E8E\u70ED\u70B9\u8DEF\u5F84\uFF08\u51FD\u6570\u540D\u542B poll/watch/loop \u7B49\uFF09 | %d |" % len(hot_bare))
+    L.append("| except 处理器总数 | %d |" % len(findings))
+    L.append("| 已处理（有 log/raise/可观测返回） | %d |" % len(handled))
+    L.append("| **裸吞（待修）** | **%d** |" % len(bare))
+    L.append("| ├ Tier A · wide（`Exception`/`BaseException`/裸 `except`）→ `--max-bare` 只计这档 | %d |" % len([f for f in bare if f.tier == "wide"]))
+    L.append("| └ Tier B · narrow（具体异常类型）→ 只进报告 | %d |" % len([f for f in bare if f.tier == "narrow"]))
+    L.append("| ├ 仅 pass/continue/return None（pure） | %d |" % len(pure))
+    L.append("| └ 赋值/兜底但无日志（fallback） | %d |" % len(fallback))
+    L.append("| 显式豁免（`# intentional-silent: 原因`） | %d |" % len(intentional))
+    L.append("| 裸吞中位于热点路径（函数名含 poll/watch/loop 等） | %d |" % len(hot_bare))
     L.append("")
     if broken:
-        L.append("## \u89E3\u6790\u5931\u8D25\u6587\u4EF6")
+        L.append("## 解析失败文件")
         L.append("")
         for b in broken:
             L.append("- `%s`" % b)
         L.append("")
 
+    wide_by_file = Counter(f.path for f in bare if f.tier == "wide")
+    narrow_by_file = Counter(f.path for f in bare if f.tier == "narrow")
     by_file = sorted(Counter(f.path for f in bare).items(), key=lambda kv: (-kv[1], kv[0]))
-    L.append("## \u88F8\u541E\u6309\u6587\u4EF6\u5206\u5E03\uFF08Top 20\uFF09")
+    L.append("## 裸吞按文件分布（Top 20，分档）")
     L.append("")
-    L.append("| \u6587\u4EF6 | \u88F8\u541E\u6570 |")
-    L.append("|---|---:|")
+    L.append("| 文件 | 裸吞总数 | Tier A · wide | Tier B · narrow |")
+    L.append("|---|---:|---:|---:|")
     for path, n in by_file[:20]:
-        L.append("| `%s` | %d |" % (path, n))
+        L.append("| `%s` | %d | %d | %d |" % (path, n, wide_by_file.get(path, 0), narrow_by_file.get(path, 0)))
     L.append("")
 
-    L.append("## \u88F8\u541E\u6309\u5F02\u5E38\u7C7B\u578B\u5206\u5E03")
+    L.append("## 裸吞按异常类型分布")
     L.append("")
-    L.append("| \u5F02\u5E38\u7C7B\u578B | \u88F8\u541E\u6570 |")
+    L.append("| 异常类型 | 裸吞数 |")
     L.append("|---|---:|")
     for exc, n in sorted(Counter(f.exc_type for f in bare).items(), key=lambda kv: (-kv[1], kv[0])):
         L.append("| `%s` | %d |" % (exc, n))
     L.append("")
 
-    L.append("## \u88F8\u541E\u660E\u7EC6\uFF08P0b \u5F85\u8865\u65E5\u5FD7\uFF09")
+    L.append("## 裸吞明细（P0b 待补日志）")
     L.append("")
     if not bare:
-        L.append("\uFF08\u65E0\uFF09")
+        L.append("（无）")
         L.append("")
     else:
         cur_path = None
@@ -311,18 +335,18 @@ def render_report(findings, broken, include_tests, commit):
                     L.append("")
                 L.append("### `%s`" % cur_path)
                 L.append("")
-                L.append("| \u884C | \u51FD\u6570 | \u5F02\u5E38\u7C7B\u578B | \u5B50\u7C7B | \u70ED\u70B9 |")
-                L.append("|---:|---|---|---|---|")
-            L.append("| %d | `%s` | `%s` | %s | %s |" % (f.lineno, f.func, f.exc_type, f.category, "hot" if f.hot else ""))
+                L.append("| 行 | 函数 | 异常类型 | 分档 | 子类 | 热点 |")
+                L.append("|---:|---|---|---|---|---|")
+            L.append("| %d | `%s` | `%s` | %s | %s | %s |" % (f.lineno, f.func, f.exc_type, f.tier, f.category, "hot" if f.hot else ""))
         L.append("")
 
-    L.append("## \u663E\u5F0F\u8C41\u514D\u660E\u7EC6")
+    L.append("## 显式豁免明细")
     L.append("")
     if not intentional:
-        L.append("\uFF08\u65E0\uFF09")
+        L.append("（无）")
         L.append("")
     else:
-        L.append("| \u6587\u4EF6 | \u884C | \u51FD\u6570 | \u5F02\u5E38\u7C7B\u578B | \u539F\u56E0 |")
+        L.append("| 文件 | 行 | 函数 | 异常类型 | 原因 |")
         L.append("|---|---:|---|---|---|")
         for f in sorted(intentional, key=lambda x: (x.path, x.lineno)):
             L.append("| `%s` | %d | `%s` | `%s` | %s |" % (f.path, f.lineno, f.func, f.exc_type, f.reason))
@@ -331,15 +355,17 @@ def render_report(findings, broken, include_tests, commit):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="\u626B\u63CF except \u5757\u5185\u65E0 log/raise \u7684\u9759\u9ED8\u5F02\u5E38")
-    ap.add_argument("--include-tests", action="store_true", help="\u8FDE tests/\u3001scripts/ \u4E00\u8D77\u626B\u63CF")
+    ap = argparse.ArgumentParser(description="扫描 except 块内无 log/raise 的静默异常")
+    ap.add_argument("--include-tests", action="store_true", help="连 tests/、scripts/ 一起扫描")
     ap.add_argument("--out", default=None,
-                    help="\u62A5\u544A\u8F93\u51FA\u8DEF\u5F84\uFF08\u76F8\u5BF9\u4ED3\u5E93\u6839\uFF09\uFF1B\u9ED8\u8BA4 docs/reports/silent_except_report_<YYYY-MM-DD>.md\uFF1B\u4F20 '-' \u4E0D\u5199\u6587\u4EF6")
+                    help="报告输出路径（相对仓库根）；默认 docs/reports/silent_except_report_<YYYY-MM-DD>.md；传 '-' 不写文件")
     ap.add_argument("--max-bare", type=int, default=-1,
-                    help="\u88F8\u541E\u6570\u91CF\u4E0A\u9650\uFF1B\u8D85\u8FC7\u5219\u9000\u51FA\u7801 1\u3002\u9ED8\u8BA4 -1 = warn-only \u4E0D\u963B\u65AD")
-    ap.add_argument("--top", type=int, default=10, help="\u6587\u672C\u6458\u8981\u4E2D\u5217\u51FA\u7684\u6587\u4EF6\u6570")
-    ap.add_argument("--json", action="store_true", help="stdout \u53EA\u8F93\u51FA\u4E00\u884C\u673A\u5668\u53EF\u8BFB JSON \u6458\u8981")
-    ap.add_argument("--no-report", action="store_true", help="\u4E0D\u5199 markdown \u62A5\u544A\uFF08\u7B49\u4EF7\u4E8E --out -\uFF09")
+                    help="所选分档的裸吞数量上限；超过则退出码 1。默认 -1 = warn-only 不阻断")
+    ap.add_argument("--tier", choices=("wide", "narrow", "all"), default="wide",
+                    help="--max-bare 统计哪一档：wide（默认，Tier A）/ narrow / all")
+    ap.add_argument("--top", type=int, default=10, help="文本摘要中列出的文件数")
+    ap.add_argument("--json", action="store_true", help="stdout 只输出一行机器可读 JSON 摘要")
+    ap.add_argument("--no-report", action="store_true", help="不写 markdown 报告（等价于 --out -）")
     args = ap.parse_args()
 
     findings, broken = scan(args.include_tests)
@@ -356,30 +382,35 @@ def main():
             fh.write(render_report(findings, broken, args.include_tests, commit))
         report_path_rel = os.path.relpath(out_path, _ROOT).replace("\\", "/")
 
-    failed = bool(broken) or (args.max_bare >= 0 and summary["swallowed"] > args.max_bare)
+    gate_key = {"wide": "bare_wide", "narrow": "bare_narrow", "all": "swallowed"}[args.tier]
+    gated = summary[gate_key]
+    failed = bool(broken) or (args.max_bare >= 0 and gated > args.max_bare)
 
     if args.json:
         payload = dict(summary)
         payload["report"] = report_path_rel
+        payload["gate_tier"] = args.tier
+        payload["gated_count"] = gated
         payload["failed"] = failed
         print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
     else:
-        print("[audit_silent_except] except \u603B\u6570=%d  \u5DF2\u5904\u7406=%d  \u88F8\u541E=%d  \u663E\u5F0F\u8C41\u514D=%d  \u89E3\u6790\u5931\u8D25=%d  commit=%s"
+        print("[audit_silent_except] except 总数=%d  已处理=%d  裸吞=%d（wide=%d narrow=%d）  显式豁免=%d  解析失败=%d  commit=%s"
               % (summary["total_except"], summary["handled"], summary["swallowed"],
+                 summary["bare_wide"], summary["bare_narrow"],
                  summary["intentional"], summary["broken_files"], commit))
         for path, n in sorted(summary["by_file"].items(), key=lambda kv: (-kv[1], kv[0]))[:args.top]:
             print("  %3d  %s" % (n, path))
         if report_path_rel:
-            print("[audit_silent_except] \u62A5\u544A\u5DF2\u5199\u5165 %s" % report_path_rel)
+            print("[audit_silent_except] 报告已写入 %s" % report_path_rel)
 
     if broken:
-        sys.stderr.write("[audit_silent_except] \u5B58\u5728\u65E0\u6CD5\u89E3\u6790\u7684\u6587\u4EF6\uFF0C\u6309\u5931\u8D25\u5904\u7406\n")
+        sys.stderr.write("[audit_silent_except] 存在无法解析的文件，按失败处理\n")
         return 1
-    if args.max_bare >= 0 and summary["swallowed"] > args.max_bare:
-        sys.stderr.write("[audit_silent_except] FAIL: \u88F8\u541E %d > \u4E0A\u9650 %d\n" % (summary["swallowed"], args.max_bare))
+    if args.max_bare >= 0 and gated > args.max_bare:
+        sys.stderr.write("[audit_silent_except] FAIL: %s 档裸吞 %d > 上限 %d\n" % (args.tier, gated, args.max_bare))
         return 1
     if not args.json and args.max_bare < 0:
-        print("[audit_silent_except] warn-only\uFF1A\u672A\u8BBE\u95E8\u7981\u9608\u503C\uFF08--max-bare\uFF09\uFF0C\u4E0D\u963B\u65AD\u6784\u5EFA")
+        print("[audit_silent_except] warn-only：未设门禁阈值（--max-bare），不阻断构建")
     return 0
 
 
