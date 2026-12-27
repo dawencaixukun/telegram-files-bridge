@@ -3885,3 +3885,22 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .thumb .t-img { aspect-ratio: 16 / 12; }
   .vc-play { width:48px; height:48px; }
 }
+
+
+/* ===== 安静模式（pm-001 · 顶栏眼睛开关） =====
+   一个 body/html 级 class 一把糊住所有名称、路径与画面；htmx 局部刷新出的新节点
+   自动继承，不逐个元素改 DOM。开关按钮在 topbar 里，不在遮罩范围内。 */
+:is(html, body).mask-on #content,
+:is(html, body).mask-on .toast-stack,
+:is(html, body).mask-on .modal,
+:is(html, body).mask-on .dropdown {
+  filter: blur(14px) saturate(.55) brightness(.85);
+}
+:is(html, body).mask-on #content img,
+:is(html, body).mask-on #content video,
+:is(html, body).mask-on .modal img,
+:is(html, body).mask-on .modal video {
+  /* 画面再多一层强模糊 + 压暗，加一点 scale 防止边缘像素泄露 */
+  filter: blur(22px) brightness(.45);
+  transform: scale(1.06);
+}

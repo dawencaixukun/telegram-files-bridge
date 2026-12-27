@@ -24,6 +24,19 @@
       } catch (e) { /* default dark */ }
     })();
   </script>
+  <script>
+    /* 安静模式（pm-001）引导：必须在 <head> 里同步读取，首帧就是遮住的，
+       否则刷新时会闪出片名 / 缩略图。标在 <html> 上，body 解析后由 app.js 同步到 body。 */
+    (function () {
+      try {
+        if (localStorage.getItem('tg-quiet-mask') === '1') {
+          document.documentElement.classList.add('mask-on');
+          document.documentElement.dataset.maskOrigTitle = document.title;
+          document.title = 'tgb';
+        }
+      } catch (e) { /* 禁用存储：默认不遮 */ }
+    })();
+  </script>
   {# 静态资源版本戳由 core/templates.py 的 asset_v() 按文件内容哈希自动生成。
      绝不要改回手写固定字符串：改了 CSS/JS 但忘了改版本号，浏览器会一直用
      max-age=86400 的旧缓存，用户刷新也看不到改动（历史缺陷）。 #}
@@ -194,6 +207,10 @@
               </div>
             </div>
           </div>
+
+          <button class="icon-btn" id="maskBtn" aria-label="安静模式：一键遮住所有名称与画面" aria-pressed="false" title="安静模式（B）" onclick="window.__toggleMask()">
+            <svg id="maskIcon"><use href="#ic-eye"/></svg>
+          </button>
 
           <button class="icon-btn" id="themeBtn" aria-label="切换深浅色主题" onclick="window.__toggleTheme()">
             <svg id="themeIcon"><use href="#ic-moon"/></svg>

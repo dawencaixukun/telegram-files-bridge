@@ -264,6 +264,53 @@ window.__csrfToken = csrfToken;
   // sync icon on load (首次加载时；boost 重执行无需重复)
   if (firstBoot) applyTheme(currentTheme());
 
+  /* ---------------- 安静模式（pm-001 · quiet mask） ----------------
+     遮罩本身全是 CSS（html/body.mask-on），这里只负责：切 class、存 localStorage、
+     改 <title>、换眼睛图标、快捷键 B。 */
+  var MASK_KEY = 'tg-quiet-mask';
+  function maskStored() {
+    try { return localStorage.getItem(MASK_KEY) === '1'; } catch (e) { return false; }
+  }
+  function applyMask(on, persist) {
+    var html = document.documentElement;
+    on = !!on;
+    if (html) html.classList.toggle('mask-on', on);
+    if (document.body) document.body.classList.toggle('mask-on', on);
+    if (on) {
+      if (html && !html.dataset.maskOrigTitle) html.dataset.maskOrigTitle = document.title;
+      document.title = 'tgb';
+    } else if (html && html.dataset.maskOrigTitle) {
+      document.title = html.dataset.maskOrigTitle;
+      html.dataset.maskOrigTitle = '';
+    }
+    var btn = document.getElementById('maskBtn');
+    if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    var ic = document.getElementById('maskIcon');
+    if (ic) ic.setAttribute('href', on ? '#ic-eye-off' : '#ic-eye');
+    if (persist) {
+      try { localStorage.setItem(MASK_KEY, on ? '1' : '0'); } catch (e) { /* 无存储：仅本页生效 */ }
+    }
+  }
+  window.__toggleMask = function () {
+    var on = !(document.body && document.body.classList.contains('mask-on'));
+    applyMask(on, true);
+  };
+  // 首次加载：把 <head> 引导加在 <html> 上的 mask-on 同步到 body，并补齐图标 / 标题状态
+  if (firstBoot) applyMask(maskStored(), false);
+
+  // 快捷键 B 切换；焦点在输入控件里不触发（Ctrl / Alt / Meta 组合键也放行给浏览器）
+  if (firstBoot && typeof document !== 'undefined') {
+    document.addEventListener('keydown', function (ev) {
+      if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key !== 'b' && ev.key !== 'B') return;
+      var t = ev.target || {};
+      var tag = (t.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+      ev.preventDefault();
+      window.__toggleMask();
+    });
+  }
+
   /* ---------------- htmx 生命周期 ---------------- */
   if (firstBoot && typeof document !== 'undefined') {
     // 离开当前页面前：断开 SSE、销毁图表等（注册表见文件头）
