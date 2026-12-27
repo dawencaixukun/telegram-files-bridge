@@ -363,7 +363,7 @@
         if (status === 408 || status === 504) return '等太久了，后台可能还在处理，稍后刷新';
         return '服务端开小差了，稍后再试一次';
       }
-      var BAD_RE = /Traceback|File\s*"|errno|[A-Za-z]:\\|\/Users\/|\/home\/|\/root\/|token/i;
+      var BAD_RE = /Traceback|File\s*"|errno|[A-Za-z]:\\|\/Users\/|\/home\/|\/root\/|token|file_id|uniqueId/i;
       function pickSub(status, networkErr, xhr) {
         var h = '';
         try { h = (xhr && xhr.getResponseHeader && xhr.getResponseHeader('X-Error-Message')) || ''; } catch (e) { h = ''; }
