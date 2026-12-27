@@ -44,7 +44,7 @@ services:
         condition: service_started
 
   rqbit:
-    image: rqbit/rqbit:9.1.0
+    image: ikatson/rqbit:9.1.0
     container_name: tgb-rqbit
     restart: unless-stopped
     # 命令与 vps1 上 rqbit.service 的 ExecStart 一致，只把绝对路径换成容器内
