@@ -3888,19 +3888,21 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 
 
 /* ===== 安静模式（pm-001 · 顶栏眼睛开关） =====
-   一个 body/html 级 class 一把糊住所有名称、路径与画面；htmx 局部刷新出的新节点
-   自动继承，不逐个元素改 DOM。开关按钮在 topbar 里，不在遮罩范围内。 */
-:is(html, body).mask-on #content,
-:is(html, body).mask-on .toast-stack,
-:is(html, body).mask-on .modal,
-:is(html, body).mask-on .dropdown {
-  filter: blur(14px) saturate(.55) brightness(.85);
+   只遮「浏览下载」和「云端归档」两页卡片上的封面与片名/文件名标题；其余页面、
+   按钮、大小/时间/状态标签一律照常显示（owner 2026-12-27 收敛，不再整页 blur）。
+   页面用 body[data-page] 限定，元素用卡片内的 .t-img img / .t-name 限定 ——
+   htmx 局部刷新（加载更多、重渲染）出的新卡片自动继承，不逐个改 DOM。
+   「本地缓存」页（body[data-page="library-local"]）目前不遮，要一并遮加同款选择器即可。 */
+html.mask-on body[data-page="browse"] .thumb .t-img img,
+html.mask-on body[data-page="library-cloud"] .thumb .t-img img {
+  /* 封面：强模糊 + 压暗；scale 略放大，防止边缘像素从圆角/模糊溢出泄露 */
+  filter: blur(22px) brightness(.45) saturate(.8);
+  transform: scale(1.08);
 }
-:is(html, body).mask-on #content img,
-:is(html, body).mask-on #content video,
-:is(html, body).mask-on .modal img,
-:is(html, body).mask-on .modal video {
-  /* 画面再多一层强模糊 + 压暗，加一点 scale 防止边缘像素泄露 */
-  filter: blur(22px) brightness(.45);
-  transform: scale(1.06);
+html.mask-on body[data-page="browse"] .thumb .t-name,
+html.mask-on body[data-page="library-cloud"] .thumb .t-name {
+  /* 标题：模糊到不可读，并禁止划词复制 */
+  filter: blur(9px);
+  user-select: none;
+  -webkit-user-select: none;
 }

@@ -284,6 +284,30 @@ window.__csrfToken = csrfToken;
     var ic = document.getElementById('maskIcon');
     if (ic) ic.setAttribute('href', on ? '#ic-eye-off' : '#ic-eye');
   }
+  // 遮蔽页（浏览下载 / 云端归档）卡片的 .t-name 带 title=文件名：鼠标悬停会弹原生 tooltip
+  // 把文件名露出来。遮蔽期间先把 title 暂存到 data-mask-name 再摘掉，解除时还原；
+  // htmx 局部刷新出的新卡片由 htmx:afterSwap 再扫一次。
+  function maskScrubNameTitles(on) {
+    var page = (document.body && document.body.dataset) ? document.body.dataset.page : '';
+    if (page !== 'browse' && page !== 'library-cloud') return;
+    var i;
+    if (on) {
+      var nodes = document.querySelectorAll('#content .t-name[title]');
+      for (i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (!n.hasAttribute('data-mask-name')) n.setAttribute('data-mask-name', n.getAttribute('title') || '');
+        n.removeAttribute('title');
+      }
+    } else {
+      var back = document.querySelectorAll('#content .t-name[data-mask-name]');
+      for (i = 0; i < back.length; i++) {
+        var m = back[i];
+        var t = m.getAttribute('data-mask-name');
+        if (t) m.setAttribute('title', t);
+        m.removeAttribute('data-mask-name');
+      }
+    }
+  }
   function applyMask(on, persist) {
     var html = document.documentElement;
     on = !!on;
@@ -300,6 +324,7 @@ window.__csrfToken = csrfToken;
       if (html) html.dataset.maskOrigTitle = '';
     }
     syncMaskUi(on);
+    maskScrubNameTitles(on);
     if (persist) {
       try { localStorage.setItem(MASK_KEY, on ? '1' : '0'); } catch (e) { /* 无存储：仅本页生效 */ }
     }
@@ -382,6 +407,7 @@ window.__csrfToken = csrfToken;
         } catch (err) { /* 解析失败沿用旧标题 */ }
       }
       syncMaskUi(document.documentElement.classList.contains('mask-on'));
+      maskScrubNameTitles(document.documentElement.classList.contains('mask-on'));
     });
   }
 
