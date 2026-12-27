@@ -27,6 +27,8 @@
   font-feature-settings: "tnum" 1;
 }
 .local-storage-total { font-size: 15px; font-weight: 600; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* pm-003：整盘占用百分比直接写在已用数字旁边（「已用 39%」） */
+.local-storage-pct { font-size: 13px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .local-storage-sub { margin-top: 6px; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; line-height: 1.55; }
 
 .local-dist-bar {
@@ -41,8 +43,13 @@
 }
 [data-theme="light"] .local-dist-bar { background: rgba(15, 23, 42, 0.08); }
 .local-dist-seg { height: 100%; min-width: 2px; border-radius: 999px; transition: width 0.45s var(--ease); }
-.local-dist-seg.blue { background: linear-gradient(90deg, #0EA5E9, #38BDF8); box-shadow: 0 0 12px rgba(56, 189, 248, 0.35); }
+/* pm-003：三段按整盘算 —— 待归档（蓝，去光晕）、应用其他（灰）、系统与其它（中性深色）。
+   第三段深色主题 #475569 / 浅色 #94A3B8（Designer 定稿；更暗的旧色与轨道底对比
+   只有 1.6:1，7.5 GB 那段看着像没占用）。某段占比再小也保留 2px 最小宽度。 */
+.local-dist-seg.blue { background: linear-gradient(90deg, #0EA5E9, #38BDF8); }
 .local-dist-seg.gray { background: #64748B; }
+.local-dist-seg.sys { background: #475569; }
+[data-theme="light"] .local-dist-seg.sys { background: #94A3B8; }
 .local-dist-bar.is-empty { background: repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 6px, transparent 6px 12px); }
 
 .local-dist-legend {
@@ -58,6 +65,10 @@
 .local-dist-item .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .local-dist-item .dot.blue { background: #38BDF8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.65); }
 .local-dist-item .dot.gray { background: #64748B; }
+.local-dist-item .dot.sys { background: #475569; }
+[data-theme="light"] .local-dist-item .dot.sys { background: #94A3B8; }
+/* 占比后缀：图例每项都带百分比（如「其他 115 MB · 0.6%」） */
+.local-dist-item .pct { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .local-dist-item .lbl { color: var(--text-2); }
 .local-dist-item b { color: var(--text-1); font-weight: 700; font-variant-numeric: tabular-nums; }
 .local-dist-meta { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -407,12 +418,16 @@
   <div class="local-storage-figure">
     <span class="local-storage-used tnum" id="localStorageUsed">—</span>
     <span class="local-storage-total tnum" id="localStorageTotal">/ —</span>
+    {# pm-003：整盘占用百分比直接写在数字旁边（如「已用 39%」） #}
+    <span class="local-storage-pct tnum" id="localStoragePct"></span>
   </div>
   <div class="local-storage-sub" id="localStorageSub">正在读取磁盘占用…</div>
   <div class="local-dist-bar" id="localDistBar" role="img" aria-label="本地存储分布"></div>
   <div class="local-dist-legend">
-    <span class="local-dist-item"><span class="dot blue"></span><span class="lbl">待归档视频</span><b class="tnum" id="legendPendingVideo">—</b></span>
-    <span class="local-dist-item"><span class="dot gray"></span><span class="lbl">其他</span><b class="tnum" id="legendOther">—</b></span>
+    <span class="local-dist-item"><span class="dot blue"></span><span class="lbl">待归档视频</span><b class="tnum" id="legendPendingVideo">—</b><span class="pct tnum" id="legendPendingPct"></span></span>
+    <span class="local-dist-item"><span class="dot gray"></span><span class="lbl">应用其他</span><b class="tnum" id="legendOther">—</b><span class="pct tnum" id="legendOtherPct"></span></span>
+    {# pm-003：第三段 = 整盘已用 − 应用目录（系统与其它占用，约 7.5 GB） #}
+    <span class="local-dist-item"><span class="dot sys"></span><span class="lbl">系统与其它</span><b class="tnum" id="legendSys">—</b><span class="pct tnum" id="legendSysPct"></span></span>
     <span class="local-dist-meta" id="localDerivMeta"></span>
   </div>
 </div>
@@ -520,7 +535,12 @@
     return n.toFixed(1) + ' ' + units[i];
   }
 
-  /* ---- 本地存储分布：读取真实接口，接口不可用时保留页面文件真实合计 ---- */
+  /* ---- 本地存储分布：pm-003 按整盘算 ----
+     整条 = 整盘总容量 100%，分三段上色：待归档视频（蓝）、应用其他（灰）、
+     系统与其它（整盘已用 − 应用目录，中性深色）；剩下的是空闲（不铺色，
+     露出轨道底色）。数字旁直接写「已用 39%」，图例每项带占比。
+     某段占比再小也保留 2px 最小宽度（否则 0.6% 的段肉眼看不见）。
+     整盘读不到时保持原来的降级文案，不显示假数据。 */
   var card = document.getElementById('localStorageCard');
   if (card) {
     var pendingVideo = Number(card.getAttribute('data-pending-video-bytes')) || 0;
@@ -528,47 +548,72 @@
     var bar = document.getElementById('localDistBar');
     var legendPending = document.getElementById('legendPendingVideo');
     var legendOther = document.getElementById('legendOther');
+    var legendSys = document.getElementById('legendSys');
+    var legendPendingPct = document.getElementById('legendPendingPct');
+    var legendOtherPct = document.getElementById('legendOtherPct');
+    var legendSysPct = document.getElementById('legendSysPct');
     var usedEl = document.getElementById('localStorageUsed');
     var totalEl = document.getElementById('localStorageTotal');
+    var pctEl = document.getElementById('localStoragePct');
     var subEl = document.getElementById('localStorageSub');
     var pill = document.getElementById('localAutoCleanPill');
     var pillText = document.getElementById('localAutoCleanText');
     var metaEl = document.getElementById('localDerivMeta');
 
-    var renderLegend = function (pending, other) {
+    var pctText = function (bytes, base) {
+      if (!(base > 0)) return '';
+      var p = bytes / base * 100;
+      if (p > 0 && p < 0.05) p = 0.1;
+      return (p >= 10 ? Math.round(p) : p.toFixed(1)) + '%';
+    };
+
+    /* 按整盘渲染三段：base = 整盘总容量（≤0 时退回「本地缓存合计」口径，
+       只在盘读数拿不到时用，不会显示假的整盘数字）。 */
+    var renderLegend = function (pending, other, sysBytes, base) {
+      var total = (base > 0) ? base : (pending + other + (sysBytes || 0));
       if (legendPending) legendPending.textContent = fmtBytes(pending);
       if (legendOther) legendOther.textContent = fmtBytes(other);
+      if (legendSys) legendSys.textContent = fmtBytes(sysBytes || 0);
+      if (legendPendingPct) legendPendingPct.textContent = pctText(pending, total);
+      if (legendOtherPct) legendOtherPct.textContent = pctText(other, total);
+      if (legendSysPct) legendSysPct.textContent = pctText(sysBytes || 0, total);
       if (!bar) return;
       bar.innerHTML = '';
-      var total = pending + other;
-      if (total <= 0) {
+      var usedSum = pending + other + (sysBytes || 0);
+      if (total <= 0 || usedSum <= 0) {
         bar.classList.add('is-empty');
         bar.setAttribute('aria-label', '本地缓存占用为 0');
         return;
       }
       bar.classList.remove('is-empty');
-      if (pending > 0) {
-        var s1 = document.createElement('span');
-        s1.className = 'local-dist-seg blue';
-        s1.style.width = (pending / total * 100).toFixed(2) + '%';
-        s1.title = '待归档视频 ' + fmtBytes(pending);
-        bar.appendChild(s1);
-      }
-      if (other > 0) {
-        var s2 = document.createElement('span');
-        s2.className = 'local-dist-seg gray';
-        s2.style.width = (other / total * 100).toFixed(2) + '%';
-        s2.title = '其他 ' + fmtBytes(other);
-        bar.appendChild(s2);
-      }
-      bar.setAttribute('aria-label', '待归档视频 ' + fmtBytes(pending) + '，其他 ' + fmtBytes(other));
+      var segs = [
+        { cls: 'blue', bytes: pending, label: '待归档视频' },
+        { cls: 'gray', bytes: other, label: '应用其他' },
+        { cls: 'sys', bytes: sysBytes || 0, label: '系统与其它' }
+      ];
+      var aria = [];
+      segs.forEach(function (s) {
+        if (!(s.bytes > 0)) return;   /* 待归档为 0 就不画那一段 */
+        var p = s.bytes / total * 100;
+        var el = document.createElement('span');
+        el.className = 'local-dist-seg ' + s.cls;
+        /* 占比太小保留 2px 最小宽度（CSS 的 min-width），宽度仍按真实比例 */
+        el.style.width = Math.max(0, p).toFixed(2) + '%';
+        el.title = s.label + ' ' + fmtBytes(s.bytes) + '（' + pctText(s.bytes, total) + '）';
+        bar.appendChild(el);
+        aria.push(s.label + ' ' + fmtBytes(s.bytes) + '（' + pctText(s.bytes, total) + '）');
+      });
+      var freeBytes = Math.max(0, total - usedSum);
+      aria.push('空闲 ' + fmtBytes(freeBytes) + '（' + pctText(freeBytes, total) + '）');
+      bar.setAttribute('aria-label', aria.join('，'));
     };
 
-    renderLegend(pendingVideo, otherLocal);
+    renderLegend(pendingVideo, otherLocal, 0, 0);
 
     var markUnavailable = function (msg) {
       if (usedEl) usedEl.textContent = '—';
       if (totalEl) totalEl.textContent = '/ —';
+      if (pctEl) pctEl.textContent = '';
       if (subEl) subEl.textContent = msg || '磁盘接口暂不可用，图例为页面缓存文件真实合计';
     };
 
@@ -618,17 +663,23 @@
           var appTotal = (bd && bd.ok && appRoot) ? (Number(bd.total) || 0) : 0;
           var other = otherLocal;
           if (appTotal > 0) {
-            /* 应用目录真实总量扣除待归档视频后归入“其他”（含缓存/索引/运行数据） */
+            /* 应用目录真实总量扣除待归档视频后归入“应用其他”（含缓存/索引/运行数据） */
             other = Math.max(otherLocal, Math.max(0, appTotal - pendingVideo));
           }
-          renderLegend(pendingVideo, other);
+          /* pm-003：整盘口径 —— 系统与其它 = 整盘已用 − 应用目录总量（≥0）。 */
+          var fsTotal = (bd && bd.ok) ? Number(bd.fsTotal) || 0 : 0;
+          var used = (bd && bd.ok) ? Number(bd.used) || 0 : 0;
+          var free = (bd && bd.ok) ? Number(bd.free) || 0 : 0;
+          var sysBytes = 0;
+          if (fsTotal > 0 && used > 0) {
+            sysBytes = Math.max(0, used - (appTotal > 0 ? appTotal : other));
+          }
+          renderLegend(pendingVideo, other, sysBytes, fsTotal);
 
-          if (bd && bd.ok && Number(bd.fsTotal) > 0) {
-            var fsTotal = Number(bd.fsTotal);
-            var used = Number(bd.used) || 0;
-            var free = Number(bd.free) || 0;
+          if (fsTotal > 0) {
             if (usedEl) usedEl.textContent = fmtBytes(used);
             if (totalEl) totalEl.textContent = '/ ' + fmtBytes(fsTotal);
+            if (pctEl) pctEl.textContent = '已用 ' + (fsTotal > 0 ? Math.round(used / fsTotal * 100) : 0) + '%';
             if (subEl) {
               var parts = ['整盘总容量 ' + fmtBytes(fsTotal), '已用 ' + fmtBytes(used), '可用 ' + fmtBytes(free)];
               if (appRoot && appTotal > 0) parts.push('应用目录 ' + fmtBytes(appTotal));
@@ -641,7 +692,12 @@
             var usedBytes = totalBytes - freeBytes;
             if (usedEl) usedEl.textContent = fmtBytes(usedBytes);
             if (totalEl) totalEl.textContent = '/ ' + fmtBytes(totalBytes);
+            if (pctEl) pctEl.textContent = '已用 ' + Math.round(pct) + '%';
             if (subEl) subEl.textContent = '整盘总容量 ' + fmtBytes(totalBytes) + ' · 已用 ' + fmtBytes(usedBytes) + ' · 可用 ' + fmtBytes(freeBytes) + '（按水位接口估算）';
+            /* 水位接口也能估出整盘口径：同样按整盘分三段，不留一段空白 */
+            renderLegend(pendingVideo, other,
+                         Math.max(0, usedBytes - (appTotal > 0 ? appTotal : other)),
+                         totalBytes);
           } else {
             markUnavailable();
           }
