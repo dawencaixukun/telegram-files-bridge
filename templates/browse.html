@@ -45,6 +45,39 @@
 }
 .bf-check:hover { background: var(--hover-bg); color: var(--text-1); border-color: var(--border-subtle); }
 .bf-check .check { width: 15px; height: 15px; }
+
+/* ---------- pm-005：「已移除 N 条」pill + popover ---------- */
+.bf-removed { position: relative; display: inline-flex; }
+.bf-removed[hidden] { display: none; }
+.bf-removed-pill {
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid transparent; background: transparent;
+  cursor: pointer; user-select: none; white-space: nowrap;
+  font-family: inherit; font-size: 12.5px; font-weight: 500; color: var(--text-3);
+  transition: background .2s ease, color .2s ease, border-color .2s ease;
+}
+.bf-removed-pill svg { width: 14px; height: 14px; flex: none; }
+.bf-removed-pill:hover { background: var(--hover-bg); color: var(--text-1); border-color: var(--border-subtle); }
+.bf-removed-pill[aria-expanded="true"] { background: var(--hover-bg); color: var(--text-1); border-color: var(--border-subtle); }
+.bf-removed-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
+  width: 320px; max-width: min(340px, calc(100vw - 32px));
+  padding: 10px; border-radius: 14px;
+  background: var(--surface-popover); border: 1px solid var(--border);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .32);
+}
+.bf-removed-pop[hidden] { display: none; }
+.bf-removed-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 8px; }
+.bf-removed-pop-title { font-size: 12px; font-weight: 650; color: var(--text-1); }
+.bf-removed-pop-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.bf-removed-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; }
+.bf-removed-row:hover { background: var(--hover-bg); }
+.bf-removed-name {
+  flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bf-removed-restore { flex: none; }
+.bf-removed-pop-note { margin: 8px 4px 2px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 .browse-side-toggle { display: none; }
 @media (max-width: 1199px) { .browse-side-toggle { display: inline-flex; } }
 
@@ -273,6 +306,35 @@
           </div>
         </div>
         <div class="bf-actions">
+          {# pm-005：「已移除 N 条」—— 常驻的撤销入口，0 条时整块不渲染。
+             点开是 popover（逐条恢复 + 全部恢复），恢复后 htmx 重铺列表。 #}
+          <div class="bf-removed" id="browseRemovedWrap"{% if not browse_removed_count %} hidden{% endif %}>
+            <button type="button" class="bf-removed-pill" id="browseRemovedPill"
+                    title="查看已从 tgb 列表移除的条目，可以恢复"
+                    aria-haspopup="true" aria-expanded="false"
+                    onclick="window.__browseToggleRemovedPop(event)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#ic-undo"/></svg>
+              <span>已移除 <span class="tnum" id="browseRemovedCount">{{ browse_removed_count or 0 }}</span> 条</span>
+            </button>
+            <div class="bf-removed-pop" id="browseRemovedPop" role="dialog" aria-label="已移除的条目" hidden>
+              <div class="bf-removed-pop-head">
+                <span class="bf-removed-pop-title">已移除的条目</span>
+                <button type="button" class="btn sm ghost" id="browseRemovedRestoreAll"
+                        onclick="window.__browseRestoreRemovedAll(this)">全部恢复</button>
+              </div>
+              <div class="bf-removed-pop-list" id="browseRemovedPopList">
+                {% for it in browse_removed_items %}
+                <div class="bf-removed-row" data-key="{{ it.key }}">
+                  <span class="bf-removed-name" title="{{ it.name or '（无片名）' }}">{{ it.name or '（无片名）' }}</span>
+                  <button type="button" class="btn sm ghost bf-removed-restore"
+                          data-key="{{ it.key }}"
+                          onclick="window.__browseRestoreRemoved(this)">恢复</button>
+                </div>
+                {% endfor %}
+              </div>
+              <p class="bf-removed-pop-note">恢复后重新出现在列表里；本地文件已经删了不会回来，也不会自动重新下载。</p>
+            </div>
+          </div>
           <label class="bf-check" title="隐藏已经归档到网盘的文件">
             <input type="checkbox" class="check" id="browseHideArchived" {% if hide_archived %}checked{% endif %} onchange="window.__browseToggleHideArchived(this)">
             <span>隐藏已归档</span>
@@ -1081,6 +1143,217 @@
     // 这比纯前端 display:none 可靠 —— 历史缺陷是重拉/翻页后筛选丢失。
     window.__browseReload();
   };
+  /* ---------------- pm-005：「从 tgb 移除」+ 撤销 ----------------
+     语义：只从 tgb 列表里拿掉（不动 TG 原消息、不动云端那份）。
+     本地缓存文件后端会一起删，进行中的归档任务顺手取消；
+     「失败就整笔不生效」—— 后端回 ok:false 时卡片保持原样。
+     撤销 = 从忽略名单删掉，重新出现在列表里（本地文件不回来、不自动重下）。 */
+  /* browse.html 里的 POST 都走这个（带 CSRF 头，与页面其它 fetch 一致） */
+  function _pm005Post(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+      body: JSON.stringify(body || {})
+    });
+  }
+
+  function _browseRemovedSync(count) {
+    var n = Number(count);
+    if (!isFinite(n) || n < 0) return;
+    var wrap = document.getElementById('browseRemovedWrap');
+    var cnt = document.getElementById('browseRemovedCount');
+    if (cnt) cnt.textContent = String(n);
+    if (wrap) wrap.hidden = n === 0;
+    if (n === 0) _browseRemovedPopClose();
+  }
+
+  function _browseRemovedPopClose() {
+    var pop = document.getElementById('browseRemovedPop');
+    var pill = document.getElementById('browseRemovedPill');
+    if (pop) pop.hidden = true;
+    if (pill) pill.setAttribute('aria-expanded', 'false');
+  }
+
+  /* popover 里的条目：删掉一行就同步计数，空了就整块收起 */
+  function _browseRemovedDropRow(key) {
+    var list = document.getElementById('browseRemovedPopList');
+    if (!list) return;
+    Array.prototype.forEach.call(list.children, function (row) {
+      if (row.getAttribute('data-key') === String(key)) row.remove();
+    });
+  }
+
+  window.__browseToggleRemovedPop = function (ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    var pop = document.getElementById('browseRemovedPop');
+    var pill = document.getElementById('browseRemovedPill');
+    if (!pop) return;
+    var open = pop.hidden;
+    pop.hidden = !open;
+    if (pill) pill.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) return;
+    // 每次打开都向服务端拿一份最新的（别的标签页/设备也可能改过）
+    fetch('/browse/removed', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) return;
+        _browseRemovedSync(d.count);
+        var list = document.getElementById('browseRemovedPopList');
+        if (!list) return;
+        list.innerHTML = '';
+        (d.items || []).forEach(function (it) {
+          var row = document.createElement('div');
+          row.className = 'bf-removed-row';
+          row.setAttribute('data-key', String(it.key || ''));
+          var name = document.createElement('span');
+          name.className = 'bf-removed-name';
+          name.title = it.name || '（无片名）';
+          name.textContent = it.name || '（无片名）';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn sm ghost bf-removed-restore';
+          btn.setAttribute('data-key', String(it.key || ''));
+          btn.textContent = '恢复';
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            window.__browseRestoreRemoved(btn);
+          });
+          row.appendChild(name);
+          row.appendChild(btn);
+          list.appendChild(row);
+        });
+        return null;
+      })
+      .catch(function () { /* 拿不到列表就保留现有那几条，不影响恢复 */ });
+  };
+
+  /* 点别处 / Esc 收起 popover */
+  document.addEventListener('click', function (ev) {
+    var wrap = document.getElementById('browseRemovedWrap');
+    var pop = document.getElementById('browseRemovedPop');
+    if (!pop || pop.hidden) return;
+    if (wrap && wrap.contains(ev.target)) return;
+    _browseRemovedPopClose();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') _browseRemovedPopClose();
+  });
+
+  window.__browseRestoreRemoved = function (btn) {
+    var key = String((btn && btn.getAttribute('data-key')) || '');
+    if (!key) return;
+    if (btn) btn.disabled = true;
+    _pm005Post('/browse/removed/restore', { key: key })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (btn) btn.disabled = false;
+        if (!d || !d.ok) {
+          window.__toast('恢复失败', 'error', (d && d.message) || '后端返回错误');
+          return;
+        }
+        _browseRemovedDropRow(key);
+        _browseRemovedSync(d.count);
+        window.__toast('已恢复，重新出现在列表里', 'success', '本地文件已经删了不会回来');
+        window.__browseReload();
+      })
+      .catch(function () {
+        if (btn) btn.disabled = false;
+        window.__toast('恢复失败', 'error', '网络错误');
+      });
+  };
+
+  window.__browseRestoreRemovedAll = function (btn) {
+    if (btn) btn.disabled = true;
+    _pm005Post('/browse/removed/restore', { all: true })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (btn) btn.disabled = false;
+        if (!d || !d.ok) {
+          window.__toast('恢复失败', 'error', (d && d.message) || '后端返回错误');
+          return;
+        }
+        _browseRemovedSync(d.count);
+        _browseRemovedPopClose();
+        window.__toast('已全部恢复', 'success', '共 ' + (d.restored || 0) + ' 条');
+        window.__browseReload();
+      })
+      .catch(function () {
+        if (btn) btn.disabled = false;
+        window.__toast('恢复失败', 'error', '网络错误');
+      });
+  };
+
+  window.__browseRemoveFile = function (btn) {
+    if (!btn) return;
+    var tg = String(btn.getAttribute('data-tg') || '');
+    var chat = String(btn.getAttribute('data-chat') || '');
+    var msg = String(btn.getAttribute('data-msg') || '');
+    var uid = String(btn.getAttribute('data-uid') || '');
+    var name = btn.getAttribute('data-name') || '该文件';
+    /* 稳定键 = 频道 + 消息 id；缺 messageId 时后端退回 uniqueId。
+       两者都没有就没法定位这条，别发请求。 */
+    var hasKey = uid || (tg && chat && msg && msg !== '0');
+    if (!hasKey) {
+      window.__toast('缺少文件标识，无法移除', 'error');
+      return;
+    }
+    var card = btn.closest('.browse-card');
+    var ask = window.__uiConfirm
+      ? window.__uiConfirm({
+          title: '从 tgb 移除这个视频？',
+          danger: true,
+          okText: '移除',
+          body: '只从 tgb 列表里拿掉，不会再显示、不再自动归档。\nTG 原来的消息还在，网盘里已归档的那份也不动。\ntgb 本地的缓存文件会一起删掉，随时可以撤销。'
+        })
+      : Promise.resolve(window.confirm('从 tgb 移除这个视频？\n\n只从 tgb 列表里拿掉，不动 TG 原消息、不动网盘那份。\ntgb 本地缓存文件会一起删掉，随时可以撤销。'));
+    ask.then(function (ok) {
+      if (!ok) return;
+      btn.disabled = true;
+      _pm005Post('/browse/remove', { tg: tg, chat: chat, msg: msg, uid: uid, name: name })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          btn.disabled = false;
+          if (!d || !d.ok) {
+            window.__toast('移除失败', 'error', (d && d.message) || '后端返回错误');
+            return;
+          }
+          var key = String(d.key || '');
+          if (card && card.parentNode) card.remove();
+          var cnt = document.getElementById('browseCount');
+          if (cnt) {
+            var now = parseInt(cnt.textContent, 10);
+            if (isFinite(now) && now > 0) cnt.textContent = String(now - 1);
+          }
+          _browseRemovedSync(d.count);
+          window.__toast('已从 tgb 移除', 'success', '点撤销可以恢复', 8000, {
+            action: {
+              text: '撤销',
+              onClick: function () {
+                _pm005Post('/browse/removed/restore', { key: key })
+                  .then(function (r) { return r.json(); })
+                  .then(function (x) {
+                    if (!x || !x.ok) {
+                      window.__toast('撤销失败', 'error', (x && x.message) || '后端返回错误');
+                      return;
+                    }
+                    _browseRemovedSync(x.count);
+                    window.__toast('已撤销，重新出现在列表里', 'success', '本地文件已经删了不会回来');
+                    window.__browseReload();
+                  })
+                  .catch(function () {
+                    window.__toast('撤销失败', 'error', '网络错误');
+                  });
+              }
+            }
+          });
+        })
+        .catch(function () {
+          btn.disabled = false;
+          window.__toast('移除失败', 'error', '网络错误');
+        });
+    });
+  };
+
   window.__browseSelAll = function (cb) {
     document.querySelectorAll('.browse-card').forEach(function (card) {
       if (card.style.display === 'none') return;

@@ -1608,12 +1608,28 @@ async def _auto_archive_sweep_impl() -> int:
     # 同一轮里的两个同名任务就又撞在一起了。
     path_owners: Dict[str, set] = _archive_path_owners()
 
+    # pm-005：「从 tgb 移除」的条目不再自动归档（忽略名单，键=频道+消息 id）。
+    # 本轮 sweep 内名单不变，一次取完；撤销后立刻就又能归档。
+    try:
+        from core.removed_files import is_removed as _pm005_is_removed
+    except Exception as e:  # noqa: BLE001
+        log.debug("自动归档：忽略名单不可用，按空处理: %s", type(e).__name__)
+        _pm005_is_removed = None
+
     for t in tasks:
         if str(t.get("_download_status") or "") != "completed":
             continue
         uid = str(t.get("_unique_id") or "")
         if not uid:
             continue
+        if _pm005_is_removed is not None:
+            try:
+                if _pm005_is_removed(t.get("_telegram_id"), t.get("_chat_id"),
+                                     t.get("_msg_id") or t.get("msg_id"), uid):
+                    continue
+            except Exception as e:  # noqa: BLE001
+                log.debug("自动归档：忽略名单查询跳过（uid 尾 %s）: %s", uid[-4:],
+                          type(e).__name__)
 
         rule = _sub_match_rule(t, _sweep_rules)
         remote_dir = None

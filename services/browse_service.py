@@ -21,6 +21,8 @@ from core.logging import log
 from services.openlist_service import _openlist_direct_url
 from services.thumb_frame_service import (has_cached_browse_frame,
                                           schedule_browse_frame)
+from core.removed_files import (is_removed, removed_count, removed_items,
+                                removed_key)
 
 # 用户 m02966：「浏览下载」只留「媒体」与「链接」两个入口，
 # 「全部(document)」「视频(video)」「音频(audio)」标签及其功能整体删除。
@@ -58,6 +60,16 @@ from core.browse_pins import (  # noqa: E402,F401
 
 def _browse_seen_key(tg_id: Any, chat_id: Any, type_: str) -> Tuple[str, str, str]:
     return (str(tg_id), str(chat_id), str(type_))
+
+
+def _is_removed_file(rec: Dict[str, Any]) -> bool:
+    """pm-005：这条是否被「从 tgb 移除」过（忽略名单，稳定键）。"""
+    try:
+        return is_removed(rec.get("telegramId"), rec.get("chatId"),
+                          rec.get("messageId"), rec.get("uniqueId"))
+    except Exception as e:  # noqa: BLE001
+        log.debug("browse removed-check 跳过: %s", type(e).__name__)
+        return False
 
 
 def _browse_seen_state(key: Tuple[str, str, str]) -> Dict[str, Any]:
@@ -1060,6 +1072,10 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
             if uid:
                 seen_uids.add(uid)
             if not _is_video(f):
+                continue
+            # pm-005：「从 tgb 移除」的条目从此不再出现在列表（首屏/加载更多/换会话
+            # 回来都不出现）；键是 频道+消息 id，与列表顺序无关。
+            if _is_removed_file(f):
                 continue
             if hide_archived and _ai.registry_lookup(str(f.get("uniqueId") or ""), _human_name(f), f.get("size")):
                 continue

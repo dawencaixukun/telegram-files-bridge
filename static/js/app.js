@@ -443,10 +443,19 @@ window.__csrfToken = csrfToken;
     document.body.classList.remove('drawer-open');
   };
 
-  /* ---------------- Toast ---------------- */
-  function toast(msg, type, sub, ttl) {
+  /* ---------------- Toast ----------------
+     opts（可选，pm-005 加的，默认行为不变）：
+       { ttl: 毫秒, action: { text, onClick } }
+     - ttl 缺省仍是 TOAST_TTL（3800），现有调用一个字都不用改；
+     - action 给了就在 toast 里渲染一个按钮（如「撤销」），点它执行回调并关掉 toast；
+     - 鼠标悬停在 toast 上时暂停计时，移开后再继续 —— 给用户时间点那个按钮。 */
+  function toast(msg, type, sub, ttl, opts) {
     var stack = document.getElementById('toastStack');
     if (!stack) return;
+    var o = (ttl && typeof ttl === 'object') ? ttl : (opts || {});
+    var life = (ttl && typeof ttl === 'object') ? o.ttl : ttl;
+    life = Number(life) || Number(o.ttl) || TOAST_TTL;
+    var action = o.action || null;
     var el = document.createElement('div');
     el.className = 'toast ' + (type || 'success');
     if (type === 'error') el.setAttribute('role', 'alert');
@@ -476,12 +485,53 @@ window.__csrfToken = csrfToken;
     svg.appendChild(use);
     el.appendChild(svg);
     el.appendChild(box);
-    stack.appendChild(el);
-    requestAnimationFrame(function () { el.classList.add('in'); });
-    setTimeout(function () {
+
+    var closeToast = function () {
       el.classList.remove('in');
       setTimeout(function () { el.remove(); }, 300);
-    }, ttl || TOAST_TTL);
+    };
+    var timer = null;
+    var hideNow = function () {
+      if (timer) { clearTimeout(timer); timer = null; }
+      closeToast();
+    };
+    if (action && action.text) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 't-act';
+      btn.textContent = String(action.text);
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        hideNow();
+        if (typeof action.onClick === 'function') {
+          try { action.onClick(); } catch (err) { /* 回调自身异常不影响 toast 关闭 */ }
+        }
+      });
+      el.appendChild(btn);
+    }
+    stack.appendChild(el);
+    requestAnimationFrame(function () { el.classList.add('in'); });
+
+    /* 悬停暂停计时：移上去记住剩余时间并清掉定时器，移开按剩余时间继续 */
+    var deadline = Date.now() + life;
+    var remaining = life;
+    var startTimer = function () {
+      timer = setTimeout(hideNow, Math.max(0, remaining));
+    };
+    var pauseTimer = function () {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = null;
+      remaining = Math.max(0, deadline - Date.now());
+    };
+    var resumeTimer = function () {
+      if (timer) return;
+      deadline = Date.now() + remaining;
+      startTimer();
+    };
+    el.addEventListener('mouseenter', pauseTimer);
+    el.addEventListener('mouseleave', resumeTimer);
+    startTimer();
   }
   window.__toast = toast;
 

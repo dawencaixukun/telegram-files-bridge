@@ -12,6 +12,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+# pm-005：「从 tgb 移除」忽略名单（core/ 不在通配导出里，显式导入）
+from core.removed_files import (add_removed, drop_removed, removed_count,
+                                removed_items, removed_key)
 
 # 「转发即下载」默认目录模板：转发场景会话名统一是收藏，按月份分目录。
 router = APIRouter()
@@ -101,6 +104,9 @@ async def browse_page(request: Request, tg: str = "", chat: str = "", type: str 
         "openlist_public_base": str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
         # 侧栏白名单（显式打开的会话）
         "browse_pins": _browse_pins_all(),
+        # pm-005：「已移除 N 条」pill 的数据源（0 条时模板整块不渲染）
+        "browse_removed_count": removed_count(),
+        "browse_removed_items": _removed_items_view(),
     })
     resp = templates.TemplateResponse("browse.html", ctx)
     # httponly=False：前端切会话时也要即时写同一个 cookie（省一次往返），
@@ -777,3 +783,260 @@ async def browse_download(request: Request):
         log.error("browse 批量下载失败: %s", e)
         return JSONResponse({"ok": False, "message": _tg_err_public(e)})
 
+
+
+# ---------------------------------------------------------------------------
+# pm-005：「从 tgb 移除」+ 撤销
+# ---------------------------------------------------------------------------
+# 语义（PM/Planner 定稿）：只把这条从 tgb 列表里拿掉 —— 不动 TG 原消息、
+# 不动 OpenList 云端那份；tgb 本地缓存里如果有这个文件，一起删掉；
+# 进行中的下载/归档任务顺手取消。以后浏览列表不显示它、自动归档跳过它。
+# 「失败就整笔不生效」：删本地文件失败就不写忽略名单，不能出现
+# 「已进名单但文件还在」的半状态。撤销 = 从名单删掉，重新出现在列表里
+# （本地文件已经删了不会回来，也不自动重新下载）。
+def _removed_row_name(rec: Dict[str, Any]) -> str:
+    """popover 里要显示的片名（渲染在模板里做脱敏，这里只回原名）。"""
+    return str(rec.get("name") or rec.get("filename") or rec.get("file_name") or "")
+
+
+def _removed_items_view() -> List[Dict[str, Any]]:
+    """忽略名单的对外视图（页面 popover 与 /browse/removed 共用同一份）。"""
+    out: List[Dict[str, Any]] = []
+    for it in removed_items():
+        out.append({
+            "key": str(it.get("key") or ""),
+            "name": _removed_row_name(it),
+            "tg": str(it.get("tg") or ""),
+            "chat": str(it.get("chat") or ""),
+            "msg": str(it.get("msg") or ""),
+            "uid": str(it.get("uid") or ""),
+            "removedAt": float(it.get("removed_at") or 0),
+        })
+    return out
+
+
+async def _local_remove_for_uid(uid: str) -> Dict[str, Any]:
+    """删掉这个 uid 在 tgb 本地的缓存文件（没有就算成功，不报错）。
+
+    返回 {deleted, cancelled[], error}：
+    - deleted：真的删掉了一个磁盘文件（撤销时据此回滚 / 提示）；
+    - cancelled：顺手取消掉的进行中归档任务 id；
+    - error：磁盘文件删不掉的原因（调用方据此整笔不生效）。
+    路径只从后端任务台账 / 下载目录扫描还原 —— 不接受请求里给的路径。
+    """
+    out: Dict[str, Any] = {"deleted": False, "cancelled": [], "error": ""}
+    want = str(uid or "").strip()
+    if not want:
+        return out
+
+    local_path = ""
+    try:
+        for t in await tasks_all():
+            if str(t.get("_unique_id") or t.get("uniqueId") or "") == want:
+                local_path = _resolve_host_local_path(str(t.get("local_path") or ""))
+                break
+    except Exception as e:  # noqa: BLE001
+        log.debug("browse remove: 查任务台账失败（uid 尾 %s）: %s", want[-4:],
+                  type(e).__name__)
+        local_path = ""
+    if not local_path:
+        try:
+            local_path = _downloads_orphan_path(want)
+        except Exception as e:  # noqa: BLE001
+            log.debug("browse remove: 查下载目录失败（uid 尾 %s）: %s", want[-4:],
+                      type(e).__name__)
+            local_path = ""
+
+    if local_path and os.path.exists(local_path):
+        ok, err = await _safe_delete_local_path(local_path)
+        if not ok:
+            out["error"] = str(err or "删除磁盘文件失败")
+            return out
+        out["deleted"] = True
+        try:
+            _downloads_scan_invalidate()
+        except Exception as e:  # noqa: BLE001
+            log.debug("browse remove: 下载扫描缓存失效失败: %s", type(e).__name__)
+
+    # 进行中的归档任务：文件已经不在本地了，不能让它继续往云端传脏数据。
+    active = _archive_active_of(want)
+    if active:
+        jid = str(active.get("id") or "")
+        task = _ARCHIVE_TASKS.get(jid) if jid else None
+        if task is not None and not task.done():
+            task.cancel()
+        active["state"] = "cancelled"
+        active["error"] = "文件已从 tgb 列表移除，归档已取消"
+        active["updated_at"] = time.time()
+        try:
+            _archive_save()
+        except Exception as e:  # noqa: BLE001
+            log.debug("browse remove: 归档台账保存失败: %s", type(e).__name__)
+        if jid:
+            out["cancelled"].append(jid)
+
+    if out["deleted"]:
+        try:
+            _DELETED_LOCAL_UIDS.add(want)
+        except Exception as e:  # noqa: BLE001
+            log.debug("browse remove: 记录已删 uid 失败: %s", type(e).__name__)
+    return out
+
+
+async def _cancel_archive_for_uid(uid: str) -> List[str]:
+    """取消这个 uid 还在排队/上传的归档任务（已上传的不回滚，只是不再继续）。"""
+    out: List[str] = []
+    want = str(uid or "").strip()
+    if not want:
+        return out
+    active = _archive_active_of(want)
+    if not active:
+        return out
+    jid = str(active.get("id") or "")
+    task = _ARCHIVE_TASKS.get(jid) if jid else None
+    if task is not None and not task.done():
+        task.cancel()
+    active["state"] = "cancelled"
+    active["error"] = "文件已从 tgb 列表移除，归档已取消"
+    active["updated_at"] = time.time()
+    try:
+        _archive_save()
+    except Exception as e:  # noqa: BLE001
+        log.debug("browse remove: 归档台账保存失败: %s", type(e).__name__)
+    if jid:
+        out.append(jid)
+    return out
+
+
+async def _restore_local_removed(uid: str, removed_local: List[str]) -> None:
+    """写名单失败时的回滚钩子：本地文件已经删了**回不来**，只把内存里的
+    「已删 uid」标记撤掉，让用户至少可以重新下载同一条。"""
+    if not uid or not removed_local:
+        return
+    try:
+        _DELETED_LOCAL_UIDS.discard(str(uid))
+    except Exception as e:  # noqa: BLE001
+        log.debug("browse remove: 回滚已删 uid 标记失败: %s", type(e).__name__)
+    try:
+        _downloaded_registry_forget(str(uid))
+        _downloaded_registry_save()
+    except Exception as e:  # noqa: BLE001
+        log.debug("browse remove: 回滚下载台账失败: %s", type(e).__name__)
+
+
+@router.post("/browse/remove")
+async def browse_remove(request: Request):
+    """从 tgb 列表移除一条（确认由前端 __uiConfirm 完成，这里只执行）。
+
+    体：{tg, chat, msg, uid}（tg/chat/msg 是稳定键的来源）。
+    返回：{ok, key, removedLocal[], cancelled[]} —— 失败时整笔不生效。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "请求体不是合法 JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求体格式错误"}, status_code=400)
+    tg, chat, msg = body.get("tg"), body.get("chat"), body.get("msg")
+    uid = str(body.get("uid") or "").strip()
+    key = removed_key(tg, chat, msg, uid)
+    if not key:
+        return JSONResponse({"ok": False, "message": "缺少文件标识，无法移除"},
+                            status_code=400)
+
+    removed_local: List[str] = []
+    cancelled: List[str] = []
+    # 1) 本地缓存文件：有就删。删失败 → 整笔不生效（不写名单）。
+    if uid:
+        try:
+            res = await _local_remove_for_uid(uid)
+        except Exception as e:  # noqa: BLE001
+            log.warning("browse remove: 删除本地缓存失败（消息 %s）: %s",
+                        msg, type(e).__name__)
+            return JSONResponse({"ok": False,
+                                 "message": "操作没成功：本地缓存文件删不掉，已取消这次移除"},
+                                status_code=500)
+        if res.get("deleted"):
+            removed_local.append(uid)
+        if res.get("cancelled"):
+            cancelled.extend(res["cancelled"])
+        if res.get("error"):
+            log.warning("browse remove: 本地删除失败（消息 %s）: %s", msg,
+                        str(res.get("error"))[:80])
+            return JSONResponse({"ok": False,
+                                 "message": "操作没成功：本地缓存文件删不掉，已取消这次移除"},
+                                status_code=500)
+
+    # 2) 进行中的归档任务：顺手取消（已上传的不回滚，只是不再继续）
+    if uid:
+        try:
+            cancelled.extend(await _cancel_archive_for_uid(uid))
+        except Exception as e:  # noqa: BLE001
+            log.debug("browse remove: 取消归档任务跳过: %s", type(e).__name__)
+
+    # 3) 写忽略名单（原子写；写不进去 = 整笔不生效）
+    # name 只用于「已移除 N 条」popover 显示，不进日志。
+    written = add_removed(tg, chat, msg, uid,
+                          name=str(body.get("name") or "").strip()[:300])
+    if not written:
+        try:
+            await _restore_local_removed(uid, removed_local)
+        except Exception as e:  # noqa: BLE001
+            log.debug("browse remove: 回滚本地文件跳过: %s", type(e).__name__)
+        return JSONResponse({"ok": False,
+                             "message": "操作没成功：忽略名单写不进去，已取消这次移除"},
+                            status_code=500)
+
+    log.info("browse remove: 已从列表移除（消息 %s，本地删 %d 个，取消任务 %d 个）",
+             msg, len(removed_local), len(cancelled))
+    return JSONResponse({"ok": True, "key": written,
+                         "removedLocal": removed_local,
+                         "cancelled": cancelled,
+                         "count": removed_count(),
+                         "message": "已从 tgb 移除"})
+
+
+@router.post("/browse/removed/restore")
+async def browse_removed_restore(request: Request):
+    """撤销移除：单条（{key}）或全部（{all:true}）。
+
+    撤销只恢复「显示」和「归档资格」—— 本地文件已经删了不会回来，
+    **不自动重新下载**，已归档的也不会触发重复上传。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "请求体不是合法 JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求体格式错误"}, status_code=400)
+
+    keys: List[str] = []
+    if body.get("all"):
+        keys = [str(it.get("key") or "") for it in removed_items()]
+    else:
+        k = str(body.get("key") or "").strip()
+        if k:
+            keys.append(k)
+    keys = [k for k in keys if k]
+    if not keys:
+        return JSONResponse({"ok": False, "message": "没有要恢复的条目"},
+                            status_code=400)
+
+    restored = 0
+    for k in keys:
+        if drop_removed(k):
+            restored += 1
+    if not restored:
+        return JSONResponse({"ok": False, "message": "恢复失败，忽略名单写不进去"},
+                            status_code=500)
+    log.info("browse removed: 已恢复 %d 条（列表重新显示，不自动重新下载）", restored)
+    return JSONResponse({"ok": True, "restored": restored,
+                         "count": removed_count(),
+                         "message": "已恢复：共 %d 条" % restored})
+
+
+@router.get("/browse/removed")
+async def browse_removed_list():
+    """被移除条目列表（「已移除 N 条」popover 的数据源）。"""
+    items = _removed_items_view()
+    return JSONResponse({"ok": True, "count": len(items), "items": items})

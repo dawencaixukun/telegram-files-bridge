@@ -1,0 +1,22 @@
+{# _browse_remove_menu.html — pm-005：非归档卡片的 ··· 菜单（只有「从 tgb 移除」一项）。
+
+   已归档的卡片有自己的完整菜单（重命名/详情/移除/删除云端），那里直接内联；
+   这一份只给「本地在存 / 下载中 / 待下载」三态用 —— 它们原本没有 ··· 菜单，
+   pm-005 之后每张卡都能移除，入口统一成同一句话同一句话同一个确认框。
+
+   上下文（由 include 的 for 循环提供）：f（文件行）。 #}
+<details class="vc-more" onclick="event.stopPropagation(); if(event.target.closest('.vc-more-menu button')) this.open=false;">
+  <summary title="更多操作" aria-label="更多操作">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#ic-more"/></svg>
+  </summary>
+  <div class="vc-more-menu">
+    <button type="button" class="vc-danger" title="只从 tgb 列表移除，不动 TG 原消息、不动云端文件"
+            data-browse-remove-btn
+            data-tg="{{ f.telegramId }}" data-chat="{{ f.chatId }}"
+            data-msg="{{ f.messageId }}" data-uid="{{ f.uniqueId }}"
+            data-name="{{ f.name }}"
+            onclick="event.stopPropagation(); window.__browseRemoveFile(this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye-off"/></svg><span>从 tgb 移除</span>
+    </button>
+  </div>
+</details>

@@ -1106,6 +1106,15 @@ td .mono { font-family: var(--font-mono); font-size: 12px; }
 .toast.warn .t-icon { color: var(--warn); }
 .toast .t-msg { font-size: 14px; font-weight: 500; }
 .toast .t-sub { font-size: 12px; color: var(--text-2); }
+/* pm-005：带动作按钮的 toast（如「已从 tgb 移除 · 撤销」）。 */
+.toast .t-act {
+  flex: none; align-self: center; margin-left: 4px; padding: 5px 11px;
+  border-radius: 999px; border: 1px solid var(--glass-border-strong);
+  background: transparent; color: var(--text-1);
+  font-family: inherit; font-size: 12.5px; font-weight: 600;
+  cursor: pointer; transition: background .2s ease, border-color .2s ease;
+}
+.toast .t-act:hover { background: var(--hover-bg); border-color: var(--border); }
 
 /* ---------- Steps wizard ---------- */
 .steps { display: flex; align-items: center; gap: 0; margin-bottom: var(--space-6); }

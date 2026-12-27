@@ -112,6 +112,15 @@
                   onclick="event.stopPropagation(); window.__openBrowseAssetDrawer(this)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye"/></svg><span>查看详情</span>
           </button>
+          {# pm-005：只从 tgb 列表移除（不动 TG 原消息、不动云端那份），撤销可恢复 #}
+          <button type="button" class="vc-danger" title="只从 tgb 列表移除，不动 TG 原消息、不动云端文件"
+                  data-browse-remove-btn
+                  data-tg="{{ f.telegramId }}" data-chat="{{ f.chatId }}"
+                  data-msg="{{ f.messageId }}" data-uid="{{ f.uniqueId }}"
+                  data-name="{{ f.name }}"
+                  onclick="event.stopPropagation(); window.__browseRemoveFile(this)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-eye-off"/></svg><span>从 tgb 移除</span>
+          </button>
           <button type="button" class="vc-danger" title="从云端永久删除文件并清理本地日志记录"
                   data-cloud-delete-btn data-cloud-path="{{ f.cloud_path }}"
                   data-filename="{{ f.cloud_name or f.name }}"
@@ -132,6 +141,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg><span>已下载</span>
         </button>
       </div>
+      {% if f.messageId or f.uniqueId %}{% include "partials/_browse_remove_menu.html" %}{% endif %}
     </div>
     {% elif f.dl == 'downloading' or f.dl == 'paused' %}
     <div class="vc-foot">
@@ -141,6 +151,7 @@
         </button>
         <button type="button" class="btn vc-btn-deep" disabled><span>{{ '下载中' if f.dl == 'downloading' else '已暂停' }}</span></button>
       </div>
+      {% if f.messageId or f.uniqueId %}{% include "partials/_browse_remove_menu.html" %}{% endif %}
     </div>
     {% else %}
     {# 待下载：次级 ghost「详细」 + 主操作晴空蓝「加入队列」（__browseDownloadOne 原样保留） #}
@@ -155,6 +166,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-download"/></svg><span>加入队列</span>
         </button>
       </div>
+      {% if f.messageId or f.uniqueId %}{% include "partials/_browse_remove_menu.html" %}{% endif %}
     </div>
     {% endif %}
   </div>
