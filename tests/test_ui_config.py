@@ -1,48 +1,137 @@
 # -*- coding: utf-8 -*-
-"""界面偏好（安静模式 quiet_mask）状态测试：落盘往返、损坏文件按未遮蔽处理。"""
+"""安静模式（pm-001）服务端状态测试：.ui_config.json 读写容错 + 模板服务端渲染 + 接口校验。"""
+import asyncio
+import json
 import os
+import re
 import tempfile
 import unittest
 
-import core.state as st
+from core import state
+from core.templates import templates
+from starlette.requests import Request
 
 
-class UiConfigTest(unittest.TestCase):
+def _mk_post(body: bytes) -> Request:
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/ui/quiet-mask",
+        "headers": [(b"content-type", b"application/json")],
+        "query_string": b"",
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request(scope, receive)
+
+
+class UiConfigStateTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="tgb-uicfg-")
-        self.old_file = st._UI_CONFIG_FILE
-        self.old_val = st._UI_CONFIG.get("quiet_mask")
-        st._UI_CONFIG_FILE = os.path.join(self.tmp, ".ui_config.json")
+        self.tmp = tempfile.mkdtemp(prefix="tgb-uiconf-")
+        self.file = os.path.join(self.tmp, ".ui_config.json")
+        self._orig_file = state._UI_CONFIG_FILE
+        self._orig_val = state._UI_CONFIG.get("quiet_mask", False)
+        state._UI_CONFIG_FILE = self.file
+        state._UI_CONFIG["quiet_mask"] = False
 
     def tearDown(self):
-        st._UI_CONFIG_FILE = self.old_file
-        st._UI_CONFIG["quiet_mask"] = self.old_val
+        state._UI_CONFIG_FILE = self._orig_file
+        state._UI_CONFIG["quiet_mask"] = self._orig_val
 
-    def test_default_missing_is_unmasked(self):
-        st._UI_CONFIG["quiet_mask"] = True
-        st._ui_config_load()
-        self.assertFalse(st.quiet_mask_enabled())
+    def test_missing_defaults_false(self):
+        state._UI_CONFIG["quiet_mask"] = True
+        state._ui_config_load()
+        self.assertFalse(state.quiet_mask_enabled())
 
-    def test_save_then_load_roundtrip(self):
-        st._UI_CONFIG["quiet_mask"] = True
-        st._ui_config_save()
-        st._UI_CONFIG["quiet_mask"] = False
-        st._ui_config_load()
-        self.assertTrue(st.quiet_mask_enabled())
+    def test_save_and_load_roundtrip(self):
+        state._UI_CONFIG["quiet_mask"] = True
+        state._ui_config_save()
+        with open(self.file, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"quiet_mask": True})
+        # 无残留 tmp
+        self.assertFalse([n for n in os.listdir(self.tmp) if ".tmp." in n])
+        state._UI_CONFIG["quiet_mask"] = False
+        state._ui_config_load()
+        self.assertTrue(state.quiet_mask_enabled())
 
-    def test_corrupt_file_falls_back_to_unmasked(self):
-        with open(st._UI_CONFIG_FILE, "w") as f:
-            f.write("{")
-        st._UI_CONFIG["quiet_mask"] = True
-        st._ui_config_load()
-        self.assertFalse(st.quiet_mask_enabled())
+    def test_corrupt_file_treated_as_false(self):
+        os.makedirs(self.tmp, exist_ok=True)
+        with open(self.file, "w", encoding="utf-8") as f:
+            f.write("{broken")
+        state._UI_CONFIG["quiet_mask"] = True
+        state._ui_config_load()
+        self.assertFalse(state.quiet_mask_enabled())
 
-    def test_wrong_type_falls_back_to_unmasked(self):
-        with open(st._UI_CONFIG_FILE, "w") as f:
-            f.write('{"quiet_mask": "yes"}')
-        st._UI_CONFIG["quiet_mask"] = True
-        st._ui_config_load()
-        self.assertFalse(st.quiet_mask_enabled())
+    def test_wrong_types_treated_as_false(self):
+        for payload in ({"quiet_mask": "yes"}, {"quiet_mask": 1}, {}, [], "x"):
+            with open(self.file, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            state._UI_CONFIG["quiet_mask"] = True
+            state._ui_config_load()
+            self.assertFalse(state.quiet_mask_enabled(), payload)
+
+
+class UiConfigTemplateTest(unittest.TestCase):
+    def setUp(self):
+        self._orig_val = state._UI_CONFIG.get("quiet_mask", False)
+
+    def tearDown(self):
+        state._UI_CONFIG["quiet_mask"] = self._orig_val
+
+    def _render(self, masked: bool) -> str:
+        state._UI_CONFIG["quiet_mask"] = masked
+        tpl = templates.env.get_template("tasks.html")
+        return tpl.render(request=None, alerts=[], alert_count=0,
+                          session_state="ok", tasks=[])
+
+    def test_server_renders_mask_on_and_title(self):
+        html = self._render(True)
+        tag = re.search(r"<html[^>]*>", html).group(0)
+        self.assertIn('class="mask-on"', tag)
+        self.assertIn('data-quiet-mask="1"', tag)
+        self.assertIn("<title>tgb</title>", html)
+        self.assertIn('id="ic-eye-off"', html)
+
+    def test_server_renders_unmasked(self):
+        html = self._render(False)
+        tag = re.search(r"<html[^>]*>", html).group(0)
+        self.assertNotIn("mask-on", tag)
+        self.assertIn('data-quiet-mask="0"', tag)
+        self.assertIn("<title>任务队列 · TG 归档台</title>", html)
+
+
+class UiConfigEndpointTest(unittest.TestCase):
+    def setUp(self):
+        from routers import system as sys_router
+        self._mod = sys_router
+        self.tmp = tempfile.mkdtemp(prefix="tgb-uiapi-")
+        self.file = os.path.join(self.tmp, ".ui_config.json")
+        self._orig_file = state._UI_CONFIG_FILE
+        self._orig_val = state._UI_CONFIG.get("quiet_mask", False)
+        state._UI_CONFIG_FILE = self.file
+
+    def tearDown(self):
+        state._UI_CONFIG_FILE = self._orig_file
+        state._UI_CONFIG["quiet_mask"] = self._orig_val
+
+    def test_post_persists(self):
+        resp = asyncio.run(self._mod.api_ui_quiet_mask_set(
+            _mk_post(json.dumps({"quiet_mask": True}).encode())))
+        self.assertEqual(resp["quiet_mask"], True)
+        with open(self.file, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"quiet_mask": True})
+        resp = asyncio.run(self._mod.api_ui_quiet_mask_set(
+            _mk_post(json.dumps({"quiet_mask": False}).encode())))
+        self.assertEqual(resp["quiet_mask"], False)
+
+    def test_post_rejects_non_bool(self):
+        for body in (b"{broken", json.dumps({"quiet_mask": "true"}).encode(),
+                     json.dumps({}).encode()):
+            resp = asyncio.run(self._mod.api_ui_quiet_mask_set(_mk_post(body)))
+            self.assertEqual(resp.status_code, 400)
+            self.assertFalse(os.path.exists(self.file))
 
 
 if __name__ == "__main__":

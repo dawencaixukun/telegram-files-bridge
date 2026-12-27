@@ -28,7 +28,7 @@ _STATE_FILES = [
     ".archive_jobs.json", "archive_jobs.json", ".archive_config.json",
     ".subscriptions.json", ".custom_file_notes.json",
     ".downloaded_registry.json", ".flood_wait_state.json",
-    ".waiting_disk.json", ".retrieve_jobs.json", ".notify_config.json",
+    ".waiting_disk.json", ".retrieve_jobs.json", ".notify_config.json", ".ui_config.json",
     ".stream_stats.json", ".throttle_config.json", ".throttle_state.json",
     ".throttle_queue.json", ".watch_seen.json", ".browse_pins.json",
     ".link_files.json", ".disk_usage_history.json", ".bt_tasks.json",
