@@ -373,8 +373,64 @@
         <div class="sc-more-body">
           <textarea class="textarea" id="m3u8Names" name="names" rows="3" x-ref="m3u8Names" @input="parseM3u8()"
             placeholder="自定义名称（按行对应上面的链接），留空自动命名"></textarea>
-          <input class="input" type="text" id="m3u8RemoteDir" x-ref="m3u8Dir"
-                 placeholder="归档目录（可选），如 /onedrive/剧集">
+          <div class="arch-dir-field sub-dir-field" @keydown.escape="closeDir()">
+            <input class="input" type="text" id="m3u8RemoteDir" x-ref="m3u8Dir"
+                   x-model="m3u8Dir" @input="m3u8DirDirty = true"
+                   @keydown.enter.prevent="dirOpenFor === 'm3u8' ? pickCurrentDir() : openDirFor('m3u8')"
+                   :placeholder="dirPlaceholder" autocomplete="off" spellcheck="false">
+            <div class="sub-dir-actions">
+              <span class="sub-dir-default-tag" x-show="!m3u8DirDirty" x-cloak>默认</span>
+              <button type="button" class="sub-dir-clear" x-show="m3u8DirDirty" x-cloak
+                      title="清空 = 跟随默认目录（磁力仍按关键词分流）"
+                      @click="clearDir('m3u8')">清空</button>
+              <button type="button" class="arch-dir-arrow" :class="{ 'open': dirOpenFor === 'm3u8' }"
+                      aria-label="选择归档目录" title="选择归档目录"
+                      @click="openDirFor('m3u8')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round"><use href="#ic-folder"/></svg>
+              </button>
+            </div>
+            <div class="arch-dd-scrim" x-show="dirOpenFor === 'm3u8'" x-cloak @click="closeDir()"></div>
+            <div class="arch-dropdown" x-show="dirOpenFor === 'm3u8'" x-cloak
+                 @click.away="closeDir()" style="display:none;"
+                 :style="{ display: dirOpenFor === 'm3u8' ? 'flex' : 'none' }">
+              <div class="arch-crumb">
+                <template x-for="(seg, idx) in crumbList" :key="idx">
+                  <span class="crumb-seg">
+                    <a href="javascript:void(0)" class="crumb-link" :class="{ 'cur': idx === crumbList.length - 1 }"
+                       @click="loadDir(seg.path)" x-text="seg.label"></a>
+                    <span class="crumb-sep" x-show="idx < crumbList.length - 1">/</span>
+                  </span>
+                </template>
+              </div>
+              <div class="arch-dir-list">
+                <div class="arch-dir-row arch-up-row" x-show="browsePath && browsePath !== '/'"
+                     @click="goUpDir()">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                       stroke-linecap="round" stroke-linejoin="round" class="arch-up-icon"><use href="#ic-chevron"/></svg>
+                  <span class="d-name">返回上一级</span>
+                </div>
+                <template x-for="d in dirs" :key="d.path">
+                  <div class="arch-dir-row" @click="loadDir(d.path)">
+                    <span class="arch-dir-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#ic-folder"/></svg></span>
+                    <span class="d-name" x-text="d.name"></span>
+                    <svg class="arch-dir-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
+                  </div>
+                </template>
+                <div class="arch-dir-empty" x-show="!dirs.length && !loadingDirs" x-text="dirErr || '此目录下无子目录'"></div>
+                <div class="arch-dir-empty" x-show="loadingDirs">加载中…</div>
+              </div>
+              <div class="arch-drop-foot">
+                <span class="arch-drop-cur" x-text="browsePath || '/'"></span>
+                <button type="button" class="btn sm primary" @click="pickCurrentDir()"
+                        :disabled="loadingDirs || !dirOk || browsePath === '/'">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
+                  使用此目录
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </details>
       <div class="sl-src-foot">
@@ -410,8 +466,64 @@
       <details class="sc-more">
         <summary>归档目录</summary>
         <div class="sc-more-body">
-          <input class="input" type="text" id="btRemoteDir" x-ref="btDir"
-                 placeholder="归档目录（可选），留空 = 默认目录">
+          <div class="arch-dir-field sub-dir-field" @keydown.escape="closeDir()">
+            <input class="input" type="text" id="btRemoteDir" x-ref="btDir"
+                   x-model="btDir" @input="btDirDirty = true"
+                   @keydown.enter.prevent="dirOpenFor === 'bt' ? pickCurrentDir() : openDirFor('bt')"
+                   :placeholder="dirPlaceholder" autocomplete="off" spellcheck="false">
+            <div class="sub-dir-actions">
+              <span class="sub-dir-default-tag" x-show="!btDirDirty" x-cloak>默认</span>
+              <button type="button" class="sub-dir-clear" x-show="btDirDirty" x-cloak
+                      title="清空 = 跟随默认目录（磁力仍按关键词分流）"
+                      @click="clearDir('bt')">清空</button>
+              <button type="button" class="arch-dir-arrow" :class="{ 'open': dirOpenFor === 'bt' }"
+                      aria-label="选择归档目录" title="选择归档目录"
+                      @click="openDirFor('bt')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round"><use href="#ic-folder"/></svg>
+              </button>
+            </div>
+            <div class="arch-dd-scrim" x-show="dirOpenFor === 'bt'" x-cloak @click="closeDir()"></div>
+            <div class="arch-dropdown" x-show="dirOpenFor === 'bt'" x-cloak
+                 @click.away="closeDir()" style="display:none;"
+                 :style="{ display: dirOpenFor === 'bt' ? 'flex' : 'none' }">
+              <div class="arch-crumb">
+                <template x-for="(seg, idx) in crumbList" :key="idx">
+                  <span class="crumb-seg">
+                    <a href="javascript:void(0)" class="crumb-link" :class="{ 'cur': idx === crumbList.length - 1 }"
+                       @click="loadDir(seg.path)" x-text="seg.label"></a>
+                    <span class="crumb-sep" x-show="idx < crumbList.length - 1">/</span>
+                  </span>
+                </template>
+              </div>
+              <div class="arch-dir-list">
+                <div class="arch-dir-row arch-up-row" x-show="browsePath && browsePath !== '/'"
+                     @click="goUpDir()">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                       stroke-linecap="round" stroke-linejoin="round" class="arch-up-icon"><use href="#ic-chevron"/></svg>
+                  <span class="d-name">返回上一级</span>
+                </div>
+                <template x-for="d in dirs" :key="d.path">
+                  <div class="arch-dir-row" @click="loadDir(d.path)">
+                    <span class="arch-dir-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#ic-folder"/></svg></span>
+                    <span class="d-name" x-text="d.name"></span>
+                    <svg class="arch-dir-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"><use href="#ic-chevron"/></svg>
+                  </div>
+                </template>
+                <div class="arch-dir-empty" x-show="!dirs.length && !loadingDirs" x-text="dirErr || '此目录下无子目录'"></div>
+                <div class="arch-dir-empty" x-show="loadingDirs">加载中…</div>
+              </div>
+              <div class="arch-drop-foot">
+                <span class="arch-drop-cur" x-text="browsePath || '/'"></span>
+                <button type="button" class="btn sm primary" @click="pickCurrentDir()"
+                        :disabled="loadingDirs || !dirOk || browsePath === '/'">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-check"/></svg>
+                  使用此目录
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </details>
       <div class="sl-src-foot">
@@ -521,6 +633,26 @@
       gutter: '1',
       archiveCfg: null,
       archiveCfgErr: false,
+      /* pm-009：两处归档目录选择器的状态。
+         dirty=0（预填默认值 / 点过「清空」）→ 提交按「未指定」处理（磁力关键词分流照旧），
+         界面上挂「默认」tag、隐藏「清空」；dirty=1（用户选过或手动改过字，哪怕值恰好
+         等于默认目录）→ 提交带上该目录，界面上显示「清空」、不挂「默认」tag。 */
+      defaultDir: '',
+      dirOpenFor: '',
+      browsePath: '/',
+      dirs: [],
+      crumbList: [],
+      loadingDirs: false,
+      dirOk: false,
+      dirErr: '',
+      m3u8Dir: '',
+      m3u8DirDirty: false,
+      btDir: '',
+      btDirDirty: false,
+
+      get dirPlaceholder() {
+        return this.defaultDir ? ('跟随默认 · ' + this.defaultDir) : '跟随默认目录（设置里未填写）';
+      },
 
       get validCount() { return this.rows.filter(function(r){ return r.valid; }).length; },
       get invalidCount() { return this.rows.filter(function(r){ return !r.valid; }).length; },
@@ -549,8 +681,16 @@
         fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            if (d && d.ok && d.config) self.archiveCfg = d.config;
-            else self.archiveCfgErr = true;
+            if (d && d.ok && d.config) {
+              self.archiveCfg = d.config;
+              var dflt = String(d.config.defaultDir || '').trim();
+              self.defaultDir = dflt;
+              // 预填默认目录，但不置 dirty：用户没动过时提交仍按「未指定」处理
+              if (!self.m3u8DirDirty) self.m3u8Dir = dflt;
+              if (!self.btDirDirty) self.btDir = dflt;
+            } else {
+              self.archiveCfgErr = true;
+            }
             return null;
           })
           .catch(function () { self.archiveCfgErr = true; return null; });
@@ -735,13 +875,84 @@
         items.forEach(function (it, i) { it.key = i; });
         this.m3u8Rows = items;
       },
+      /* ---------------- 归档目录选择器（复用设置页同款下拉） ---------------- */
+      buildCrumbs: function (path) {
+        var segs = (path || '/').split('/').filter(Boolean);
+        var res = [{ label: '根目录 (全部网盘)', path: '/' }];
+        var acc = '';
+        segs.forEach(function (s) {
+          acc += '/' + s;
+          res.push({ label: s, path: acc });
+        });
+        return res;
+      },
+      openDirFor: function (which) {
+        if (this.dirOpenFor === which) { this.dirOpenFor = ''; return; }
+        this.dirOpenFor = which;
+        var cur = String((which === 'm3u8' ? this.m3u8Dir : this.btDir) || '').trim();
+        var start = cur || this.defaultDir || '/';
+        if (start.charAt(0) !== '/') start = '/' + start;
+        this.loadDir(start);
+      },
+      closeDir: function () { this.dirOpenFor = ''; },
+      loadDir: function (path) {
+        var self = this;
+        var target = path || '/';
+        this.browsePath = target;
+        this.crumbList = this.buildCrumbs(target);
+        this.loadingDirs = true;
+        this.dirOk = false;
+        this.dirErr = '';
+        this.dirs = [];
+        fetch('/openlist/dirs?path=' + encodeURIComponent(target), { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok && Array.isArray(d.dirs)) {
+              self.loadingDirs = false;
+              self.dirOk = true;
+              self.dirs = d.dirs;
+              if (d.path) {
+                self.browsePath = d.path;
+                self.crumbList = self.buildCrumbs(d.path);
+              }
+              return null;
+            }
+            // 当前路径打不开（手动输入了不存在的目录 / OpenList 抖动）：退回根目录再列一次
+            if (target !== '/') { self.loadDir('/'); return null; }
+            self.loadingDirs = false;
+            self.dirErr = (d && d.message) || '目录读取失败，可直接手动输入';
+            return null;
+          })
+          .catch(function () {
+            self.loadingDirs = false;
+            self.dirErr = '目录读取失败，可直接手动输入';
+          });
+      },
+      goUpDir: function () {
+        var segs = (this.browsePath || '/').split('/').filter(Boolean);
+        segs.pop();
+        this.loadDir(segs.length ? ('/' + segs.join('/')) : '/');
+      },
+      pickCurrentDir: function () {
+        if (this.loadingDirs || !this.dirOk) return;
+        var p = this.browsePath || '/';
+        if (p === '/') return;   // 根目录不是具体归档目录，后端也会拒绝
+        if (this.dirOpenFor === 'm3u8') { this.m3u8Dir = p; this.m3u8DirDirty = true; }
+        else if (this.dirOpenFor === 'bt') { this.btDir = p; this.btDirDirty = true; }
+        this.dirOpenFor = '';
+      },
+      clearDir: function (which) {
+        if (which === 'm3u8') { this.m3u8Dir = ''; this.m3u8DirDirty = false; }
+        else if (which === 'bt') { this.btDir = ''; this.btDirDirty = false; }
+      },
       submitM3u8: function () {
         var self = this;
         this.parseM3u8();
         var valid = this.m3u8Rows.filter(function (r) { return r.valid; });
         if (!valid.length) { window.__toast('没有合法的 m3u8 链接', 'error'); return; }
 
-        var dir = (this.$refs.m3u8Dir && this.$refs.m3u8Dir.value || '').trim();
+        // dirty=0 时按「未指定」提交（与以前留空完全一致），只有用户选过/改过才带目录
+        var dir = this.m3u8DirDirty ? String(this.m3u8Dir || '').trim() : '';
         this.m3u8Busy = true;
         fetch('/api/m3u8/submit', {
           method: 'POST',
@@ -911,7 +1122,8 @@
           if (/xt=urn:btih:[0-9a-zA-Z]{32,40}/i.test(l)) ok.push(l); else bad++;
         });
         if (!ok.length) { window.__toast('没有合法的磁力链接', 'error'); return; }
-        var dir = (this.$refs.btDir && this.$refs.btDir.value || '').trim();
+        // dirty=0 时按「未指定」提交：默认目录 + 关键词分流照旧生效
+        var dir = this.btDirDirty ? String(this.btDir || '').trim() : '';
         this.btBusy = true;
         var done = 0, fail = 0, dup = 0;
         var chain = Promise.resolve();
@@ -952,7 +1164,7 @@
         var reader = new FileReader();
         reader.onload = function () {
           var b64 = String(reader.result || '');
-          var dir = (self.$refs.btDir && self.$refs.btDir.value || '').trim();
+          var dir = self.btDirDirty ? String(self.btDir || '').trim() : '';
           self.btBusy = true;
           fetch('/api/bt/torrent', {
             method: 'POST',

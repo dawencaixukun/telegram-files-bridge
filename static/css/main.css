@@ -2663,6 +2663,26 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 .arch-dir-arrow svg { width: 16px; height: 16px; transition: transform .18s ease; }
 .arch-dir-arrow.open svg { transform: rotate(180deg); }
 
+/* pm-009：提交页两处「归档目录」复用同款目录选择器 ——
+   输入框右侧内嵌「默认」tag（dirty=0）/「清空」文字按钮（dirty=1）+ 文件夹图标，保持两处同高同行 */
+.arch-dir-field.sub-dir-field .input { padding-right: 86px; cursor: text; }
+.sub-dir-actions {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: center; gap: 2px;
+}
+.sub-dir-actions .arch-dir-arrow { position: static; transform: none; width: 30px; height: 30px; }
+.sub-dir-clear {
+  border: none; background: transparent; color: var(--text-3);
+  font-size: 12px; line-height: 1; padding: 5px 6px; border-radius: 6px;
+  cursor: pointer; white-space: nowrap; opacity: .8;
+}
+.sub-dir-clear:hover { color: var(--text-1); background: var(--hover-bg); opacity: 1; }
+.sub-dir-default-tag {
+  font-size: 11px; line-height: 1; padding: 4px 7px; border-radius: 999px;
+  color: var(--text-2); background: var(--surface-2); border: 1px solid var(--glass-border);
+  white-space: nowrap; pointer-events: none;
+}
+
 .arch-dropdown {
   position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 60;
   /* 几乎实底：该面板压在密集设置文字上，半透明会双重曝光（用户反馈看不清） */
