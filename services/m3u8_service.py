@@ -676,8 +676,11 @@ async def _download_worker(task_id: str) -> None:
             _m3u8_tasks_save()
 
             if task.get("init_segment"):
-                # fMP4: 直接字节拼接 init + 分片
-                with open(final_out_path, "wb") as out_f:
+                # fMP4: 字节拼接 init + 分片得到碎片化 MP4（空 stbl、无 sidx），
+                # ExoPlayer/nps 拿不到总时长与 seek 映射、进度条一顿一顿。
+                # 拼接后必须流式转封装为普通 MP4（-c copy + faststart moov 前置）。
+                frag_path = os.path.join(tmp_dir, "frag.mp4")
+                with open(frag_path, "wb") as out_f:
                     if init_file and os.path.exists(init_file):
                         with open(init_file, "rb") as init_f:
                             shutil.copyfileobj(init_f, out_f)
@@ -685,6 +688,28 @@ async def _download_worker(task_id: str) -> None:
                         sfile = os.path.join(tmp_dir, f"seg_{s['idx']:06d}.ts")
                         with open(sfile, "rb") as sf:
                             shutil.copyfileobj(sf, out_f)
+                ffmpeg_bin = "/usr/bin/ffmpeg" if os.path.exists("/usr/bin/ffmpeg") else "ffmpeg"
+                cmd = [
+                    ffmpeg_bin, "-y",
+                    "-i", frag_path,
+                    "-c", "copy",
+                    "-movflags", "+faststart",
+                    final_out_path
+                ]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=tmp_dir
+                )
+                _M3U8_SUBPROCESSES[task_id] = proc
+                stdout, stderr = await proc.communicate()
+                _M3U8_SUBPROCESSES.pop(task_id, None)
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        f"fMP4 转封装失败: {stderr.decode(errors='replace')[:200]}"
+                    )
+                task["remuxed_faststart"] = True
             else:
                 # TS 分片：通过 ffmpeg 拼接
                 concat_path = os.path.join(tmp_dir, "concat.txt")
