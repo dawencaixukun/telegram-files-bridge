@@ -62,7 +62,7 @@ try:
     import services.storage_provider  # noqa: F401
     import services.derivative_queue  # noqa: F401
     import services.thumb_frame_service  # noqa: F401
-except Exception:  # noqa: BLE001
+except Exception:  # noqa: BLE001  # intentional-silent: 只是提前 import 暖模块，导不进来就退回首个请求时懒导入，功能不受影响（此处在模块导入期，logger 与配置可能还没就位，不能在这里打日志）
     pass
 
 

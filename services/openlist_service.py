@@ -1003,15 +1003,17 @@ def _openlist_mounts_load() -> None:
             mounts = [str(m) for m in d["mounts"] if str(m or "").strip()]
             if mounts:
                 _OPENLIST_MOUNTS_CACHE["value"] = {"ok": True, "mounts": mounts, "message": ""}
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        # 快照读不出来就当没有快照：首个请求会现拉一次，功能不受影响
+        log.debug("读取 OpenList 挂载列表快照失败: %s", e)
 
 
 def _openlist_mounts_save(mounts: List[str]) -> None:
     try:
         save_json(_OPENLIST_MOUNTS_FILE, {"mounts": list(mounts), "ts": time.time()}, indent=2)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        # 写不进快照只是下次重启要现拉一次，不影响本次返回的挂载列表
+        log.debug("写入 OpenList 挂载列表快照失败: %s", e)
 
 
 async def _fetch_openlist_mounts(is_unmocked: bool) -> Dict[str, Any]:

@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from core.config import (
     TEMPLATES_DIR, STATIC_DIR, _fmt_size, _fmt_time, _fmt_dur
 )
+from core.logging import log
 
 
 class CachedStaticFiles(StaticFiles):
@@ -246,6 +247,7 @@ def warm_templates(names) -> int:
         try:
             templates.env.get_template(name)
             ok += 1
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _e:  # noqa: BLE001
+            # 预热只是提前编译，个别模板编不出来不该打断启动，退回首请求时现编译
+            log.debug("模板预编译跳过 %s: %s", name, _e)
     return ok
