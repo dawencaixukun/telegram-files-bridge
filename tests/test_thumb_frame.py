@@ -2,6 +2,7 @@
 """白图/黑图检测与抽帧替换测试（unittest，无 Pillow 依赖，走 ffmpeg）。"""
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,11 @@ def _jpeg(color=None, noise=False):
     return proc.stdout
 
 
+_HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+
 class BlankDetectTest(unittest.TestCase):
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_blank_white_black_pure(self):
         self.assertTrue(tf.is_blank_image(_jpeg("white")))
         self.assertTrue(tf.is_blank_image(_jpeg("0xFAFAFA")))
@@ -36,6 +41,7 @@ class BlankDetectTest(unittest.TestCase):
         self.assertTrue(tf.is_blank_image(_jpeg("0x808080")))   # 纯色
         self.assertTrue(tf.is_blank_image(_jpeg("0xC81E1E")))   # 纯色片头
 
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_normal_and_dark_scene_not_blank(self):
         self.assertFalse(tf.is_blank_image(_jpeg(noise=True)))
         self.assertFalse(tf.is_blank_stats(18.0, 14.0))    # 暗场低均值高方差
@@ -53,6 +59,7 @@ class BlankDetectTest(unittest.TestCase):
         self.assertEqual(tf.seek_points(0), [5.0, 15.0, 30.0])
         self.assertEqual(tf.seek_points(None), [5.0, 15.0, 30.0])
 
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_verdict_cached(self):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(tf.paths, "cache",
@@ -71,6 +78,7 @@ class BlankDetectTest(unittest.TestCase):
         res = asyncio.run(tf.frame_replacement("uid-not-exist-xyz"))
         self.assertIsNone(res)
 
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_cache_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(tf.paths, "cache",
@@ -98,6 +106,7 @@ class CloudFrameThumbTest(unittest.TestCase):
             self.assertIsNone(await tf.cloud_frame_thumb("/onedrive/a.txt"))
         asyncio.run(run())
 
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_cloud_frame_extracts_and_caches(self):
         data = _jpeg(noise=True)
         with tempfile.TemporaryDirectory() as td:
@@ -114,6 +123,7 @@ class CloudFrameThumbTest(unittest.TestCase):
                 self.assertEqual(got2, data)
                 self.assertEqual(tf.extract_best_frame.await_count, 1)
 
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_has_cached_cloud_frame_for_card_priority(self):
         # 补图成功刷新消失回归：卡片靠 has_cached 判优先源，键须与缓存一致
         data = _jpeg(noise=True)
@@ -160,6 +170,7 @@ class CloudFrameBatchTest(unittest.TestCase):
         tf._cloud_failed.clear()
         tf._cloud_batches.clear()
 
+    @unittest.skipUnless(_HAS_FFMPEG, "需要 ffmpeg，当前环境未安装")
     def test_batch_progress_and_force_reextract(self):
         data = _jpeg(noise=True)
         with tempfile.TemporaryDirectory() as td:
