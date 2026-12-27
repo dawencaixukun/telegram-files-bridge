@@ -271,6 +271,19 @@ window.__csrfToken = csrfToken;
   function maskStored() {
     try { return localStorage.getItem(MASK_KEY) === '1'; } catch (e) { return false; }
   }
+  // 眼睛按钮的状态（图标 / aria-pressed / 随状态变化的可访问名称）
+  function syncMaskUi(on) {
+    on = !!on;
+    var btn = document.getElementById('maskBtn');
+    if (btn) {
+      var lbl = on ? '解除遮蔽' : '遮蔽名称与封面';
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.setAttribute('aria-label', lbl);
+      btn.setAttribute('title', lbl + '（B）');
+    }
+    var ic = document.getElementById('maskIcon');
+    if (ic) ic.setAttribute('href', on ? '#ic-eye-off' : '#ic-eye');
+  }
   function applyMask(on, persist) {
     var html = document.documentElement;
     on = !!on;
@@ -286,10 +299,7 @@ window.__csrfToken = csrfToken;
       document.title = orig;
       if (html) html.dataset.maskOrigTitle = '';
     }
-    var btn = document.getElementById('maskBtn');
-    if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    var ic = document.getElementById('maskIcon');
-    if (ic) ic.setAttribute('href', on ? '#ic-eye-off' : '#ic-eye');
+    syncMaskUi(on);
     if (persist) {
       try { localStorage.setItem(MASK_KEY, on ? '1' : '0'); } catch (e) { /* 无存储：仅本页生效 */ }
     }
@@ -313,7 +323,7 @@ window.__csrfToken = csrfToken;
       if (!d || !d.ok) throw new Error('bad response');
     }).catch(function () {
       if (seq !== maskSeq) return;   // 已连点出更新的状态，旧请求失败不再回滚/提示
-      applyMask(true, false);        // 失败保持遮蔽，刷新后以服务端值为准
+      applyMask(true, true);         // 失败保持遮蔽（本地兜底同步为遮），刷新后以服务端值为准
       if (window.__toast) window.__toast('操作没成功', 'error', '遮蔽设置未保存成功，刷新后会恢复原状');
     });
   }
@@ -361,6 +371,17 @@ window.__csrfToken = csrfToken;
       }
       var ic = document.getElementById('themeIcon');
       if (ic) ic.setAttribute('href', currentTheme() === 'light' ? '#ic-moon' : '#ic-sun');
+      // htmx boost 会把整段 body（含顶栏眼睛按钮）换成新页面，按当前遮罩状态把按钮同步回来；
+      // 同时从整页响应里的 <html data-mask-title> 刷新「原始页面标题」，解除遮蔽时标题才对得上当前页。
+      var xhr = ev && ev.detail && ev.detail.xhr;
+      if (xhr && typeof xhr.responseText === 'string' && xhr.responseText.indexOf('data-mask-title') > -1) {
+        try {
+          var _doc = new DOMParser().parseFromString(xhr.responseText, 'text/html');
+          var _mt = _doc.documentElement.getAttribute('data-mask-title');
+          if (_mt) document.documentElement.dataset.maskTitle = _mt.trim();
+        } catch (err) { /* 解析失败沿用旧标题 */ }
+      }
+      syncMaskUi(document.documentElement.classList.contains('mask-on'));
     });
   }
 

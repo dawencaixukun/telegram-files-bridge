@@ -4,7 +4,7 @@
            page_header, content, js, body_extra
    ==================================================================== #}
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark"{% if quiet_mask() %} class="mask-on" data-quiet-mask="1" data-mask-title="{{ self.title()|trim }}"{% else %} data-quiet-mask="0"{% endif %}>
+<html lang="zh-CN" data-theme="dark" data-quiet-mask="{{ '1' if quiet_mask() else '0' }}" data-mask-title="{{ self.title()|trim }}"{% if quiet_mask() %} class="mask-on"{% endif %}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -212,8 +212,8 @@
             </div>
           </div>
 
-          <button class="icon-btn" id="maskBtn" aria-label="安静模式：一键遮住所有名称与画面" aria-pressed="false" title="安静模式（B）" onclick="window.__toggleMask()">
-            <svg id="maskIcon"><use href="#ic-eye"/></svg>
+          <button class="icon-btn" id="maskBtn" aria-label="{{ '解除遮蔽' if quiet_mask() else '遮蔽名称与封面' }}" aria-pressed="{{ 'true' if quiet_mask() else 'false' }}" title="{{ '解除遮蔽' if quiet_mask() else '遮蔽名称与封面' }}（B）" onclick="window.__toggleMask()">
+            <svg id="maskIcon"><use href="{{ '#ic-eye-off' if quiet_mask() else '#ic-eye' }}"/></svg>
           </button>
 
           <button class="icon-btn" id="themeBtn" aria-label="切换深浅色主题" onclick="window.__toggleTheme()">
