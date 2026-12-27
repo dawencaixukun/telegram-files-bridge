@@ -116,7 +116,7 @@
 /* 媒体卡：封面只留选中勾选与右下时长（pm-004 起播放按钮/「视频预览」浮签已移除） */
 .browse-card .vc-dur { top: auto; bottom: 10px; right: 10px; }
 /* pm-004：状态胶囊（7 种状态）挪到下方 .vc-chips 第一位，随 chip 行一起折行，不再是封面角标 */
-.browse-card .vc-chips .t-badge { display: inline-flex; align-items: center; }
+.browse-card .vc-chips .t-badge { position: static; top: auto; right: auto; z-index: auto; margin: 0; display: inline-flex; align-items: center; }
 .browse-card .vc-chips .t-badge .pill svg { width: 12px; height: 12px; }
 .browse-card:has(.vc-more[open]) { z-index: 20; }
 .browse-card .vc-foot { gap: 10px; }
