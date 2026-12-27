@@ -113,19 +113,22 @@ def stage1_lint_syntax_and_dag() -> bool:
 
     print("  -> 单向依赖 DAG 校验完美通过：core 零反向、services 零跨层、routers 零横向 (0 DAG Violations)")
 
-    # 3. 静默异常审计（P0a 工具）：先 warn-only，只告警不阻断；噪音稳定后再改硬门禁
+    # 3. 静默异常审计（硬门禁 · 只统计 Tier A wide 档）：--max-bare = 基线实测 bare_wide
+    #    每批 P0b 修完，bare_wide 下降后同步下调这个预算，最终降到 0 收尾
     audit_script = os.path.join(_ROOT_DIR, "scripts", "audit_silent_except.py")
+    bare_budget = "170"   # 实测 bare_wide（2026-12-27，baseline 8adf078）
     try:
-        res = subprocess.run([sys.executable, audit_script], cwd=_ROOT_DIR,
-                             capture_output=True, text=True, timeout=120)
-        tail = [ln for ln in (res.stdout or "").splitlines() if ln.strip()][:3]
-        for ln in tail:
-            print(f"  {ln}")
+        res = subprocess.run([sys.executable, audit_script,
+                              "--max-bare", bare_budget, "--tier", "wide"],
+                             cwd=_ROOT_DIR, capture_output=True, text=True, timeout=120)
+        for ln in (res.stdout or "").splitlines()[:4]:
+            if ln.strip():
+                print(f"  {ln}")
         if res.returncode != 0:
-            print("[WARN] 静默异常审计执行异常（不阻断）:")
+            print("[FAIL] 静默异常审计未通过（Tier A · wide 裸吞超过预算）:")
             print((res.stderr or res.stdout or "")[-500:])
-        else:
-            print("  -> 静默异常审计已跑完（warn-only，不阻断；报告 docs/reports/silent_except_report.md）")
+            return False
+        print(f"  -> 静默异常审计通过：Tier A · wide 裸吞 <= {bare_budget}（narrow 档不计入门禁，只进报告）")
     except Exception as e:
         print(f"[WARN] 静默异常审计未运行（不阻断）: {e}")
 
