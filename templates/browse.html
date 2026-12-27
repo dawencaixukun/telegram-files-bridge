@@ -1799,5 +1799,53 @@
 
   /* 首屏同步一次批量条 / 全选状态（无勾选时保持隐藏） */
   window.__browseUpdateBatchBar();
+
+  /* ---- pm-008：640px 抽帧封面就地替换 ----
+     卡片先渲染 320 的 TG 原图（.t-fg 已有 src），这里对每张还没 upgraded 的
+     封面图拉一次 /browse/frame-cover/<uid>：命中就把 src 换成 640 抽帧图
+     （原地换，不改尺寸、不跳版，decoding:async + 150ms 淡入）；没命中
+     （404）静默保留 320 原图，绝不裂图、绝不留空白框。抽帧本身在后端
+     队列里跑（并发上限 2），这里只读缓存，所以不会拖慢列表。
+     data-orient 决定裁剪点：竖图 50% 30%、横图 50% 50%。 */
+  window.__browseCover640Scan = function (root) {
+    var scope = root || document;
+    var imgs = scope.querySelectorAll('.browse-card .t-img img.t-fg[data-cover-640]');
+    if (!imgs.length) return;
+    imgs.forEach(function (img) {
+      if (img.dataset.coverUpgraded === '1' || img.dataset.coverTry === '1') return;
+      var url = img.getAttribute('data-cover-640') || '';
+      if (!url) return;
+      img.dataset.coverTry = '1';
+      var probe = new Image();
+      probe.decoding = 'async';
+      probe.onload = function () {
+        if (!probe.naturalWidth) return;
+        img.dataset.coverUpgraded = '1';
+        img.style.transition = 'opacity 150ms ease';
+        img.style.opacity = '0.35';
+        img.src = url;
+        /* 换图后若比例变化较大，把 data-orient 一并更新（CSS 裁剪点跟着走） */
+        var w = probe.naturalWidth, h = probe.naturalHeight;
+        if (w && h) {
+          img.setAttribute('data-orient', h > w ? 'p' : 'l');
+        }
+        if (img.complete) {
+          img.style.opacity = '1';
+        } else {
+          img.addEventListener('load', function () { img.style.opacity = '1'; }, { once: true });
+        }
+      };
+      probe.onerror = function () { /* 640 还没抽好：静默保留 320 原图 */ };
+      probe.src = url;
+    });
+  };
+  window.__browseCover640Scan(document);
+  document.body.addEventListener('htmx:afterSwap', function () {
+    /* 局部交换只扫新换进来的那一段，避免整页重扫 */
+    window.__browseCover640Scan(document);
+  });
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { window.__browseCover640Scan(document); });
+  }
 </script>
 {% endblock %}

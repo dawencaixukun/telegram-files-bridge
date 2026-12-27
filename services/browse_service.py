@@ -19,6 +19,8 @@ from core.state import _archive_index_snapshot, _archive_registry_lookup, _downl
 from core.backend import BACKEND
 from core.logging import log
 from services.openlist_service import _openlist_direct_url
+from services.thumb_frame_service import (has_cached_browse_frame,
+                                          schedule_browse_frame)
 
 # 用户 m02966：「浏览下载」只留「媒体」与「链接」两个入口，
 # 「全部(document)」「视频(video)」「音频(audio)」标签及其功能整体删除。
@@ -961,6 +963,14 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         is_downloaded = (str(rec.get("downloadStatus") or "").lower() == "completed")
         local_path = str(rec.get("localPath") or "")
 
+        # pm-008：640px 抽帧封面。有缩略图的视频卡先渲染 320 原图，640 抽帧
+        # 到位后前端原地换 src（/browse/frame-cover/<uid>）。orientation 用缩略图
+        # 宽高决定裁剪点：竖图用 50% 30%，横图或宽高缺失一律 50% 50%（Alma 口径，
+        # 不写空 data-orient，否则 CSS 规则匹配不到）。
+        _tw = int(extra.get("thumbWidth") or 0)
+        _th = int(extra.get("thumbHeight") or 0)
+        _orient = "p" if (_tw and _th and _th > _tw) else "l"
+
         rows.append({
             "fileId": rec.get("id"),
             "messageId": rec.get("messageId"),
@@ -975,6 +985,10 @@ def _browse_rows(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "type_label": _BROWSE_TYPE_LABELS.get(str(rec.get("type") or ""), "文件"),
             "thumb": str(rec.get("thumbnail") or ""),
             "thumb_uid": str(rec.get("thumbnailUniqueId") or ""),
+            # pm-008：640 抽帧封面（缓存命中即优先显示；否则前端保留 320 原图）
+            "frame_cover_url": ("/browse/frame-cover/" + uid_str) if uid_str else "",
+            "frame_cached": has_cached_browse_frame(uid_str),
+            "thumb_orient": _orient,
             "dl": str(rec.get("downloadStatus") or "idle"),
             "tr": str(rec.get("transferStatus") or "idle"),
             "dur_str": dur_str,
@@ -1057,7 +1071,35 @@ async def _browse_files(tg_id: Any, chat_id: Any, type_: str = "media",
     files = collected
     # 「已列 N / 共 M」口径：过滤后前端实际可见数（后端 count 是未过滤总数）
     count = len(files)
-    return _browse_rows(files), count, next_cursor, {"collapsed": state["collapsed"], "loaded": state["loaded"]}
+    rows = _browse_rows(files)
+    _schedule_browse_frames(rows)
+    return rows, count, next_cursor, {"collapsed": state["collapsed"], "loaded": state["loaded"]}
+
+
+def _schedule_browse_frames(rows: List[Dict[str, Any]]) -> None:
+    """pm-008：给本页视频卡入队 640 抽帧（只入队，不等结果）。
+
+    没有 640 缓存、且没有本地文件也没有云端路径的行**不入队** —— 抽帧不
+    触发 TG 下载（否则一页 30 张卡会启动一整轮下载）。命中/回退计数打一行
+    日志，验收时直接看命中率；日志不带片名/路径。
+    """
+    hit = miss = 0
+    for row in rows:
+        uid = str(row.get("uniqueId") or "")
+        if not uid:
+            continue
+        if row.get("frame_cached"):
+            hit += 1
+            continue
+        miss += 1
+        try:
+            schedule_browse_frame(uid, str(row.get("local_path") or ""),
+                                  str(row.get("cloud_path") or ""))
+        except RuntimeError as exc:  # 无事件循环（测试/离线渲染）：跳过入队
+            log.debug("browse frame cover: 入队跳过（%s）", type(exc).__name__)
+            continue
+    if hit or miss:
+        log.info("browse frame cover: 命中 %d / 回退 %d", hit, miss)
 
 
 async def prewarm_browse_cache() -> None:

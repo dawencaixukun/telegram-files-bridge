@@ -2201,8 +2201,20 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
 /* pm-004：浏览下载的文件卡缩略图改成 cover 铺满 16:10（竖屏 9:16 取 50% 30% 保住人物上半身），
    t-bg 模糊铺底层隐藏（cover 已铺满，少解码一张图）。
    限定 :not(.browse-link-card)：链接卡的预览图（.lk-thumb / .lk-mosaic）不受影响；
-   云端归档 / 本地缓存页的 .thumb .t-img img 通用规则不动，仍是 contain。 */
-.browse-card:not(.browse-link-card) .t-img img.t-fg { object-fit: cover; object-position: 50% 30%; }
+   云端归档 / 本地缓存页的 .thumb .t-img img 通用规则不动，仍是 contain。
+   pm-008：只有 640 抽帧图（data-cover-hi / data-cover-upgraded）才 cover 铺满 ——
+   320 的 TG 原图放大 1.35× 就是「又小又糊」的来源，回退时改成 contain 不放大。
+   裁剪点按 data-orient：竖图 50% 30%，横图/未知 50% 50%。 */
+.browse-card:not(.browse-link-card) .t-img img.t-fg { object-fit: contain; object-position: 50% 50%; }
+.browse-card:not(.browse-link-card) .t-img img.t-fg[data-cover-hi="1"],
+.browse-card:not(.browse-link-card) .t-img img.t-fg[data-cover-upgraded="1"] {
+  object-fit: cover;
+  object-position: 50% 50%;
+}
+.browse-card:not(.browse-link-card) .t-img img.t-fg[data-cover-hi="1"][data-orient="p"],
+.browse-card:not(.browse-link-card) .t-img img.t-fg[data-cover-upgraded="1"][data-orient="p"] {
+  object-position: 50% 30%;
+}
 .browse-card:not(.browse-link-card) .t-img img.t-bg { display: none; }
 .browse-card .t-ext {
   font-size: 11px;

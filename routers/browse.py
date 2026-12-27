@@ -11,7 +11,7 @@ import asyncio
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 # 「转发即下载」默认目录模板：转发场景会话名统一是收藏，按月份分目录。
 router = APIRouter()
@@ -19,6 +19,9 @@ router = APIRouter()
 # 会话记忆 cookie 的存活期与合法字符（值形如 tg:chat:type；tg/chat 只允许数字）。
 _BROWSE_LAST_TTL = 30 * 86400
 _BROWSE_ID_RE = re.compile(r"-?[0-9]{1,25}")
+# 缩略图/文件 uniqueId 是 Telegram 的 base64 级串（A-Za-z0-9_-）；
+# 640 封面路由只接受这个字符集，非法即 404，不回显任何东西。
+_BROWSE_UID_RE = re.compile(r"[A-Za-z0-9_-]{4,128}")
 
 
 def _browse_has_chat(tree: List[Dict[str, Any]], tg: Any, chat: Any) -> bool:
@@ -331,6 +334,24 @@ async def partial_browse_files(request: Request, tg: str = "", chat: str = "",
         "sel_type": type,
         "hide_archived": hide_arch,
     })
+
+
+@router.get("/browse/frame-cover/{uid}")
+async def browse_frame_cover(uid: str):
+    """pm-008：浏览页封面的 640px 抽帧图。
+
+    只读 cache/frame_thumbs，**绝不在请求里等抽帧**（Planner 边界②：不拖慢
+    /browse）；没缓存就 404，前端保留 320 原图、不留空白框（边界③）。
+    uid 只接受 base64 级字符，非法即 404。
+    """
+    key = str(uid or "").strip()
+    if not key or not _BROWSE_UID_RE.fullmatch(key):
+        return Response(status_code=404)
+    data = await browse_frame_bytes(key)
+    if not data:
+        return Response(status_code=404)
+    return Response(content=data, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/browse/link-download")

@@ -219,7 +219,8 @@ async def extract_best_frame(src: str, duration: Any = 0,
                 continue
             if best is None or st[1] > best[1]:
                 best = (data, st[1])
-        except Exception:
+        except (OSError, ValueError, asyncio.TimeoutError) as exc:
+            log.debug("browse frame cover: 单点抽帧失败（%s）", type(exc).__name__)
             continue
         finally:
             try:
@@ -1021,6 +1022,186 @@ def select_cloud_cover(remote_path: str, token: str, index: int) -> bool:
     log.info("thumb frame: 用户选封面 %s（候选 #%s，%d 字节）",
              rp[-48:], index, len(data))
     return True
+
+
+# ---------------- 浏览页封面：640px 抽帧队列 ----------------
+# pm-008：浏览下载页封面要清晰。TG 缩略图上限就是 320px，用 cover 铺满
+# 243×151 的封面框就得放大（180×320 竖图放 1.35×，2x 屏 2.7×），又糊又
+# 只剩中间一条。这里给已在本地（downloads/ 或已下载记录）或云端已归档的
+# 视频按需抽 640px 款抽帧，写进同一 cache/frame_thumbs（键 = 主 uid），
+# 卡片先渲染 320 图、640 抽帧到了原地替换。
+#
+# 边界（Planner 四条）：
+# 1. **抽帧不触发下载**：只在 local_path 真在盘、或已有 cloud remote_path 时
+#    抽；都没有就不入队（否则浏览页 30 张卡会启动一整轮 TG 下载）。
+# 2. **不拖慢列表**：`/browse` 只入队不等，并发上限 _BROWSE_FRAME_CONCURRENCY，
+#    单张超时 _BROWSE_FRAME_TIMEOUT；失败不重试（记 1 小时冷却）。
+# 3. **失败静默回退**：抽不到就 404 → 前端保留 320 原图，不留空白框。
+# 4. **遮蔽联动不回归**：只换 <img src>，模板/CSS 结构不动。
+_BROWSE_FRAME_CONCURRENCY = 2
+_BROWSE_FRAME_TIMEOUT = 45.0
+_BROWSE_FRAME_QUEUE_MAX = 80
+_BROWSE_FRAME_WIDTH = 640
+_browse_frame_sem = asyncio.Semaphore(_BROWSE_FRAME_CONCURRENCY)
+_browse_frame_inflight: Dict[str, asyncio.Task] = {}
+_browse_frame_failed: Dict[str, float] = {}
+# 「封面抽帧命中/回退」计数（验收看命中率；只在日志里输出计数，不带片名/路径）
+_browse_frame_hits = 0
+_browse_frame_misses = 0
+
+
+def browse_frame_cover_path(uid: str) -> str:
+    """浏览页封面抽帧缓存路径（与 frame_replacement 同一 key 空间）。"""
+    return _cache_path(str(uid or ""))
+
+
+def has_cached_browse_frame(uid: str) -> bool:
+    """640 抽帧缓存是否存在（只 stat 不读字节）。"""
+    u = str(uid or "").strip()
+    if not u:
+        return False
+    try:
+        p = browse_frame_cover_path(u)
+        return os.path.isfile(p) and os.path.getsize(p) > 0
+    except OSError:
+        return False
+
+
+def _browse_frame_counts() -> Tuple[int, int]:
+    return _browse_frame_hits, _browse_frame_misses
+
+
+def _browse_frame_note(hit: bool) -> None:
+    global _browse_frame_hits, _browse_frame_misses
+    if hit:
+        _browse_frame_hits += 1
+    else:
+        _browse_frame_misses += 1
+
+
+async def _extract_cover_640(src: str, duration: Any = 0
+                              ) -> Optional[Tuple[bytes, float]]:
+    """抽一帧 640 宽的封面候选：单点超时 + 整体超时，失败返回 None。"""
+    bin_path = _ffmpeg_bin()
+    if not bin_path or not src:
+        return None
+    points = seek_points(duration)
+    deadline = time.monotonic() + _BROWSE_FRAME_TIMEOUT
+    best: Optional[Tuple[bytes, float]] = None
+    tmpdir = _cache_dir()
+    try:
+        os.makedirs(tmpdir, exist_ok=True)
+    except OSError:
+        return None
+    for i, seek in enumerate(points):
+        remain = deadline - time.monotonic()
+        if remain <= 1:
+            break
+        dst = os.path.join(
+            tmpdir, f".cover640-{os.getpid()}-{i}-{int(time.time() * 1000)}.jpg")
+        try:
+            # grab_frame 的 -vf 已是 scale=640:-2（force_original_aspect_ratio=decrease），
+            # 正是 640px 抽帧，无需再传参数。
+            ok = await grab_frame(bin_path, src, dst, seek, min(15.0, remain))
+            if not ok:
+                continue
+            with open(dst, "rb") as fh:
+                data = fh.read()
+            st = image_stats(data)
+            if st is None or is_blank_stats(st[0], st[1]):
+                continue
+            if best is None or st[1] > best[1]:
+                best = (data, st[1])
+        except Exception:
+            continue
+        finally:
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+    return best
+
+
+async def _run_browse_frame(uid: str, local_path: str,
+                            remote_path: str, duration: Any = 0
+                            ) -> Optional[bytes]:
+    key = str(uid or "")
+    if not key:
+        return None
+    hit = cached_frame(key)
+    if hit:
+        return hit
+    frame: Optional[Tuple[bytes, float]] = None
+    try:
+        async with _browse_frame_sem:
+            hit = cached_frame(key)
+            if hit:
+                return hit
+            if local_path and os.path.isfile(local_path):
+                frame = await _extract_cover_640(local_path, duration)
+            if frame is None and remote_path:
+                url = await _cloud_direct_url(remote_path)
+                if url:
+                    frame = await _extract_cover_640(url, duration)
+    except Exception as exc:  # noqa: BLE001 — 抽帧失败必须静默回退到 320 原图
+        log.debug("browse frame cover: 抽帧失败（%s）", type(exc).__name__)
+        frame = None
+    if frame is None:
+        _browse_frame_failed[key] = time.monotonic()
+        return None
+    _store_cache(key, frame[0])
+    _browse_frame_failed.pop(key, None)
+    log.info("thumb frame: 浏览封面 640 抽帧成功（std=%.1f, %d 字节）",
+             frame[1], len(frame[0]))
+    return frame[0]
+
+
+def schedule_browse_frame(uid: str, local_path: str = "",
+                          remote_path: str = "",
+                          duration: Any = 0) -> bool:
+    """浏览页封面按需抽帧：只入队，不等结果、不阻塞渲染。
+
+    已缓存 / 冷却中 / 都在抽 / 队列满 → False。没有本地文件也没有云端
+    路径时返回 False（**不触发 TG 下载**）。须在事件循环内调用。
+    """
+    key = str(uid or "").strip()
+    if not key:
+        return False
+    if cached_frame(key):
+        return False
+    lp = str(local_path or "")
+    rp = str(remote_path or "")
+    if not (lp and os.path.isfile(lp)) and not rp:
+        return False
+    if key in _browse_frame_inflight:
+        return True
+    failed_at = _browse_frame_failed.get(key)
+    if failed_at is not None and (
+            time.monotonic() - failed_at) < _CLOUD_FAIL_COOLDOWN:
+        return False
+    if len(_browse_frame_inflight) >= _BROWSE_FRAME_QUEUE_MAX:
+        return False
+    try:
+        task = asyncio.get_running_loop().create_task(
+            _run_browse_frame(key, lp, rp, duration))
+    except RuntimeError:
+        return False
+    _browse_frame_inflight[key] = task
+    task.add_done_callback(lambda _t, k=key: _browse_frame_inflight.pop(k, None))
+    return True
+
+
+async def browse_frame_bytes(uid: str) -> Optional[bytes]:
+    """浏览页 640 封面字节：只读缓存，**从不等抽帧**（不拖慢 /browse）。
+
+    命中 → 字节；未命中 → None，由路由层 404，前端保留 320 原图。
+    """
+    key = str(uid or "").strip()
+    if not key:
+        return None
+    hit = cached_frame(key)
+    _browse_frame_note(bool(hit))
+    return hit
 
 
 def cloud_card_meta(unique_ids: List[str]) -> Dict[str, Dict[str, int]]:
