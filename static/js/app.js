@@ -284,27 +284,44 @@ window.__csrfToken = csrfToken;
     var ic = document.getElementById('maskIcon');
     if (ic) ic.setAttribute('href', on ? '#ic-eye-off' : '#ic-eye');
   }
-  // 遮蔽页（浏览下载 / 云端归档）卡片的 .t-name 带 title=文件名：鼠标悬停会弹原生 tooltip
-  // 把文件名露出来。遮蔽期间先把 title 暂存到 data-mask-name 再摘掉，解除时还原；
-  // htmx 局部刷新出的新卡片由 htmx:afterSwap 再扫一次。
-  function maskScrubNameTitles(on) {
+  // 遮蔽页（浏览下载 / 云端归档 / 本地缓存，含网格与列表）的卡片里，title / alt / aria-label
+  // 都可能带片名：悬停会弹原生 tooltip、读屏会念出来。遮蔽期间把这些属性暂存到 data-mask-*
+  // 再摘掉，解除时写回；htmx 局部刷新出的新卡片由 htmx:afterSwap 再扫一次。
+  var MASK_PAGES = { 'browse': 1, 'library-cloud': 1, 'library-local': 1 };
+  var MASK_CARD_SEL = '.browse-card, .cloud-card, .local-grid > .thumb, .local-row';
+  var MASK_ATTRS = ['title', 'alt', 'aria-label'];
+  function maskScrubAttrs(on) {
     var page = (document.body && document.body.dataset) ? document.body.dataset.page : '';
-    if (page !== 'browse' && page !== 'library-cloud') return;
-    var i;
+    if (!MASK_PAGES[page]) return;
+    var root = document.getElementById('content');
+    if (!root) return;
+    var i, j, k, el, a, nodes;
     if (on) {
-      var nodes = document.querySelectorAll('#content .t-name[title]');
-      for (i = 0; i < nodes.length; i++) {
-        var n = nodes[i];
-        if (!n.hasAttribute('data-mask-name')) n.setAttribute('data-mask-name', n.getAttribute('title') || '');
-        n.removeAttribute('title');
+      var cards = root.querySelectorAll(MASK_CARD_SEL);
+      for (i = 0; i < cards.length; i++) {
+        nodes = [cards[i]];
+        var kids = cards[i].querySelectorAll('*');
+        for (j = 0; j < kids.length; j++) nodes.push(kids[j]);
+        for (j = 0; j < nodes.length; j++) {
+          el = nodes[j];
+          for (k = 0; k < MASK_ATTRS.length; k++) {
+            a = MASK_ATTRS[k];
+            if (el.hasAttribute(a) && !el.hasAttribute('data-mask-' + a)) {
+              el.setAttribute('data-mask-' + a, el.getAttribute(a) || '');
+              el.removeAttribute(a);
+            }
+          }
+        }
       }
     } else {
-      var back = document.querySelectorAll('#content .t-name[data-mask-name]');
-      for (i = 0; i < back.length; i++) {
-        var m = back[i];
-        var t = m.getAttribute('data-mask-name');
-        if (t) m.setAttribute('title', t);
-        m.removeAttribute('data-mask-name');
+      for (k = 0; k < MASK_ATTRS.length; k++) {
+        a = MASK_ATTRS[k];
+        nodes = root.querySelectorAll('[data-mask-' + a + ']');
+        for (j = 0; j < nodes.length; j++) {
+          el = nodes[j];
+          el.setAttribute(a, el.getAttribute('data-mask-' + a) || '');
+          el.removeAttribute('data-mask-' + a);
+        }
       }
     }
   }
@@ -324,7 +341,7 @@ window.__csrfToken = csrfToken;
       if (html) html.dataset.maskOrigTitle = '';
     }
     syncMaskUi(on);
-    maskScrubNameTitles(on);
+    maskScrubAttrs(on);
     if (persist) {
       try { localStorage.setItem(MASK_KEY, on ? '1' : '0'); } catch (e) { /* 无存储：仅本页生效 */ }
     }
@@ -407,7 +424,7 @@ window.__csrfToken = csrfToken;
         } catch (err) { /* 解析失败沿用旧标题 */ }
       }
       syncMaskUi(document.documentElement.classList.contains('mask-on'));
-      maskScrubNameTitles(document.documentElement.classList.contains('mask-on'));
+      maskScrubAttrs(document.documentElement.classList.contains('mask-on'));
     });
   }
 
