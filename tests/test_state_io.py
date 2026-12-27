@@ -13,6 +13,7 @@ class StateIoTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="tgb-stateio-")
         self.path = os.path.join(self.tmp, "sub", "state.json")
 
+    @unittest.skipIf(os.name != "posix", "POSIX 权限位断言，Windows 无")
     def test_roundtrip_and_mode(self):
         save_json(self.path, {"中文": [1, 2]}, indent=2)
         self.assertEqual(load_json(self.path), {"中文": [1, 2]})

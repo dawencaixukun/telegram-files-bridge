@@ -140,6 +140,7 @@ class ConfirmRenameTest(unittest.TestCase):
             sync.assert_called_once()
             self.assertEqual(item["status"], "done")
 
+    @unittest.skipIf(os.name != "posix", "POSIX 权限位断言，Windows 无")
     def test_config_key_not_echoed(self):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(rs.paths, "state",

@@ -52,19 +52,35 @@ class PathsMigrationTest(unittest.TestCase):
             os.path.join(self.base, ".browse_pins.json.tmp.999")))
         self.assertFalse(os.path.exists(
             os.path.join(self.base, "bt-downloads")))
-        # secrets 权限
-        mode = stat.S_IMODE(os.stat(
-            os.path.join(self.base, "secrets")).st_mode)
-        self.assertEqual(mode, 0o700)
-        fmode = stat.S_IMODE(os.stat(
-            os.path.join(self.base, "secrets", ".bridge_secret")).st_mode)
-        self.assertEqual(fmode, 0o600)
+        # secrets 权限（仅 POSIX 有权限位；Windows 上其余迁移断言照跑）
+        if os.name == "posix":
+            mode = stat.S_IMODE(os.stat(
+                os.path.join(self.base, "secrets")).st_mode)
+            self.assertEqual(mode, 0o700)
+            fmode = stat.S_IMODE(os.stat(
+                os.path.join(self.base, "secrets", ".bridge_secret")).st_mode)
+            self.assertEqual(fmode, 0o600)
         # 幂等：再跑一遍不报错、不重复搬
         report2 = paths.migrate(self.base)
         self.assertFalse(any(r.startswith("搬移") for r in report2))
         self.assertTrue(os.path.isfile(
             os.path.join(self.base, "state", ".subscriptions.json")))
 
+
+    def test_repair_dangling_symlink(self):
+        # 旧版 Windows 迁移留下的断链：软链在、目标经软链打不开，重跑迁移应重建
+        link = os.path.join(self.base, ".subscriptions.json")
+        new = os.path.join(self.base, "state", ".subscriptions.json")
+        os.remove(link)
+        os.makedirs(os.path.dirname(new), exist_ok=True)
+        os.symlink("state/.subscriptions.json", link)
+        with open(new, "w") as f:
+            f.write("{}")
+        self.assertTrue(os.path.islink(link))
+        report = paths.migrate(self.base)
+        self.assertTrue(any(r.startswith("重建软链") for r in report), report)
+        with open(link) as f:
+            self.assertEqual(f.read(), "{}")
 
 if __name__ == "__main__":
     unittest.main()
