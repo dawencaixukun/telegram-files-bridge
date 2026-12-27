@@ -22,6 +22,24 @@ from services.openlist_service import _openlist_ready, openlist_dirs
 _DOCTOR_PROBE_BUDGET = 2.5
 
 
+def _doctor_hint_rqbit() -> str:
+    """rqbit 排查建议按运行环境自适应（pm-010 批次 3 提前落地一小块）。
+
+    容器里（NAS 群晖/飞牛）没有 systemctl，照抄 VPS 的提示会给出用户敲不动的命令。
+    判定只看 .dockerenv / 容器内环境变量，不认发行版、不认厂商。
+    """
+    if os.path.exists("/.dockerenv") or os.environ.get("container"):
+        return "请检查 rqbit 容器是否运行（docker compose restart rqbit），或 :3030 是否被改动"
+    return "请检查 rqbit 服务是否运行（systemctl status rqbit），或 :3030 端口是否被改动"
+
+
+def _doctor_hint_restart(unit: str) -> str:
+    """同上：服务重启建议在容器内换成 compose 命令。"""
+    if os.path.exists("/.dockerenv") or os.environ.get("container"):
+        return "docker compose restart " + unit
+    return "systemctl restart " + unit
+
+
 async def _doctor_probe_java_backend() -> Dict[str, Any]:
     start = time.perf_counter()
     try:
@@ -360,7 +378,7 @@ async def _doctor_probe_bt_engine() -> Dict[str, Any]:
     else:
         status = "critical"
         msg = f"rqbit 服务不可达（{err}）"
-        rec = "请检查 rqbit 服务是否运行（systemctl status rqbit），或 :3030 端口是否被改动"
+        rec = _doctor_hint_rqbit()
 
     return {
         "name": "磁力 / 种子引擎 (rqbit)",

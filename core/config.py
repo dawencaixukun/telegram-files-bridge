@@ -63,6 +63,45 @@ _LOGIN_FAILURE_MAX = 10000
 APP_ROOT_DIR = os.environ.get("TG_DATA_DIR", "/root/tg-files/app-data")
 
 # ---------------------------------------------------------------------
+# pm-010：数据目录启动自检（NAS 批次 1）
+# ---------------------------------------------------------------------
+# 群晖/飞牛上数据目录是用户指定的共享文件夹（TG_DATA_DIR 指到挂载点）。写不进去
+# 时（目录不存在、挂载只读、权限不对）必须给一行看得懂的日志并退出，而不是让
+# 后面某个 state 落盘函数抛栈——用户只看到「容器反复重启」，查不出原因。
+def _check_data_dir(base: str) -> None:
+    """数据目录必须存在且可写；不满足就打明确日志后退出（非测试进程）。
+
+    测试进程走临时目录，不拦（下面的护栏逻辑会覆盖 APP_ROOT_DIR）。
+    """
+    # 测试进程不拦：conftest/护栏会把 APP_ROOT_DIR 换成临时目录，且本函数跑在
+    # 导入期，PYTEST_CURRENT_TEST 那时还没设上 —— 用「是否 pytest 在跑」判定。
+    import sys as _sys
+    if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in _sys.modules:
+        return
+    problems = []
+    if not os.path.isdir(base):
+        # 父目录不可写时 makedirs 会连父目录一起造，失败信息反而误导 —— 先探父级
+        parent = os.path.dirname(base.rstrip("/")) or "/"
+        if not os.access(parent, os.W_OK):
+            problems.append(
+                f"数据目录的上级不可写：{parent}（NAS 上请把共享文件夹权限给到 docker 用户，"
+                f"或用 PUID/PGID 运行；当前 base={base}）")
+        else:
+            try:
+                os.makedirs(base, exist_ok=True)
+            except OSError as e:
+                problems.append(f"数据目录无法创建：{base}（{e}）")
+    if not problems and not os.access(base, os.W_OK):
+        problems.append(f"数据目录不可写：{base}（检查挂载权限/属主，NAS 上常见于共享文件夹权限没给 docker 用户）")
+    if problems:
+        for line in problems:
+            print("[tgb] 启动失败：" + line, file=sys.stderr, flush=True)
+        sys.exit(1)
+
+
+_check_data_dir(APP_ROOT_DIR)
+
+# ---------------------------------------------------------------------
 # 测试进程护栏：测试运行绝不允许写生产 app-data
 # ---------------------------------------------------------------------
 # 背景：本模块的 APP_ROOT_DIR 是导入期一次性求值的常量，一旦被导入就固化。
