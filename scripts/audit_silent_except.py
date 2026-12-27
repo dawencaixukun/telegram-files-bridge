@@ -39,7 +39,9 @@ from typing import List, Optional, Tuple
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "env", "venv",
-             "node_modules", ".design", ".mypy_cache", ".ruff_cache", ".idea", ".vscode"}
+             "node_modules", ".design", ".mypy_cache", ".ruff_cache", ".idea", ".vscode",
+             # 部署目录里的备份/旧虚拟环境/临时拷贝：不是仓内代码，扫进来只会污染计数
+             "backups", "tmp_scp", "venv.py312.bak"}
 
 LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 
@@ -191,9 +193,12 @@ class Visitor(ast.NodeVisitor):
 def collect_files(include_tests):
     out = []
     for root, dirs, files in os.walk(_ROOT):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
         for f in files:
             if not f.endswith(".py"):
+                continue
+            if f.startswith("."):
+                # 部署目录里手工留的临时调试脚本（.p1.py / .r8.py 之类），不是仓内代码
                 continue
             full = os.path.join(root, f)
             rel = os.path.relpath(full, _ROOT).replace("\\", "/")
