@@ -7,6 +7,7 @@ core/config.py — 系统全局配置常量、环境变量与基础工具函数
 import os
 import re
 import time
+import logging
 import posixpath
 import secrets
 from urllib.parse import urlsplit
@@ -98,7 +99,10 @@ if "unittest" in _sys.modules:
         os.environ["TG_DATA_DIR"] = _test_data_dir
         APP_ROOT_DIR = _test_data_dir
 
-paths.migrate(APP_ROOT_DIR)
+for _mig_line in paths.migrate(APP_ROOT_DIR):
+    # 启动迁移/软链自愈的 report 落进日志，否则线上查不到这一步做了什么
+    # （用 stdlib logger 而非 core.logging.log：core.logging 反向依赖本模块）
+    logging.getLogger("bridge").info("app-data 迁移: %s", _mig_line)
 
 OPENLIST_URL = os.environ.get("OPENLIST_URL", "http://127.0.0.1:5244").rstrip("/")
 
