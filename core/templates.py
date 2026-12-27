@@ -234,6 +234,18 @@ def _speed_chart_points(values: Optional[List[float]] = None,
     points = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
     return points, vals, _speed_chart_smooth_path(coords, width, height, pad_x, pad_y)
 
+def warm_templates(names) -> int:
+    """把一组模板提前编译进 Jinja 缓存，返回成功个数（pm-006）。
 
-
-
+    首次编译「云端归档」整条模板链实测 ~190ms。这活必须在 serving 开始前做
+    （bridge_server 导入期调用）：放进启动后的后台任务里做同步编译，会和第一个
+    请求抢同一个事件循环，把冷态 /library/cloud 的 TTFB 从 ~350ms 顶到 ~600ms。
+    """
+    ok = 0
+    for name in names or ():
+        try:
+            templates.env.get_template(name)
+            ok += 1
+        except Exception:  # noqa: BLE001
+            pass
+    return ok

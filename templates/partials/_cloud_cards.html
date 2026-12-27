@@ -63,6 +63,14 @@
                 <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:12px;height:12px;display:inline-block;vertical-align:-1px;margin-right:2px;"><use href="#ic-alert"/></svg>云端失效
               </span>
             </span>
+            {% elif f.verifyPending %}
+            {# pm-006：云端目录快照还没就绪（冷启动先出条目、后台核验中）——中性「校验中」，
+               绝不先显示红色失效；核验完成后下一次渲染自动换成正常/失效状态 #}
+            <span class="t-badge">
+              <span class="pill verifying" title="正在核验云端目录，稍后自动更新">
+                <span class="p-dot"></span>校验中
+              </span>
+            </span>
             {% endif %}
             {# 取回中状态胶囊（轮询 JS 控制显隐，与旧表格共用同一 data-ret-pill 契约） #}
             <span class="pill pending" style="display:none;" data-ret-pill data-cloud-path="{{ f.cloud_path }}"><span class="p-dot"></span>取回中</span>

@@ -33,7 +33,7 @@ _STATE_FILES = [
     ".throttle_queue.json", ".watch_seen.json", ".browse_pins.json",
     ".link_files.json", ".disk_usage_history.json", ".bt_tasks.json",
     ".bt_config.json", ".m3u8_tasks.json", ".openlist_cooldown.json",
-    ".openlist_relogin_state.json",
+    ".openlist_relogin_state.json", ".openlist_mounts.json",
     ".backend_selection.json", ".bridge_initialized",
     "data.db", "data.db-wal", "data.db-shm",
 ]

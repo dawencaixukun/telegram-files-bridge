@@ -1,0 +1,125 @@
+{# pm-006：云端归档网盘分组卡片区（首屏 include + 「校验中」自动刷新局部接口共用） #}
+  {% for g in drive_groups|default([], true) %}
+        <option value="{{ g.drive }}">{{ g.drive }}</option>
+        {% endfor %}
+      </select>
+      <span class="cloud-count tnum" x-text="'共 ' + visibleCount() + ' 个归档文件'">共 {{ cloud_files|length }} 个归档文件</span>
+
+      <div class="cloud-fmt-pills" role="tablist" aria-label="媒体格式筛选">
+        <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'all'}" :aria-selected="fmt === 'all' ? 'true' : 'false'" @click="fmt = 'all'">全部</button>
+        <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'video'}" :aria-selected="fmt === 'video' ? 'true' : 'false'" @click="fmt = 'video'">视频</button>
+        <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'image'}" :aria-selected="fmt === 'image' ? 'true' : 'false'" @click="fmt = 'image'">图片</button>
+      </div>
+
+      <div class="cloud-search">
+        <svg class="icon cloud-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <use href="#ic-search"/>
+        </svg>
+        <input class="input" id="cloudSearch" type="text"
+               x-model="q" placeholder="搜索云端文件…" aria-label="搜索文件名">
+        <button type="button" x-show="q" @click="q=''" class="icon-btn xs cloud-search-clear" aria-label="清空搜索" x-cloak>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;"><use href="#ic-x"/></svg>
+        </button>
+      </div>
+
+      <select class="select cloud-sort-select" id="cloudSort" x-model="sortBy" @change="applySort()" aria-label="排序方式">
+        <option value="time_desc">按归档时间</option>
+        <option value="time_asc">归档时间（最早优先）</option>
+        <option value="size_desc">按文件大小</option>
+        <option value="name_asc">按文件名</option>
+      </select>
+
+      <div class="cloud-view-toggle" role="group" aria-label="视图切换">
+        <button type="button" class="cloud-view-btn" :class="{'active': view === 'grid'}" :aria-pressed="view === 'grid' ? 'true' : 'false'" @click="view = 'grid'" title="网格视图" aria-label="网格视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-grid"/></svg>
+        </button>
+        <button type="button" class="cloud-view-btn" :class="{'active': view === 'list'}" :aria-pressed="view === 'list' ? 'true' : 'false'" @click="view = 'list'" title="列表视图" aria-label="列表视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-list"/></svg>
+        </button>
+      </div>
+
+      <button type="button" class="btn sm ghost cloud-filter-toggle"
+              :class="(filtersOpen || activeFilterCount()) ? 'primary' : 'ghost'"
+              @click="filtersOpen = !filtersOpen"
+              :aria-expanded="filtersOpen ? 'true' : 'false'"
+              aria-controls="cloudFilterPanel">
+        <svg class="icon xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="22 3 2 3 10 12.5 10 19 14 21 14 12.5 22 3"/>
+        </svg>
+        <span>筛选</span>
+        <span class="cloud-filter-badge tnum" x-show="activeFilterCount()" x-text="activeFilterCount()" x-cloak></span>
+      </button>
+    </div>
+
+    <!-- 高级筛选面板：点「筛选」展开（网盘分类 / 存档分类 / 独立归档目录） -->
+    <div class="cloud-filter-panel" id="cloudFilterPanel" x-show="filtersOpen" x-cloak>
+      <div class="cloud-filter-form">
+        <div class="field">
+          <label for="cloudDrive">网盘分类</label>
+          <select class="select" id="cloudDrive" x-model="drive" aria-label="网盘分类筛选">
+            <option value="">全部网盘</option>
+            {% for d in all_drives %}
+            <option value="{{ d }}">{{ d }}</option>
+            {% endfor %}
+          </select>
+          {% if not openlist_mounts_ok %}
+          <div class="hint" style="color:var(--warn,#f59e0b);margin-top:4px;">
+            未能读取 OpenList 挂载，列表暂按归档记录聚合
+          </div>
+          {% endif %}
+        </div>
+
+        <div class="field">
+          <label for="cloudStatus">存档分类</label>
+          <select class="select" id="cloudStatus" x-model="statusFilter" aria-label="存档状态分类筛选">
+            <option value="">全部状态</option>
+            <option value="archived">✅ 云端在存</option>
+            <option value="missing">⚠️ 云端失效</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="cloudRemoteDir">独立归档目录</label>
+          <select class="select" id="cloudRemoteDir" x-model="remoteDir" aria-label="独立归档目录筛选">
+            <option value="">全部归档目录</option>
+            {% for d in archive_dirs %}
+            <option value="{{ d }}">{{ d }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 云端归档数据：按「网盘」折叠为分组，组内是浏览页同款大图卡片网格。
+       历史缺陷：旧版嵌套 <table> 在窄屏横向溢出、操作按钮挤压换行，
+       且归档时间/云端路径整列平铺信息密度低；卡片化后与浏览下载页视觉统一。 -->
+  {% for g in drive_groups|default([], true) %}
+  <details class="archived-folder" data-drive-group="{{ g.drive }}" open x-show="groupVisible($el)">
+    <summary>
+      <span class="af-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+      </span>
+      <span class="af-title">{{ g.drive }}</span>
+      <span class="af-count tnum">{{ g.count }} 个</span>
+      <span class="af-size tnum">合计 {{ g.size_human }}</span>
+      {% if g.missing_count %}
+      <span class="pill failed" title="该网盘下有文件在云端已失效"><span class="p-dot"></span>失效 {{ g.missing_count }}</span>
+      {% endif %}
+      <span class="af-chev" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </span>
+    </summary>
+    <div class="af-body">
+      <div class="thumb-grid cloud-card-grid" id="cloudGrid-{{ g.key|default(loop.index0) }}">
+        {% set files = g.files %}
+        {% include "partials/_cloud_cards.html" %}
+      </div>
+      {% with key = g.key|default(loop.index0), drive = g.drive,
+              offset = g.rendered|default(files|length),
+              total = g.total|default(files|length) %}
+      {% include "partials/_cloud_more.html" %}
+      {% endwith %}
+    </div>
+  </details>
+  {% endfor %}

@@ -460,21 +460,52 @@ def _ol_thumb_of_uid(uid: str) -> str:
     key = str(uid or "").strip()
     if not key:
         return ""
-    try:
-        from services.storage_provider import storage_index
-        t = _normalize_thumb_url(storage_index.thumb_of(key))
-        if t:
-            return t
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        from services.derivative_queue import derivative_queue
-        t = _normalize_thumb_url(derivative_queue.thumb_of(key))
-        if t:
-            return t
-    except Exception:  # noqa: BLE001
-        pass
+    # pm-006：模块只导入一次，属性每次现取 —— 以前每行（713 行/次）都走一次
+    # `from services.storage_provider import storage_index`，cProfile 里这里是
+    # 首请求 ~0.1s 的开销之一；现取属性仍兼容测试里对 storage_index 的 monkeypatch。
+    sp = _storage_provider_mod()
+    if sp is not None:
+        try:
+            t = _normalize_thumb_url(sp.storage_index.thumb_of(key))
+            if t:
+                return t
+        except Exception:  # noqa: BLE001
+            pass
+    dq = _derivative_queue_mod()
+    if dq is not None:
+        try:
+            t = _normalize_thumb_url(dq.derivative_queue.thumb_of(key))
+            if t:
+                return t
+        except Exception:  # noqa: BLE001
+            pass
     return ""
+
+
+_SP_MOD: Any = None
+_DQ_MOD: Any = None
+
+
+def _storage_provider_mod() -> Any:
+    global _SP_MOD
+    if _SP_MOD is None:
+        try:
+            from services import storage_provider as _m
+            _SP_MOD = _m
+        except Exception:  # noqa: BLE001
+            return None
+    return _SP_MOD
+
+
+def _derivative_queue_mod() -> Any:
+    global _DQ_MOD
+    if _DQ_MOD is None:
+        try:
+            from services import derivative_queue as _m
+            _DQ_MOD = _m
+        except Exception:  # noqa: BLE001
+            return None
+    return _DQ_MOD
 
 
 async def _cloud_verify_remote_dir(d: str) -> None:
@@ -567,7 +598,49 @@ async def _prewarm_cloud_thumbs() -> None:
     log.info("云端目录快照预热完成：%d/%d 个目录（网盘缩略图已就绪）", ok, len(dirs))
 
 
-def _cloud_verify_spawn(d: str) -> None:
+async def prewarm_cloud_archive() -> None:
+    """pm-006：启动即预热 /library/cloud 的两段冷路径（原始文件快照 + OpenList 树索引）。
+
+    冷态实测：原始文件快照（首次要拉起 Kurigram/pyrogram）3.8s、递归树索引 1.4s，
+    以前全压在第一个请求上。这里在后台单飞预热（与请求触发的刷新共用同一份任务），
+    请求路径上一律不等待：没快照先渲染台账行，台账外文件等索引好了下一轮自然出现。
+    """
+    # 先让端口刚打开时的第一个请求跑完：这里若立刻开算，会和首请求抢同一个事件循环
+    # （实测把冷态 TTFB 顶出 500ms）。实测慢盘时首请求要 ~0.45s、加上收尾能到 0.7s，
+    # 0.6s 的发车点正好撞上，这里放宽到 2s —— 预热只是后台补图/补快照，晚 2s 不影响首屏。
+    await asyncio.sleep(2.0)
+    try:
+        rows = [{"remote_dir": str(j.get("remote_dir") or "")}
+                for j in _ARCHIVE_JOBS.values()
+                if str(j.get("state") or "") == "done" and j.get("remote_dir")]
+        roots = _cloud_scan_roots(rows)
+        for root in roots:
+            try:
+                _openlist_tree_spawn(root, None)
+            except Exception as e:  # noqa: BLE001
+                log.debug("预热 OpenList 树索引失败(%s): %s", root, e)
+        _raw_files_spawn()
+        # 提前把云端归档行算一遍（首次会懒加载模块，实测 150-250ms）与挂载列表拉一遍，
+        # 这样首个 /library/cloud 请求进来时这两项都已在缓存里。注意不能放 startup 里 await
+        # （会推迟端口就绪时间），这里作为后台任务跑，与首请求共享 single-flight。
+        try:
+            from services.openlist_service import openlist_mounts as _ol_mounts
+            await asyncio.gather(_ol_mounts(), _cloud_archive_rows())
+        except Exception as e:  # noqa: BLE001
+            log.debug("预热 OpenList 挂载/云端行失败: %s", e)
+        log.info("云端归档页预热已启动：原始文件快照 + %d 个扫描根树索引 + OpenList 挂载", len(roots))
+    except Exception as e:  # noqa: BLE001
+        log.debug("云端归档页预热失败: %s", e)
+
+
+# pm-006：冷态首请求里自己发车的后台任务（逐目录核验、拉后端原始记录、爬 OpenList
+# 树）会与首请求抢同一个事件循环 —— 实测把 handler 内部耗时从 ~200ms 顶到 400ms+。
+# 统一延后这么久再开跑：首屏先干净渲染，预热随后补上（2s 后的预热任务会命中同一份
+# single-flight，不会重复抓）。
+_COLD_SPAWN_DELAY = 0.8
+
+
+def _cloud_verify_spawn(d: str, delay: float = 0.0) -> None:
     """后台刷新一个目录的快照；同目录同时只跑一个（单飞）。"""
     task = _CLOUD_VERIFY_INFLIGHT.get(d)
     if task is not None and not task.done():
@@ -576,8 +649,13 @@ def _cloud_verify_spawn(d: str) -> None:
     # 旧实现自己 create_task 再挂 _swallow 吞异常，是因为裸任务的 CancelledError
     # 是 BaseException，except Exception 拦不住，asyncio 会打一整段 traceback。
     from core.task_registry import registry
-    handle = registry.spawn("cloud-verify:" + str(d),
-                            lambda: _cloud_verify_remote_dir(d),
+
+    async def _factory():
+        if delay and delay > 0:
+            await asyncio.sleep(delay)
+        return await _cloud_verify_remote_dir(d)
+
+    handle = registry.spawn("cloud-verify:" + str(d), _factory,
                             label="云端目录快照")
     if handle is not None:
         _CLOUD_VERIFY_INFLIGHT[d] = handle.task
@@ -611,13 +689,19 @@ async def _raw_files_refresh() -> None:
         _RAW_FILES_INFLIGHT = None
 
 
-def _raw_files_spawn() -> None:
+def _raw_files_spawn(delay: float = 0.0) -> None:
     global _RAW_FILES_INFLIGHT
     task = _RAW_FILES_INFLIGHT
     if task is not None and not task.done():
         return
     from core.task_registry import registry
-    handle = registry.spawn("raw-files:refresh", _raw_files_refresh,
+
+    async def _factory():
+        if delay and delay > 0:
+            await asyncio.sleep(delay)
+        return await _raw_files_refresh()
+
+    handle = registry.spawn("raw-files:refresh", _factory,
                             label="后端原始记录快照")
     if handle is not None:
         _RAW_FILES_INFLIGHT = handle.task
@@ -635,13 +719,11 @@ async def _raw_files_map(sync: bool = False) -> Dict[str, Dict[str, Any]]:
         if not fresh:
             await _raw_files_refresh()
     elif not fresh:
-        if _RAW_FILES_CACHE:
-            _raw_files_spawn()
-        else:
-            try:
-                await asyncio.wait_for(_raw_files_refresh(), timeout=0.05)
-            except Exception:  # noqa: BLE001
-                _raw_files_spawn()
+        # 永远不等待：快照为空也给「先渲染、后台单飞补」。旧实现在空缓存时
+        # wait_for(_raw_files_refresh(), 0.05) —— 可一旦事件循环被同步调用占住
+        # （实测 Kurigram 首次 start() 里 import pyrogram 会阻塞 3~5s），这个
+        # 50ms 超时根本不会触发，整个 /library/cloud 被一起拖慢两秒。
+        _raw_files_spawn(delay=_COLD_SPAWN_DELAY)
     return dict(_RAW_FILES_CACHE)
 
 
@@ -846,7 +928,12 @@ async def _merge_openlist_only_rows(out: List[Dict[str, Any]],
             idx = await _openlist_tree_index(root, None, block=sync_mode,
                                              timeout=20.0 if sync_mode else None)
             if idx is None:
-                # 无缓存：给一小段时间等首轮爬完（单飞，不重复爬）
+                if not sync_mode:
+                    # 冷态（刚重启，树索引还没有）：不阻塞请求 —— 发车后台单飞爬树，
+                    # 本次先只渲染台账行，索引就绪后的下一次渲染自动带出台账外文件。
+                    _openlist_tree_spawn(root, None, delay=_COLD_SPAWN_DELAY)
+                    continue
+                # 阻塞通道（清理失效这类要真相的调用方）才等这一轮爬完
                 idx = await _openlist_tree_index(root, None, block=True, timeout=8.0)
         except Exception as e:  # noqa: BLE001
             log.debug("云端台账外文件扫描跳过(%s): %s", root, e)
@@ -935,7 +1022,7 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
                     # 目录可能被整理成几十个子目录（每个都要单独列一次），这里按
                     # 单次请求上限发车，剩下的下一轮继续 —— 不给 OpenList 一次几十
                     # 个并发请求，也不让页面为了凑齐快照干等。
-                    _cloud_verify_spawn(d)
+                    _cloud_verify_spawn(d, delay=_COLD_SPAWN_DELAY)
                     spawned += 1
             if snap:
                 remote_names[d] = snap["names"]
@@ -965,7 +1052,11 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
         _ol_thumb_index[_d] = _m
 
     out = []
-    for j in rows:
+    for _ri, j in enumerate(rows):
+        # pm-006：每 64 行让出一次事件循环 —— 后台预热与首个请求撞上时，
+        # 不能把这 713 行的同步聚合连续占住循环，把响应首字节拖后 200~300ms。
+        if (_ri & 63) == 63:
+            await asyncio.sleep(0)
         rp = str(j.get("remote_path") or "")
         rd = str(j.get("remote_dir") or "")
         fn = str(j.get("filename") or "")
@@ -1070,18 +1161,14 @@ async def _cloud_archive_rows(check_remote: Any = True) -> List[Dict[str, Any]]:
             # 下一次访问就有图了 —— 绝不能让云端页为一张缩略图等 1s+。
             _tlist = list(_TASKS_CACHE.get("value") or [])
             if not _tlist:
-                # 缓存空（进程刚起来）：给 50ms 的极短窗口 —— 已就绪的实现会立刻返回，
-                # 真要回源就放弃并转后台，页面不等。
+                # pm-006：缓存空（进程刚起来）时不再等 50ms —— ctx 那边同一时刻已经在
+                # 回源任务列表（single-flight），这里等也是白等；直接后台发车，页面先用
+                # 无图占位渲染，下一轮刷新自然补上。
                 from services.task_service import tasks_all as _tasks_all
                 try:
-                    _tlist = await asyncio.wait_for(_tasks_all(), timeout=0.05)
+                    asyncio.get_running_loop().create_task(_tasks_all())
                 except Exception:  # noqa: BLE001
-                    _tlist = []
-                if not _tlist:
-                    try:
-                        asyncio.get_running_loop().create_task(_tasks_all())
-                    except Exception:  # noqa: BLE001
-                        pass
+                    pass
             for t in _tlist:
                 tu = str(t.get("_unique_id") or "")
                 if tu:

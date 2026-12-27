@@ -793,6 +793,9 @@ a.card.kpi { text-decoration: none; color: inherit; }
 }
 .pill .p-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.pending { color: var(--queued); background: rgba(156, 163, 175, 0.16); }
+/* pm-006：云端目录核验未完成的中性状态（不先闪红），p-dot 呼吸动画与 isolated 同款 */
+.pill.verifying { color: var(--queued); background: rgba(156, 163, 175, 0.16); }
+.pill.verifying .p-dot { animation: pulse-dot 1s var(--ease) infinite; }
 .pill.download { color: var(--info); background: rgba(96, 165, 250, 0.16); }
 .pill.downloaded{ color: var(--m-code); background: rgba(34, 211, 238, 0.16); }
 .pill.verify  { color: var(--m-code); background: rgba(34, 211, 238, 0.16); }

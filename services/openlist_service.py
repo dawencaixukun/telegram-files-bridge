@@ -795,8 +795,13 @@ async def _openlist_tree_refresh(root: str, wanted: Optional[set] = None) -> Dic
     return idx
 
 
-def _openlist_tree_spawn(root: str, wanted: Optional[set] = None) -> None:
-    """后台重建索引；同根目录同时只跑一个（单飞）。"""
+def _openlist_tree_spawn(root: str, wanted: Optional[set] = None,
+                         delay: float = 0.0) -> None:
+    """后台重建索引；同根目录同时只跑一个（单飞）。
+
+    delay>0：先让出事件循环 delay 秒再开爬 —— 冷态首请求会在渲染中途发车爬树，
+    整棵树的 fs/list + JSON 解析会与首请求抢 CPU（实测把 TTFB 顶高 100ms+）。
+    """
     root = _tree_norm_root(root)
     task = _OPENLIST_TREE_INFLIGHT.get(root)
     if task is not None and not task.done():
@@ -805,8 +810,13 @@ def _openlist_tree_spawn(root: str, wanted: Optional[set] = None) -> None:
     # 旧写法里 except Exception 拦不住 CancelledError（BaseException 子类），
     # 关闭/重启时 asyncio 会打一整段「Exception in callback _swallow」。
     from core.task_registry import registry
-    handle = registry.spawn("openlist-tree:" + str(root),
-                            lambda: _openlist_tree_refresh(root, wanted),
+
+    async def _factory():
+        if delay and delay > 0:
+            await asyncio.sleep(delay)
+        return await _openlist_tree_refresh(root, wanted)
+
+    handle = registry.spawn("openlist-tree:" + str(root), _factory,
                             label="OpenList 递归索引")
     if handle is not None:
         _OPENLIST_TREE_INFLIGHT[root] = handle.task
@@ -832,11 +842,11 @@ async def _openlist_tree_index(root: str, wanted: Optional[set] = None,
         except Exception:  # noqa: BLE001
             return _OPENLIST_TREE.get(root)
     if idx is None:
-        try:
-            return await asyncio.wait_for(_openlist_tree_refresh(root, wanted), timeout=0.05)
-        except Exception:  # noqa: BLE001
-            _openlist_tree_spawn(root, wanted)
-            return _OPENLIST_TREE.get(root)
+        # 没有可退的旧索引：只发车后台单飞爬树，本次立刻返回 None（调用方按降级渲染）。
+        # 旧实现等 wait_for(50ms) —— 事件循环被同步调用占住时（如 pyrogram 首次 import）
+        # 这 50ms 不会超时，请求会一直等到整棵树爬完（冷态实测 1.4s）。
+        _openlist_tree_spawn(root, wanted)
+        return None
     _openlist_tree_spawn(root, wanted)
     return idx
 
@@ -914,6 +924,12 @@ async def _openlist_put_once(token: str, job: Dict[str, Any]) -> None:
         raise RuntimeError(msg or f"OpenList 返回业务码 {code}")
 
 
+# pm-006：直链与缩略图 URL 都是「同输入同输出」（只依赖配置），冷态一次渲染要算
+# 713 行、cProfile 里 normpath/quote/urlsplit 合计 ~80ms。加一层有界 memo 缓存。
+_DIRECT_URL_MEMO: Dict[tuple, str] = {}
+_THUMB_URL_MEMO: Dict[tuple, str] = {}
+
+
 def _openlist_direct_url(remote_path: str) -> str:
     """生成在 OpenList Web 界面中定位到该文件的 URL（与“浏览下载”页一致）。
 
@@ -924,11 +940,19 @@ def _openlist_direct_url(remote_path: str) -> str:
         return ""
     base = (_ARCHIVE_CONFIG.get("publicBaseUrl") or _OPENLIST.get("baseUrl") or OPENLIST_URL).rstrip("/")
     raw = str(remote_path or "").strip().replace("\\", "/")
+    key = (base, raw)
+    hit = _DIRECT_URL_MEMO.get(key)
+    if hit is not None:
+        return hit
     norm = posixpath.normpath("/" + raw).lstrip("/")
     if not norm or norm.startswith("..") or norm == ".":
         return ""
     clean_path = quote(norm, safe="/")
-    return f"{base}/{clean_path}"
+    out = f"{base}/{clean_path}"
+    if len(_DIRECT_URL_MEMO) >= 4096:
+        _DIRECT_URL_MEMO.clear()
+    _DIRECT_URL_MEMO[key] = out
+    return out
 
 
 async def openlist_dirs(path: str = "/") -> Dict[str, Any]:
@@ -964,22 +988,34 @@ async def openlist_dirs(path: str = "/") -> Dict[str, Any]:
 
 _ORIG_OPENLIST_DIRS = openlist_dirs
 _OPENLIST_MOUNTS_CACHE: Dict[str, Any] = {"expire": 0.0, "value": None}
+# pm-006：挂载列表的 single-flight（启动预热与首个 /library/cloud 请求并发时共享同一次拉取）
+_OPENLIST_MOUNTS_INFLIGHT: Dict[str, Any] = {}
+# pm-006：挂载列表落盘（重启后第一次请求直接用它，不用现等 OpenList 根目录列表；
+# 实测冷进程 /api/fs/list("/") 要 0.4~0.6s）。后台刷新成功后覆盖写回。
+_OPENLIST_MOUNTS_FILE = paths.state(".openlist_mounts.json")
 
 
-async def openlist_mounts() -> Dict[str, Any]:
-    """列出 OpenList 根目录下的真实挂载网盘（云端归档页「网盘分类」的唯一数据源）。
+def _openlist_mounts_load() -> None:
+    """模块加载时读回上次的挂载列表快照（过期也先用，启动预热会后台刷新）。"""
+    try:
+        d = load_json(_OPENLIST_MOUNTS_FILE) if os.path.exists(_OPENLIST_MOUNTS_FILE) else None
+        if isinstance(d, dict) and isinstance(d.get("mounts"), list):
+            mounts = [str(m) for m in d["mounts"] if str(m or "").strip()]
+            if mounts:
+                _OPENLIST_MOUNTS_CACHE["value"] = {"ok": True, "mounts": mounts, "message": ""}
+    except Exception:  # noqa: BLE001
+        pass
 
-    返回 {"ok": bool, "mounts": [name, ...], "message": str}。
-    OpenList 未登录/不可达时 ok=False 且 mounts 为空，调用方应退化为
-    仅按归档记录里真实出现过的网盘聚合，绝不回退到任何硬编码列表。
-    """
-    is_unmocked = (
-        _openlist_client.__dict__.get("post") is None
-        and openlist_dirs is _ORIG_OPENLIST_DIRS
-    )
+
+def _openlist_mounts_save(mounts: List[str]) -> None:
+    try:
+        save_json(_OPENLIST_MOUNTS_FILE, {"mounts": list(mounts), "ts": time.time()}, indent=2)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _fetch_openlist_mounts(is_unmocked: bool) -> Dict[str, Any]:
     now = time.monotonic()
-    if is_unmocked and _OPENLIST_MOUNTS_CACHE["expire"] > now and _OPENLIST_MOUNTS_CACHE["value"]:
-        return dict(_OPENLIST_MOUNTS_CACHE["value"])
     d = await openlist_dirs("/")
     if not d.get("ok"):
         return {"ok": False, "mounts": [], "message": str(d.get("message") or "")}
@@ -988,7 +1024,61 @@ async def openlist_mounts() -> Dict[str, Any]:
     if is_unmocked and mounts:
         _OPENLIST_MOUNTS_CACHE["expire"] = now + 30.0
         _OPENLIST_MOUNTS_CACHE["value"] = res
+        _openlist_mounts_save(mounts)
     return res
+
+
+def _openlist_mounts_spawn() -> None:
+    """后台 single-flight 刷新一次挂载列表（写回内存缓存与磁盘快照）。"""
+    task = _OPENLIST_MOUNTS_INFLIGHT.get("task")
+    if task is not None and not task.done():
+        return
+    task = asyncio.ensure_future(_fetch_openlist_mounts(True))
+    _OPENLIST_MOUNTS_INFLIGHT["task"] = task
+
+    def _done(t):
+        if _OPENLIST_MOUNTS_INFLIGHT.get("task") is t:
+            _OPENLIST_MOUNTS_INFLIGHT.pop("task", None)
+        if not t.cancelled():
+            t.exception()   # 消费掉异常，避免没人等时打「exception was never retrieved」
+
+    task.add_done_callback(_done)
+
+
+async def openlist_mounts() -> Dict[str, Any]:
+    """列出 OpenList 根目录下的真实挂载网盘（云端归档页「网盘分类」的唯一数据源）。
+
+    返回 {"ok": bool, "mounts": [name, ...], "message": str}。
+    OpenList 未登录/不可达时 ok=False 且 mounts 为空，调用方应退化为
+    仅按归档记录里真实出现过的网盘聚合，绝不回退到任何硬编码列表。
+
+    pm-006：
+      · 内存缓存新鲜（30s）→ 直接返回；
+      · 否则有旧值（磁盘快照 / 过期内存）→ 立即返回旧值 + 后台 single-flight 刷新；
+      · 一点旧值都没有（首次安装）→ 才走同步 single-flight 等这一轮。
+    """
+    is_unmocked = (
+        _openlist_client.__dict__.get("post") is None
+        and openlist_dirs is _ORIG_OPENLIST_DIRS
+    )
+    now = time.monotonic()
+    if not is_unmocked:
+        return await _fetch_openlist_mounts(False)
+    cached = _OPENLIST_MOUNTS_CACHE.get("value")
+    if cached and _OPENLIST_MOUNTS_CACHE["expire"] > now:
+        return dict(cached)
+    if cached:
+        _openlist_mounts_spawn()
+        return dict(cached)
+    _openlist_mounts_spawn()
+    task = _OPENLIST_MOUNTS_INFLIGHT.get("task")
+    if task is None:
+        return {"ok": False, "mounts": [], "message": "OpenList 挂载列表正在加载"}
+    # shield：某个调用方被取消（如客户端断开）不要连带取消别人共享的这次拉取
+    return dict(await asyncio.shield(task))
+
+
+_openlist_mounts_load()
 
 
 async def openlist_stream_url(path: str = "") -> Any:
@@ -1259,6 +1349,23 @@ def _thumb_sd_retry_url(target: str) -> str:
 
 
 def _normalize_thumb_url(thumb: str) -> str:
+    """pm-006：memo 包装（同输入同输出，只依赖配置）。"""
+    raw = str(thumb or "").strip()
+    if not raw:
+        return ""
+    key = (raw, str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
+           str(_OPENLIST.get("baseUrl") or ""), str(OPENLIST_URL or ""))
+    hit = _THUMB_URL_MEMO.get(key)
+    if hit is not None:
+        return hit
+    val = _normalize_thumb_url_raw(raw)
+    if len(_THUMB_URL_MEMO) >= 4096:
+        _THUMB_URL_MEMO.clear()
+    _THUMB_URL_MEMO[key] = val
+    return val
+
+
+def _normalize_thumb_url_raw(thumb: str) -> str:
     """把 OpenList 的 thumb 统一成浏览器能直接加载的 URL。
 
     OpenList 的本地存储驱动在未配置 site_url 时会把缩略图拼成 /d/...，

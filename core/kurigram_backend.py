@@ -114,6 +114,14 @@ def _read_json(path: str, default: Any) -> Any:
     return load_json_or(path, default)
 
 
+
+def _import_pyrogram() -> None:
+    """把 pyrogram（含 handlers）在后台线程里导入：首导入是同步重活，不能占住事件循环。"""
+    import importlib
+    importlib.import_module("pyrogram")
+    importlib.import_module("pyrogram.handlers")
+
+
 class KurigramIndex:
     """SQLite 文件索引：账号/会话/文件/下载任务/别名映射/回填进度。
 
@@ -945,6 +953,10 @@ class KurigramBackend:
                 self._schedule_backfill(full=False)
 
     async def _start_client(self, session_name: str) -> Optional[int]:
+        # pyrogram 首次 import 是纯同步 CPU 活（实测让事件循环整段冻住 3~5s，同期
+        # 所有 HTTP 请求一起卡）：先丢线程里热导入，后面 _make_client 的 import 就命中缓存。
+        if self._client_factory is None:
+            await asyncio.to_thread(_import_pyrogram)
         client = self._make_client(session_name)
         await client.start()
         me = await client.get_me()
@@ -1006,7 +1018,13 @@ class KurigramBackend:
     async def ping(self, ttl: float = 15.0) -> tuple:
         if not self.has_api_credentials() and self._client_factory is None:
             return False, "Kurigram 后端未配置 api_id/api_hash（设置页后端卡片填写）"
-        await self._ensure_started()
+        # pm-006：ping 是页面渲染的一部分（/library/cloud、/ 都调），绝不能等整个
+        # start 跑完 —— 冷启动时 start 里要拉起 Client，实测能把一次 ping 拖到 6.8s。
+        # 这里最多等 0.25s：超时就先按「未就绪」返回，start 在后台继续跑。
+        try:
+            await asyncio.wait_for(asyncio.shield(self._ensure_started()), timeout=0.25)
+        except asyncio.TimeoutError:
+            pass
         if self._clients:
             return True, ""
         if self._session_names():

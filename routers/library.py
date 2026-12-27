@@ -511,6 +511,25 @@ async def library_cloud(request: Request):
     return _resp
 
 
+@router.get("/partials/library-cloud-cards", response_class=HTMLResponse)
+async def partial_library_cloud_cards(request: Request):
+    """pm-006：云端归档卡片区局部刷新（「校验中」胶囊消失后前端自动停轮询）。
+
+    只渲染网盘分组的卡片网格，供 library_cloud.html 里的自动刷新替换 #cloudCardsArea。
+    全程不阻塞：_cloud_archive_rows 用已有快照（不等待原始文件/树索引），
+    openlist_mounts 命中缓存或共享 single-flight，不触发抓树。
+    """
+    cloud_files, mounts_res = await asyncio.gather(_cloud_archive_rows(), openlist_mounts())
+    mounts = list(mounts_res.get("mounts") or [])
+    drive_groups = _cloud_groups_for_page(_cloud_groups_full(cloud_files, mounts))
+    for _g in drive_groups:
+        _attach_cloud_frame_thumb(_g["files"])
+    return templates.TemplateResponse("partials/_cloud_groups.html", {
+        "request": request,
+        "drive_groups": drive_groups,
+    })
+
+
 @router.get("/partials/cloud-cards", response_class=HTMLResponse)
 async def partial_cloud_cards(request: Request, drive: str = "", key: int = 0,
                               offset: int = CLOUD_PAGE_SIZE, limit: int = CLOUD_PAGE_SIZE):
