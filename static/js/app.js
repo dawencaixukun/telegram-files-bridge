@@ -277,11 +277,14 @@ window.__csrfToken = csrfToken;
     if (html) html.classList.toggle('mask-on', on);
     if (document.body) document.body.classList.toggle('mask-on', on);
     if (on) {
-      if (html && !html.dataset.maskOrigTitle) html.dataset.maskOrigTitle = document.title;
+      if (html && !html.dataset.maskOrigTitle) {
+        html.dataset.maskOrigTitle = html.dataset.maskTitle || document.title;
+      }
       document.title = 'tgb';
-    } else if (html && html.dataset.maskOrigTitle) {
-      document.title = html.dataset.maskOrigTitle;
-      html.dataset.maskOrigTitle = '';
+    } else {
+      var orig = (html && html.dataset.maskOrigTitle) || (html && html.dataset.maskTitle) || 'TG 归档台';
+      document.title = orig;
+      if (html) html.dataset.maskOrigTitle = '';
     }
     var btn = document.getElementById('maskBtn');
     if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -291,12 +294,48 @@ window.__csrfToken = csrfToken;
       try { localStorage.setItem(MASK_KEY, on ? '1' : '0'); } catch (e) { /* 无存储：仅本页生效 */ }
     }
   }
+  /* 服务端为准：切换后 POST /api/ui/quiet-mask（带 CSRF）；连点去抖只发最后一次；
+     失败时保持遮蔽并提示，不让用户误以为已保存。 */
+  var maskSeq = 0;
+  var maskTimer = null;
+  var maskPending = null;
+  function postMask(on) {
+    maskSeq += 1;
+    var seq = maskSeq;
+    fetch('/api/ui/quiet-mask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
+      body: JSON.stringify({ quiet_mask: !!on })
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (d) {
+      if (!d || !d.ok) throw new Error('bad response');
+    }).catch(function () {
+      if (seq !== maskSeq) return;   // 已连点出更新的状态，旧请求失败不再回滚/提示
+      applyMask(true, false);        // 失败保持遮蔽，刷新后以服务端值为准
+      if (window.__toast) window.__toast('操作没成功', 'error', '遮蔽设置未保存成功，刷新后会恢复原状');
+    });
+  }
+  function queueMaskSync(on) {
+    maskPending = !!on;
+    if (maskTimer) clearTimeout(maskTimer);
+    maskTimer = setTimeout(function () { maskTimer = null; postMask(maskPending); }, 250);
+  }
   window.__toggleMask = function () {
     var on = !(document.body && document.body.classList.contains('mask-on'));
     applyMask(on, true);
+    queueMaskSync(on);
   };
-  // 首次加载：把 <head> 引导加在 <html> 上的 mask-on 同步到 body，并补齐图标 / 标题状态
-  if (firstBoot) applyMask(maskStored(), false);
+  // 首次加载：以服务端渲染的 data-quiet-mask 为准（localStorage 只作兜底），回写 localStorage，
+  // 并把 <head> 引导加在 <html> 上的 mask-on 同步到 body、补齐图标 / 标题状态
+  if (firstBoot) {
+    var _html = document.documentElement;
+    var _serverOn = _html.dataset.quietMask === '1';
+    if (_html.dataset.quietMask === undefined) _serverOn = maskStored();
+    applyMask(_serverOn, false);
+    try { localStorage.setItem(MASK_KEY, _serverOn ? '1' : '0'); } catch (e) { /* 无存储：仅本页生效 */ }
+  }
 
   // 快捷键 B 切换；焦点在输入控件里不触发（Ctrl / Alt / Meta 组合键也放行给浏览器）
   if (firstBoot && typeof document !== 'undefined') {

@@ -4,13 +4,13 @@
            page_header, content, js, body_extra
    ==================================================================== #}
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark"{% if quiet_mask() %} class="mask-on" data-quiet-mask="1" data-mask-title="{{ self.title()|trim }}"{% else %} data-quiet-mask="0"{% endif %}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark light">
   <meta name="htmx-config" content='{"globalViewTransitions":false}'>
-  <title>{% block title %}TG 归档台{% endblock %}</title>
+  <title>{% if quiet_mask() %}tgb{% else %}{% block title %}TG 归档台{% endblock %}{% endif %}</title>
   <script>
     /* Theme bootstrap — runs before paint to avoid FOUC. Dark is default. */
     (function () {
@@ -29,9 +29,13 @@
        否则刷新时会闪出片名 / 缩略图。标在 <html> 上，body 解析后由 app.js 同步到 body。 */
     (function () {
       try {
-        if (localStorage.getItem('tg-quiet-mask') === '1') {
+        /* 服务端状态（html data-quiet-mask）为准；localStorage 只作兜底，且只允许“先遮” */
+        var on = document.documentElement.dataset.quietMask === '1';
+        if (!on) on = localStorage.getItem('tg-quiet-mask') === '1';
+        if (on) {
           document.documentElement.classList.add('mask-on');
-          document.documentElement.dataset.maskOrigTitle = document.title;
+          document.documentElement.dataset.maskOrigTitle =
+            document.documentElement.dataset.maskTitle || document.title;
           document.title = 'tgb';
         }
       } catch (e) { /* 禁用存储：默认不遮 */ }

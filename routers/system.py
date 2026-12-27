@@ -670,6 +670,27 @@ async def _ep_openlist_stream(request: Request, path: str = ""):
 
 
 
+@router.get("/api/ui/quiet-mask")
+async def api_ui_quiet_mask_get():
+    """读取安静模式（遮蔽）状态，服务端为准。"""
+    return {"ok": True, "quiet_mask": quiet_mask_enabled()}
+
+
+@router.post("/api/ui/quiet-mask")
+async def api_ui_quiet_mask_set(request: Request):
+    """切换安静模式（遮蔽）：写入 state/.ui_config.json，默认未遮蔽。"""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "非法请求体"}, status_code=400)
+    if not isinstance(body, dict) or not isinstance(body.get("quiet_mask"), bool):
+        return JSONResponse({"ok": False, "message": "quiet_mask 需为布尔值"}, status_code=400)
+    _UI_CONFIG["quiet_mask"] = bool(body["quiet_mask"])
+    _ui_config_save()
+    log.info("安静模式（遮蔽）已%s", "开启" if _UI_CONFIG["quiet_mask"] else "关闭")
+    return {"ok": True, "quiet_mask": quiet_mask_enabled()}
+
+
 @router.get("/api/notify/config")
 @router.get("/api/notifications/config")
 async def api_notify_get_config():

@@ -924,6 +924,41 @@ def _notify_config_save() -> None:
         log.warning("保存 .notify_config.json 异常: %s", e)
 
 
+# ---------------------------------------------------------------------
+# 5b. 界面偏好（安静模式/遮蔽）：存服务端，跨设备、清缓存后仍生效
+# ---------------------------------------------------------------------
+_UI_CONFIG_FILE = paths.state(".ui_config.json")
+_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False}
+
+
+def _ui_config_load() -> None:
+    """读 .ui_config.json；缺失/损坏/类型不对一律按未遮蔽处理，不抛。"""
+    try:
+        if not os.path.exists(_UI_CONFIG_FILE):
+            _UI_CONFIG["quiet_mask"] = False
+            return
+        d = load_json(_UI_CONFIG_FILE)
+        ok = isinstance(d, dict) and isinstance(d.get("quiet_mask"), bool)
+        _UI_CONFIG["quiet_mask"] = d["quiet_mask"] if ok else False
+        if ok:
+            log.info("已恢复界面偏好（安静模式/遮蔽: %s）", _UI_CONFIG["quiet_mask"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("读取 .ui_config.json 异常，按未遮蔽处理: %s", e)
+        _UI_CONFIG["quiet_mask"] = False
+
+
+def _ui_config_save() -> None:
+    try:
+        save_json(_UI_CONFIG_FILE, {"quiet_mask": bool(_UI_CONFIG.get("quiet_mask"))}, indent=2)
+    except Exception as e:  # noqa: BLE001
+        log.warning("保存 .ui_config.json 异常: %s", e)
+
+
+def quiet_mask_enabled() -> bool:
+    """服务端记录的安静模式（遮蔽）状态。"""
+    return bool(_UI_CONFIG.get("quiet_mask", False))
+
+
 _BATCH_RETRY_LOCK = asyncio.Lock()
 _MAX_JOB_RETRIES = 20
 
@@ -1349,6 +1384,7 @@ _archive_config_load()
 _subs_load()
 _watch_seen_load()
 _notify_config_load()
+_ui_config_load()
 _openlist_load()
 _custom_notes_load()
 _downloaded_registry_load()

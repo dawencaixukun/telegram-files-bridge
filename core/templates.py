@@ -78,6 +78,19 @@ def _asset_versions() -> Dict[str, str]:
 templates.env.globals["asset_v"] = _asset_versions
 
 
+def _quiet_mask_flag() -> bool:
+    """模板用：服务端记录的安静模式状态（Jinja 全局 quiet_mask()）。"""
+    try:
+        from core import state as _state
+        return bool(_state.quiet_mask_enabled())
+    except Exception as e:  # noqa: BLE001
+        print("[templates] quiet_mask 读取失败，按未遮蔽处理:", e)
+        return False
+
+
+templates.env.globals["quiet_mask"] = _quiet_mask_flag
+
+
 def _stages(status: str, rec: Optional[Dict[str, Any]] = None, arch_job: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """阶段时间线：用 FileRecord 真实时间戳与归档 job 填充。
 
