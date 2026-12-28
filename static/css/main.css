@@ -4025,7 +4025,6 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
   background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-control);
   padding: 12px 14px; color: var(--text-1); cursor: pointer; font: inherit;
   transition: border-color var(--dur-fast) var(--ease); }
-.disk-card:hover:not([disabled]) { border-color: var(--border-hover); }
 .disk-card.selected { border-color: var(--brand); background: var(--brand-wash); }
 .disk-card[disabled] { opacity: .55; cursor: not-allowed; }
 .disk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -4050,7 +4049,6 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 .vol-hint { font-size: 12px; color: var(--text-2); margin-top: 6px; line-height: 1.45; }
 .vol-advanced { margin-top: 6px; font-size: 12px; color: var(--text-2); }
 .vol-advanced summary { cursor: pointer; color: var(--text-2); }
-.vol-advanced summary:hover { color: var(--text-1); }
 .vol-advanced .input { margin-top: 6px; padding: 6px 8px; font-size: 13px; }
 .dir-browser { margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow: hidden; }
 .dir-warn { padding: 7px 10px; font-size: 12px; line-height: 1.45; color: var(--amber);
@@ -4059,23 +4057,34 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 .dir-nav { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .dir-up { flex: 0 0 auto; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--border-strong);
   border-radius: 8px; background: transparent; color: var(--text-1); cursor: pointer; font: inherit; font-size: 14px; line-height: 1; }
-.dir-up:hover:not([disabled]) { border-color: var(--border-hover); background: var(--brand-wash); }
 .dir-up[disabled] { opacity: .4; cursor: not-allowed; }
 .dir-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; min-width: 0;
   font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
 .dir-crumb { background: none; border: 0; padding: 1px 4px; border-radius: 6px; color: var(--text-2); cursor: pointer;
   font: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dir-crumb:hover { color: var(--brand); background: var(--brand-wash); }
 .dir-crumb.current { color: var(--text-1); font-weight: 600; cursor: default; }
-.dir-crumb.current:hover { background: none; }
 .dir-crumb-sep { color: var(--text-3); }
 .dir-list { max-height: 176px; min-height: 120px; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
 .dir-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid transparent;
   border-radius: 7px; background: transparent; color: var(--text-1); font: inherit; font-size: 13px; text-align: left;
   cursor: pointer; }
-/* 悬停只变底色、不加描边（owner 22:57：细边框看着像「弹不出来的小框」） */
-.dir-item:hover:not([disabled]) { background: var(--brand-wash); }
 .dir-item[disabled], .dir-item.no-write { opacity: .55; cursor: not-allowed; }
+/* 悬停只给真鼠标/触控板（hover:hover + pointer:fine）：触屏点过一行后浏览器会让
+   :hover 粘住不消失（Planner 22:58），那正是老板看到的「浅色框收不回去」。 */
+@media (hover: hover) and (pointer: fine) {
+  .disk-card:hover:not([disabled]) { border-color: var(--border-hover); }
+  .vol-advanced summary:hover { color: var(--text-1); }
+  .dir-up:hover:not([disabled]) { border-color: var(--border-hover); background: var(--brand-wash); }
+  /* 悬停只变底色、不加描边（owner 22:57：细边框看着像「弹不出来的小框」） */
+  .dir-item:hover:not([disabled]) { background: var(--brand-wash); }
+  .dir-crumb:hover { color: var(--brand); background: var(--brand-wash); }
+  .dir-crumb.current:hover { background: none; background: transparent; }
+}
+/* 触屏：只在按下的瞬间给反馈，松手即散 */
+.disk-card:active:not([disabled]) { border-color: var(--border-hover); }
+.dir-item:active:not([disabled]) { background: var(--brand-wash); }
+.dir-crumb:active:not([disabled]) { background: var(--brand-wash); }
+.dir-up:active:not([disabled]) { background: var(--brand-wash); }
 .dir-item:focus-visible, .dir-crumb:focus-visible, .dir-up:focus-visible, .dir-new-toggle:focus-visible,
 .disk-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .dir-item-ico { flex: 0 0 auto; width: 16px; height: 16px; color: var(--text-2); }

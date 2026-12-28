@@ -399,6 +399,15 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         self.assertIn("还没有挂载物理盘", html)
         self.assertIn('name="nas_data_dir" value="/vol1/docker/tgb"', html)
 
+    def test_hover_gated_to_fine_pointer(self):
+        """悬停样式只在真鼠标设备生效，触屏不粘住；触屏只留 :active 反馈。"""
+        css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
+        css = open(css_path, encoding="utf-8").read()
+        self.assertIn("@media (hover: hover) and (pointer: fine)", css)
+        self.assertIn(".dir-item:active:not([disabled])", css)
+        # 顶层不得再有未包裹的 .dir-item:hover 规则
+        self.assertNotIn("\n.dir-item:hover", css)
+
     def test_tap_highlight_suppressed(self):
         """gtask_e4df239340：点卡片/目录项不出现浏览器原生点击高亮「残影」。"""
         css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
