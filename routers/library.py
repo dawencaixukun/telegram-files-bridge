@@ -120,6 +120,21 @@ def _local_rows(tasks_list: List[Dict[str, Any]], openlist_ready: bool) -> List[
         _fn = str(row.get("filename") or "")
         row["_ext_label"] = _fn.rsplit(".", 1)[-1].upper() if "." in _fn else ""
         row["_is_video"] = _is_video(_fn)
+    # 多盘迁移状态（spec §7.5.6）：搬迁中的行标「搬迁中」+ 进度；迁移崩溃后两边都没了的行标「文件丢失」
+    try:
+        from services import multidisk as _md
+        _mig = _md.migrating_uids()
+        _mst = _md.migration_status() if _mig else {}
+        _lost = _md.lost_files()
+        for row in rows:
+            _uid = str(row.get("_unique_id") or "")
+            if _uid and _uid in _mig:
+                row["_migrating"] = True
+                row["_migrate_pct"] = int(_mst.get("percent") or 0) if _mst.get("currentUid") == _uid else 0
+            if _uid and _uid in _lost:
+                row["_migrate_lost"] = True
+    except Exception as _mde:  # noqa: BLE001
+        log.debug("本地行迁移状态标注跳过: %s", _mde)
     return rows
 
 
@@ -651,7 +666,15 @@ async def library_local_delete(request: Request):
 
     deleted = []
     errors = []
+    try:
+        from services import multidisk as _md
+    except Exception:  # noqa: BLE001
+        _md = None
     for uid in uids:
+        # §7.5.6：搬迁中的文件禁止删除（可查看、可播放）
+        if _md is not None and _md.is_migrating(uid):
+            errors.append({"uniqueId": uid, "message": "该文件正在搬迁中，暂不可删除"})
+            continue
         t = by_uid.get(uid)
         if not t:
             # 下载目录里的存量文件（uid 形如 local:<sha1>）：路径只从扫描结果还原
@@ -747,6 +770,12 @@ async def library_local_rename(request: Request):
     if new_name in (".", "..") or new_name.startswith("."):
         return JSONResponse({"ok": False, "message": "新文件名不合法"}, status_code=400)
 
+    try:
+        from services import multidisk as _rmd
+        if _rmd.is_migrating(uid):
+            return JSONResponse({"ok": False, "message": "该文件正在搬迁中，暂不可重命名"}, status_code=409)
+    except Exception:  # noqa: BLE001
+        pass
     src = _downloads_orphan_path(uid)
     if not src or not os.path.isfile(src):
         return JSONResponse({"ok": False, "message": "只能重命名下载目录里的落地文件"}, status_code=404)

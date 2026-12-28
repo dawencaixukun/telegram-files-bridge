@@ -390,6 +390,13 @@ def _to_task(rec: Dict[str, Any], index: int, chat_titles: Optional[Dict[str, st
     progress_label = {"upload": "已上传", "download": "已下载"}.get(progress_kind, "已下载")
 
     local_path = rec.get("localPath") or ""
+    # 多盘迁移后台账（覆盖账）里的新路径优先：迁移后列表/播放/下载都按新路径取
+    if local_path and uid_str:
+        try:
+            from services import multidisk as _md
+            local_path = _md.effective_local_path(uid_str, local_path) or local_path
+        except Exception:  # noqa: BLE001
+            pass
 
     date_ts = None
     try:
@@ -523,9 +530,15 @@ def _ledger_note_completed(rec: Dict[str, Any]) -> bool:
     uid = str(_pick_id(rec) or "")
     if not uid:
         return False
+    lp = str(rec.get("localPath") or "")
+    try:
+        from services import multidisk as _md
+        lp = _md.effective_local_path(uid, lp) or lp
+    except Exception:  # noqa: BLE001
+        pass
     return _downloaded_registry_put(uid, filename=_human_name(rec), size=rec.get("size"),
                                     chat_id=rec.get("chatId"), msg_id=rec.get("messageId"),
-                                    local_path=str(rec.get("localPath") or ""), state="done")
+                                    local_path=lp, state="done")
 
 
 def _is_real_task(rec: Dict[str, Any], arch_index: Optional[Any] = None) -> bool:

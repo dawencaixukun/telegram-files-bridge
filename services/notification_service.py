@@ -252,6 +252,77 @@ def notify_disk_watermark_alert(cur_pct: float, high_thresh: float, free_gb: flo
         log.debug("notify_disk_watermark_alert 异常: %s", e)
 
 
+def _disk_alert_state_file() -> str:
+    from core import paths
+    return paths.state(".disk_full_alert.json")
+
+
+def _disk_alert_state_load() -> Dict[str, float]:
+    try:
+        import json
+        with open(_disk_alert_state_file(), encoding="utf-8") as f:
+            d = json.load(f)
+        items = d.get("items") if isinstance(d, dict) else d
+        return {str(k): float(v or 0) for k, v in (items or {}).items()}
+    except Exception:
+        return {}
+
+
+def _disk_alert_state_save(items: Dict[str, float]) -> None:
+    try:
+        import json
+        import os
+        p = _disk_alert_state_file()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"items": items}, f)
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def notify_disk_full_alert(full_disks: List[Dict[str, Any]], high_thresh: float = 85.0,
+                           waiting_count: int = 0, now: Optional[float] = None) -> int:
+    """多盘满盘告警（spec §7.6.1）：哪块盘到红档就报哪块，每块盘每 24h 最多一次。
+    返回本次实际派发通知的盘数。"""
+    try:
+        now_ts = float(now if now is not None else time.time())
+        st = _disk_alert_state_load()
+        due = []
+        for d in full_disks or []:
+            key = str(d.get("path") or d.get("name") or "")
+            if not key:
+                continue
+            _last = float(st.get(key) or 0)
+            if _last and now_ts - _last < 86400.0:
+                continue
+            due.append(d)
+            st[key] = now_ts
+        if not due:
+            return 0
+        _disk_alert_state_save(st)
+        lines = []
+        for d in due:
+            nm = str(d.get("name") or d.get("path") or "数据盘")
+            free_gb = float(d.get("free") or 0) / (1024 ** 3)
+            pct = float(d.get("usedPct") or 0) * 100.0
+            lines.append(f"💽 <b>{nm}</b>：已用 {pct:.1f}% · 剩 {free_gb:.1f} GB（警戒 {high_thresh:.1f}%）")
+        card = (
+            "⚠️ <b>【磁盘已满 · 新文件已暂停落盘】</b>\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            + "\n".join(lines) + "\n"
+            + (f"⏸️ 等待空间的下载任务：{waiting_count} 个\n" if waiting_count else "")
+            + "━━━━━━━━━━━━━━━━━━\n"
+            "<i>该盘不再接收新文件，腾出空间后自动恢复；系统不会自动删除你的任何文件。</i>"
+        )
+        _spawn_notification("diskWatermarkAlert", card)
+        return len(due)
+    except Exception as e:  # noqa: BLE001
+        log.debug("notify_disk_full_alert 异常: %s", e)
+        return 0
+
+
 def notify_cloud_transfer_start(action: str, src_dir: str, dst_dir: str, names: List[str]) -> None:
     """网盘跨盘复制/移动开始通知。"""
     try:

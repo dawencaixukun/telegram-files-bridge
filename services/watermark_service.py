@@ -89,14 +89,33 @@ def _is_disk_low_watermark_reached() -> Tuple[bool, float, float]:
     return (cur < low), cur, low
 
 
+def _nas_multidisk_mode() -> bool:
+    """本地优先（NAS）且配置了多盘（TG_DATA_DIRS）时，满盘保护按每块盘各自判定。"""
+    try:
+        from core.state import deployment_mode
+        from services import multidisk
+        return deployment_mode() == "nas" and multidisk.disk_configured()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def _check_and_wake_waiting_disk_tasks() -> int:
     """巡检并自动唤醒处于 waiting_disk 挂起的下载任务"""
     if not _WAITING_DISK_TASKS:
         return 0
 
-    is_low, cur_pct, low_threshold = _is_disk_low_watermark_reached()
-    if not is_low:
-        return 0
+    nas_multi = _nas_multidisk_mode()
+    if nas_multi:
+        # §7.6.2：任一块盘回到可接收（非 full，腾出空间）→ 自动继续
+        from services import multidisk as _md
+        if not _md.any_disk_accepting():
+            return 0
+        is_low, cur_pct, low_threshold = True, 0.0, float(
+            _ARCHIVE_CONFIG.get("diskLowWatermarkPercent", 75.0) or 75.0)
+    else:
+        is_low, cur_pct, low_threshold = _is_disk_low_watermark_reached()
+        if not is_low:
+            return 0
 
     high_threshold = float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0) or 85.0)
     log.info("本地磁盘使用率回落至 %.1f%%（低于 %.1f%% 唤醒线），开始唤醒 waiting_disk 挂起任务",
@@ -107,10 +126,16 @@ async def _check_and_wake_waiting_disk_tasks() -> int:
     dropped_count = 0
 
     for task in sorted_tasks:
-        cur = _get_disk_usage_percent()
-        if cur >= high_threshold:
-            log.warning("唤醒过程中磁盘占用再度升至 %.1f%%（达到高水位 %.1f%%），中止后续唤醒", cur, high_threshold)
-            break
+        if nas_multi:
+            from services import multidisk as _md
+            if not _md.any_disk_accepting():
+                log.warning("唤醒过程中数据盘再度全部到红档，中止后续唤醒")
+                break
+        else:
+            cur = _get_disk_usage_percent()
+            if cur >= high_threshold:
+                log.warning("唤醒过程中磁盘占用再度升至 %.1f%%（达到高水位 %.1f%%），中止后续唤醒", cur, high_threshold)
+                break
 
         tid = task["id"]
         payload = task.get("payload")
@@ -157,6 +182,34 @@ async def _disk_guard_or_enqueue(raw, payload_files, source_tag: str):
     payload_files: 已解析的下载 payload；source_tag: 日志定位用来源标签。
     返回 None 表示未熔断，调用方继续正常提交。
     """
+    if _nas_multidisk_mode():
+        # §7.6.5：哪块盘满就哪块不再收，其他盘照常；所有盘都到红档才整体暂停
+        from services import multidisk as _md
+        if _md.any_disk_accepting():
+            return None
+        try:
+            await _disk_guard_check()   # 满盘告警通知（每块盘每 24h 最多一次，绝不删文件）
+        except Exception as e:  # noqa: BLE001
+            log.debug("满盘告警派发跳过: %s", e)
+        high_t = float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0) or 85.0)
+        low_t = float(_ARCHIVE_CONFIG.get("diskLowWatermarkPercent", 75.0) or 75.0)
+        before = set(_WAITING_DISK_TASKS.keys())
+        cnt = _enqueue_waiting_disk_files(raw, payload_files, 100.0, high_t, low_t)
+        for tid, t in _WAITING_DISK_TASKS.items():
+            if tid not in before:
+                t["error_msg"] = "所有数据盘都已满，等待空间：腾出空间或加一块新盘后自动继续"
+        if cnt:
+            _waiting_disk_save()
+        _tasks_cache_invalidate()
+        msg = "所有数据盘都已满，新下载已进入「等待空间」队列，腾出空间或加新盘后自动继续（不会删除任何文件）"
+        log.warning("多盘满盘熔断拦截 [%s]：%s", source_tag, msg)
+        return {
+            "ok": False,
+            "code": "DISK_ALL_FULL_WAITING",
+            "state": "waiting_disk",
+            "count": cnt,
+            "message": msg,
+        }
     high_exceeded, cur_pct, high_threshold = _is_disk_high_watermark_exceeded()
     if high_exceeded:
         await _disk_guard_check()
@@ -181,6 +234,33 @@ async def _disk_guard_or_enqueue(raw, payload_files, source_tag: str):
 
 async def _disk_guard_or_enqueue_links(links: List[str], source_tag: str):
     """链接提交版水位门禁：高水位时链接挂起入队并失效任务缓存，返回响应 dict 或 None。"""
+    if _nas_multidisk_mode():
+        from services import multidisk as _md
+        if _md.any_disk_accepting():
+            return None
+        try:
+            await _disk_guard_check()   # 满盘告警通知（每块盘每 24h 最多一次，绝不删文件）
+        except Exception as e:  # noqa: BLE001
+            log.debug("满盘告警派发跳过: %s", e)
+        high_t = float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0) or 85.0)
+        low_t = float(_ARCHIVE_CONFIG.get("diskLowWatermarkPercent", 75.0) or 75.0)
+        before = set(_WAITING_DISK_TASKS.keys())
+        cnt = await _enqueue_waiting_disk_links(links, 100.0, high_t, low_t)
+        for tid, t in _WAITING_DISK_TASKS.items():
+            if tid not in before:
+                t["error_msg"] = "所有数据盘都已满，等待空间：腾出空间或加一块新盘后自动继续"
+        if cnt:
+            _waiting_disk_save()
+        _tasks_cache_invalidate()
+        msg = "所有数据盘都已满，新下载已进入「等待空间」队列，腾出空间或加新盘后自动继续（不会删除任何文件）"
+        log.warning("多盘满盘熔断拦截 [%s]：%s", source_tag, msg)
+        return {
+            "ok": False,
+            "code": "DISK_ALL_FULL_WAITING",
+            "state": "waiting_disk",
+            "count": cnt,
+            "message": msg,
+        }
     high_exceeded, cur_pct, high_threshold = _is_disk_high_watermark_exceeded()
     if high_exceeded:
         await _disk_guard_check()
@@ -215,11 +295,10 @@ async def _disk_guard_check() -> int:
                 names = ", ".join(f"{d.get('name') or d.get('path')}(剩 {d.get('free', 0) / 1024 ** 3:.1f}GB)" for d in full)
                 log.warning("NAS 本地优先模式：%d 块盘触高水位（%s）——只暂停接收新文件并提醒，不删任何文件", len(full), names)
                 try:
-                    from services.notification_service import notify_disk_watermark_alert
-                    notify_disk_watermark_alert(
-                        max(float(d.get("usedPct", 0.0)) * 100.0 for d in full),
+                    from services.notification_service import notify_disk_full_alert
+                    notify_disk_full_alert(
+                        full,
                         float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0) or 85.0),
-                        min(float(d.get("free", 0)) / 1024 ** 3 for d in full),
                         len(_WAITING_DISK_TASKS))
                 except Exception as e:  # noqa: BLE001
                     log.debug("派发磁盘告警通知异常: %s", e)

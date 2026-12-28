@@ -376,6 +376,21 @@ class KurigramIndex:
         self._execute("UPDATE files SET sha256=? WHERE id=?",
                       (str(sha256 or ""), int(row_id)))
 
+    def set_file_local_path(self, uid: str, new_path: str) -> int:
+        """按 unique_id 回写 files.local_path（多盘迁移后台账改路径）。返回改动行数。"""
+        uid = str(uid or "")
+        new_path = str(new_path or "")
+        if not uid or not new_path:
+            return 0
+        cur = self._execute("UPDATE files SET local_path=? WHERE unique_id=?",
+                            (new_path, uid))
+        try:
+            self._execute("UPDATE downloads SET local_path=? WHERE unique_id=?",
+                          (new_path, uid))
+        except Exception:  # noqa: BLE001
+            pass
+        return int(cur.rowcount or 0)
+
     def find_by_sha256(self, sha256: str, exclude_row_id: int = 0):
         if not sha256:
             return None
@@ -1520,14 +1535,30 @@ class KurigramBackend:
             self._semaphore_limits[tg_id] = limit
         return self._semaphores[tg_id]
 
-    def _download_dir(self, tg_id: int, type_: str) -> str:
+    def _download_dir(self, tg_id: int, type_: str, need_bytes: int = 0):
+        """下载落盘目录。多盘配置时按 §7.4 选盘（容量预检）；所有盘都放不下 → None
+        （调用方据此暂停任务并提示「盘不够了」，不删任何东西）。"""
         sub = {"video": "videos", "photo": "photos"}.get(type_, "files")
         # 多盘选盘（spec-storage-mode §7.4）：配了 TG_DATA_DIRS 时按「剩余最多/上次选择」
         # 选盘，相对数据盘根的目录结构原样保留；单盘未配置时与旧行为完全一致。
         base = self.download_root
         try:
             from services import multidisk
-            base = multidisk.download_base_for(self.download_root)
+            if multidisk.disk_configured():
+                last = multidisk.load_last_choice() or ""
+                base = multidisk.pick_download_base(self.download_root, int(need_bytes or 0))
+                if not base:
+                    return None
+                # §7.4.3：记住的盘满了/不够放 → 自动改落可用盘，并在任务日志写明（不中断、不报错）
+                try:
+                    odd = multidisk._owner_root(base) or ""
+                    if last and odd and os.path.normpath(last) != os.path.normpath(odd):
+                        _msg = (f"选盘：记住的盘 {last} 已满或空间不足，本次自动改落 {odd}")
+                        log.info(_msg)
+                        from core.logging import LOG_STORE as _LS
+                        _LS.append("INFO", _msg)
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception:
             base = self.download_root
         path = os.path.join(base, f"kurigram-{tg_id}", sub)
@@ -1550,6 +1581,14 @@ class KurigramBackend:
             })
         except Exception:
             pass
+
+    def update_local_path(self, uid: str, new_path: str) -> int:
+        """多盘迁移后台账回写：把索引里该文件的 local_path 指向新路径。"""
+        try:
+            return int(self.index.set_file_local_path(uid, new_path) or 0)
+        except Exception as e:  # noqa: BLE001
+            log.warning("回写 local_path 失败 %s: %s", uid, e)
+            return 0
 
     async def _resume_downloads(self) -> None:
         for task in self.index.list_downloads(states=("queued", "downloading")):
@@ -1643,7 +1682,23 @@ class KurigramBackend:
                     row_id, state="error", error="账号未连接")
                 self.index.set_download_state(row_id, "error")
                 return
-            dest_dir = self._download_dir(tg_id, str(row.get("type") or "file"))
+            _need = int(row.get("size") or 0)
+            dest_dir = self._download_dir(tg_id, str(row.get("type") or "file"), _need)
+            if not dest_dir:
+                # §7.4.4：所有盘都不够放 → 该任务暂停并提示「盘不够了」，不删任何东西
+                msg = "盘不够了：没有一块盘剩余空间足够放下这个文件（已暂停，腾出空间后点继续）"
+                self.index.set_download_task(row_id, state="paused", error=msg)
+                self.index.set_download_state(
+                    row_id, "paused",
+                    downloaded_size=int(row.get("downloaded_size") or 0))
+                await self._publish_task(row, "paused", 0)
+                log.warning("Kurigram 下载暂停（盘不够了）: %s", row.get("file_name") or row_id)
+                try:
+                    from services.notification_service import notify_disk_watermark_alert
+                    notify_disk_watermark_alert(100.0, 85.0, 0.0, 1)
+                except Exception:  # noqa: BLE001
+                    pass
+                return
             filename = _safe_filename(
                 str(row.get("file_name") or ""),
                 f"{row.get('unique_id') or row_id}.bin")

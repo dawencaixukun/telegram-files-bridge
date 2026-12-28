@@ -44,6 +44,9 @@
                data-source="{{ f.source }}"
                data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                data-arch-enabled="{{ '1' if ab.enabled else '0' }}"
+               data-size-bytes="{{ f._size_bytes or 0 }}"
+               data-local-path="{{ f.local_path or '' }}"
+               {% if f._migrating %}disabled{% endif %}
                onchange="window.__localCheckChange(this)"
                aria-label="选择 {{ f.filename }}">
       </label>
@@ -77,7 +80,9 @@
       {% endif %}
       <span class="t-badge">
         {{ file_pill(f._download_status or 'idle') }}
-        {% if arch %}<span class="pill {{ arch.pillCls }}" data-arch-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>{{ arch.pillLabel }}</span>{% endif %}
+        {% if f._migrating %}<span class="pill pending" data-mig-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>搬迁中{% if f._migrate_pct %} {{ f._migrate_pct }}%{% endif %}</span>
+        {% elif f._migrate_lost %}<span class="pill failed" data-mig-lost><span class="p-dot"></span>文件丢失</span>
+        {% elif arch %}<span class="pill {{ arch.pillCls }}" data-arch-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>{{ arch.pillLabel }}</span>{% endif %}
       </span>
     </div>
     <div class="t-body">
@@ -107,8 +112,8 @@
         </button>
         {% endif %}
         <button type="button" class="btn vc-btn-deep"
-                {% if not ab.enabled %}disabled{% endif %}
-                title="{{ ab.title }}"
+                {% if not ab.enabled or f._migrating %}disabled{% endif %}
+                title="{{ '该文件正在搬迁中，暂不可归档' if f._migrating else ab.title }}"
                 data-arch-btn data-unique-id="{{ f.unique_id }}"
                 data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
                 data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
@@ -124,7 +129,8 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-edit"/></svg><span>编辑</span>
         </button>
         {% endif %}
-        <button type="button" class="icon-btn vc-danger" title="删除本地原文件"
+        <button type="button" class="icon-btn vc-danger" {% if f._migrating %}disabled{% endif %}
+                title="{{ '该文件正在搬迁中，暂不可删除' if f._migrating else '删除本地原文件' }}"
                 data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                 onclick="event.stopPropagation(); window.__deleteLocalOne(this)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-trash"/></svg><span>删除</span>
@@ -183,6 +189,9 @@
                    data-source="{{ f.source }}"
                    data-arch-dir="{{ (arch.remoteDir or '') if arch else '' }}"
                    data-arch-enabled="{{ '1' if ab.enabled else '0' }}"
+                   data-size-bytes="{{ f._size_bytes or 0 }}"
+                   data-local-path="{{ f.local_path or '' }}"
+                   {% if f._migrating %}disabled{% endif %}
                    onchange="window.__localCheckChange(this)"
                    aria-label="选择 {{ f.filename }}">
           </td>
@@ -206,13 +215,15 @@
           <td class="local-size-cell">{{ f.size }}</td>
           <td class="local-time-cell">{{ f.time }}</td>
           <td class="local-status-cell">
-            <span class="pill {{ st.cls }}" data-arch-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>{{ st.label }}</span>
+            {% if f._migrating %}<span class="pill pending" data-mig-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>搬迁中{% if f._migrate_pct %} {{ f._migrate_pct }}%{% endif %}</span>
+            {% elif f._migrate_lost %}<span class="pill failed" data-mig-lost><span class="p-dot"></span>文件丢失</span>
+            {% else %}<span class="pill {{ st.cls }}" data-arch-pill data-unique-id="{{ f.unique_id }}"><span class="p-dot"></span>{{ st.label }}</span>{% endif %}
           </td>
           <td class="local-actions-cell" onclick="event.stopPropagation()">
             <div class="local-actions">
               <button type="button" class="local-act local-act-archive"
-                      {% if not ab.enabled %}disabled{% endif %}
-                      title="{{ ab.title }}"
+                      {% if not ab.enabled or f._migrating %}disabled{% endif %}
+                      title="{{ '该文件正在搬迁中，暂不可归档' if f._migrating else ab.title }}"
                       aria-label="归档 {{ f.filename }}"
                       data-arch-btn data-unique-id="{{ f.unique_id }}"
                       data-filename="{{ f.filename }}" data-size="{{ f.size }}" data-source="{{ f.source }}"
@@ -239,7 +250,8 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-edit"/></svg>
               </button>
               {% endif %}
-              <button type="button" class="local-act local-act-danger" title="删除本地原文件" aria-label="删除本地文件 {{ f.filename }}"
+              <button type="button" class="local-act local-act-danger" {% if f._migrating %}disabled{% endif %}
+                      title="{{ '该文件正在搬迁中，暂不可删除' if f._migrating else '删除本地原文件' }}" aria-label="删除本地文件 {{ f.filename }}"
                       data-unique-id="{{ f.unique_id }}" data-filename="{{ f.filename }}"
                       onclick="event.stopPropagation(); window.__deleteLocalOne(this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>

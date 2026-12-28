@@ -1228,42 +1228,111 @@ window.__csrfToken = csrfToken;
 
   window.__bulkMoveLocal = function () {
     var sel = document.getElementById('moveDstSelect');
-    var dst = sel ? sel.value : '';
-    if (!dst) { window.__toast('请先选择目标盘（搬到另一块盘…）', 'error'); return; }
     var checked = document.querySelectorAll('.local-check:checked');
-    var seen = {}, uids = [];
+    var seen = {}, uids = [], paths = [], totalBytes = 0;
     Array.prototype.forEach.call(checked, function (c) {
       var uid = c.getAttribute('data-unique-id');
-      if (uid && !seen[uid]) { seen[uid] = true; uids.push(uid); }
+      if (!uid || seen[uid]) return;
+      seen[uid] = true;
+      uids.push(uid);
+      paths.push(c.getAttribute('data-local-path') || '');
+      totalBytes += Number(c.getAttribute('data-size-bytes') || 0) || 0;
     });
     if (!uids.length) { window.__toast('请先勾选要搬迁的文件', 'error'); return; }
-    // 行内「搬迁中」标记（§7.5.6）：迁移期间该行置灰并禁止再勾选
-    Array.prototype.forEach.call(checked, function (c) {
-      var row = c.closest('tr') || c.closest('.thumb');
-      if (row) { row.classList.add('is-migrating'); row.style.opacity = '0.55'; }
-      c.disabled = true;
-    });
-    if (window.__toast) window.__toast('开始搬迁 ' + uids.length + ' 个文件…', 'info');
-    fetch('/api/storage/migrate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uids: uids, dstRoot: dst }) })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (!d || !d.ok) { window.__toast((d && d.message) || '搬迁启动失败', 'error'); return; }
-        var timer = setInterval(function () {
-          fetch('/api/storage/migrate/status', { cache: 'no-store' }).then(function (r) { return r.json(); })
-            .then(function (st) {
-              if (st.running) {
-                window.__toast('搬迁中… ' + (st.done || 0) + '/' + (st.total || 0) + ' ' + (st.current || ''), 'info');
-                return;
+    // §7.5.1：目标盘下拉只列其他已配置、已挂载、未满、且剩余 >= 所选文件总大小 + 余量的盘
+    fetch('/api/storage/disks', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (info) {
+        var disks = (info && info.disks) || [];
+        var gb = 1024 * 1024 * 1024;
+        var margin = Math.max(gb, Number((info && info.waterGB) || 5) * gb);
+        var ownerOf = function (p) {
+          var best = '';
+          disks.forEach(function (d) {
+            if (!d.path || !p) return;
+            var root = String(d.path).replace(/[\\/]+$/, '');
+            if (p === root || p.indexOf(root + '/') === 0 || p.indexOf(root + '\\') === 0) {
+              if (root.length > best.length) best = root;
+            }
+          });
+          return best;
+        };
+        var owners = {};
+        paths.forEach(function (p) { var o = ownerOf(p); if (o) owners[o] = true; });
+        var cands = disks.filter(function (d) {
+          return d.exists && d.state !== 'full' && !owners[d.path] &&
+                 Number(d.free || 0) >= totalBytes + margin;
+        });
+        if (sel) {
+          while (sel.options.length > 1) sel.remove(1);
+          cands.forEach(function (d) {
+            var o = document.createElement('option');
+            o.value = d.path;
+            o.textContent = d.name + '（剩 ' + (Number(d.free || 0) / gb).toFixed(1) + ' GB）';
+            sel.appendChild(o);
+          });
+        }
+        if (!cands.length) {
+          window.__toast('没有可用的目标盘', 'error', '需要另一块已挂载、未满，且剩余空间 ≥ 所选文件大小 + 余量的盘');
+          return;
+        }
+        var dst = sel && sel.value && cands.some(function (d) { return d.path === sel.value; }) ? sel.value : cands[0].path;
+        if (sel) sel.value = dst;
+        var hit = cands.filter(function (d) { return d.path === dst; })[0] || cands[0];
+        var go = function () {
+          var start = function () {
+            // 行内「搬迁中」标记（§7.5.6）：迁移期间该行置灰并禁止再勾选
+            Array.prototype.forEach.call(checked, function (c) {
+              var row = c.closest('tr') || c.closest('.thumb');
+              if (row) {
+                row.classList.add('is-migrating');
+                row.style.opacity = '0.55';
+                var pill = row.querySelector('[data-arch-pill]');
+                if (pill) { pill.className = 'pill pending'; pill.innerHTML = '<span class="p-dot"></span>搬迁中'; }
               }
-              clearInterval(timer);
-              var ok = (st.results || []).filter(function (x) { return x.ok; }).length;
-              var bad = (st.results || []).filter(function (x) { return !x.ok; });
-              window.__toast('搬迁完成：成功 ' + ok + ' 个' + (bad.length ? '，失败 ' + bad.length + ' 个' + (bad[0].error ? '（' + bad[0].error + '）' : '') : ''), bad.length ? 'error' : 'ok');
-              setTimeout(function () { location.reload(); }, 800);
-            }).catch(function () { clearInterval(timer); });
-        }, 1000);
-      }).catch(function () { window.__toast('网络错误', 'error'); });
+              c.disabled = true;
+            });
+            if (window.__toast) window.__toast('开始搬迁 ' + uids.length + ' 个文件到 ' + hit.name + '…', 'info');
+            fetch('/api/storage/migrate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ uids: uids, dstRoot: dst }) })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                if (!d || !d.ok) {
+                  window.__toast((d && d.message) || '搬迁启动失败', 'error');
+                  setTimeout(function () { location.reload(); }, 600);
+                  return;
+                }
+                var timer = setInterval(function () {
+                  fetch('/api/storage/migrate/status', { cache: 'no-store' }).then(function (r) { return r.json(); })
+                    .then(function (st) {
+                      if (st.running) {
+                        var pct = st.percent ? (' ' + st.percent + '%') : '';
+                        Array.prototype.forEach.call(document.querySelectorAll('[data-mig-pill]'), function (el) {
+                          el.innerHTML = '<span class="p-dot"></span>搬迁中' + pct;
+                        });
+                        return;
+                      }
+                      clearInterval(timer);
+                      var ok = (st.results || []).filter(function (x) { return x.ok; }).length;
+                      var bad = (st.results || []).filter(function (x) { return !x.ok; });
+                      window.__toast('搬迁完成：成功 ' + ok + ' 个' + (bad.length ? '，失败 ' + bad.length + ' 个' + (bad[0].error ? '（' + bad[0].error + '）' : '') : ''), bad.length ? 'error' : 'success');
+                      setTimeout(function () { location.reload(); }, 800);
+                    }).catch(function () { clearInterval(timer); });
+                }, 800);
+              }).catch(function () { window.__toast('网络错误', 'error'); });
+          };
+          start();
+        };
+        var msg = '把选中的 ' + uids.length + ' 个文件搬到 ' + hit.name + '（' + dst + '）？';
+        if (window.__uiConfirm) {
+          window.__uiConfirm({
+            title: '搬到另一块盘', okText: '开始搬迁',
+            meta: [['文件数', uids.length + ' 个'], ['目标盘', hit.name + '（' + dst + '）']],
+            warn: '搬迁期间这些文件暂不可删除/改名/归档，完成后源盘上的文件会被移除（失败自动回滚）'
+          }).then(function (ok) { if (ok) go(); });
+        } else if (window.confirm(msg)) { go(); }
+      })
+      .catch(function () { window.__toast('读取磁盘列表失败', 'error'); });
   };
 
   window.__bulkArchiveLocal = function () {

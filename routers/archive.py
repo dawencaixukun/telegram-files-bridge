@@ -80,6 +80,13 @@ async def archive_start(request: Request):
         if t is None:
             errors.append({"uniqueId": uid, "message": "找不到该文件的本地记录"})
             continue
+        try:
+            from services import multidisk as _md
+            if _md.is_migrating(uid):
+                errors.append({"uniqueId": uid, "message": "该文件正在搬迁中，暂不可归档"})
+                continue
+        except Exception:  # noqa: BLE001
+            pass
         if str(t.get("_download_status") or "") != "completed":
             errors.append({"uniqueId": uid, "message": "文件尚未下载完成，无法归档"})
             continue

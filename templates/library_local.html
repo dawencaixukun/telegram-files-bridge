@@ -329,12 +329,15 @@
 <div class="card u-mb5" id="diskPoolBar">
   {% if _ms.anyFull %}
   <div class="alert error" id="diskPoolFullBanner" style="margin-bottom:12px;">
-    有磁盘已满：<b>{{ _ms.disks | selectattr('state', 'equalto', 'full') | map(attribute='name') | join('、') }}</b>——该盘已停止接收新文件并提醒，<b>不会自动删除你的任何文件</b>。清理空间后自动恢复。
+    {% if _ms.allFull %}所有数据盘都已满（{% else %}有磁盘已满（{% endif %}<b>{% for d in _ms.disks if d.state == 'full' %}{{ d.name }}（剩 {{ (d.free / 1073741824)|round(1) }} GB）{% if not loop.last %}、{% endif %}{% endfor %}</b>）——已满的盘不再接收新文件并已提醒，<b>不会自动删除你的任何文件</b>。{% if _ms.allFull %}新下载会显示「等待空间」，腾出空间后自动继续。{% else %}其他盘照常接收新文件；清理空间后自动恢复。{% endif %}
   </div>
   {% endif %}
   <div class="k-head">数据盘（盘池）
-    <span class="hint" style="font-weight:400;">共 {{ _ms.disks|length }} 块盘 · 合计已用 {{ (_ms.used / 1073741824)|round(1) }} / {{ (_ms.total / 1073741824)|round(1) }} GB（{{ (_ms.usedPct * 100)|round(1) }}%）</span>
+    <span class="hint" style="font-weight:400;">共 {{ _ms.disks|length }} 块盘 · 合计已用 {{ (_ms.used / 1073741824)|round(1) }} / {{ (_ms.total / 1073741824)|round(1) }} GB（{{ (_ms.usedPct * 100)|round(1) }}%）· 剩余 {{ (_ms.free / 1073741824)|round(1) }} GB</span>
   </div>
+  <div class="dc-total-bar" title="合计 {{ (_ms.usedPct * 100)|round(1) }}%"><i class="{{ 'full' if _ms.anyFull else ('warn' if _ms.anyWarn else 'ok') }}" style="width:{{ [(_ms.usedPct * 100), 100]|min }}%"></i></div>
+  <details class="dc-details" style="margin-top:8px;"{% if _ms.anyFull %} open{% endif %}>
+  <summary style="cursor:pointer;font-size:13px;">展开看每块盘（每块按各自 100% 算）</summary>
   <div class="disk-pool-grid">
     {% for d in _ms.disks %}
     <div class="disk-card" data-path="{{ d.path }}" data-state="{{ d.state }}" title="{{ d.path }}">
@@ -348,6 +351,7 @@
     </div>
     {% endfor %}
   </div>
+  </details>
   <div class="dc-choice">
     <label for="diskChoiceSelect">新文件下载目标：</label>
     <select id="diskChoiceSelect">
@@ -372,6 +376,9 @@
 .dc-bar { height:6px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; }
 .dc-bar i { display:block; height:100%; border-radius:99px; }
 .dc-bar i.ok { background:#22c55e; } .dc-bar i.warn { background:#f59e0b; } .dc-bar i.full { background:#ef4444; }
+.dc-total-bar { height:8px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; margin-top:8px; }
+.dc-total-bar i { display:block; height:100%; border-radius:99px; }
+.dc-total-bar i.ok { background:#22c55e; } .dc-total-bar i.warn { background:#f59e0b; } .dc-total-bar i.full { background:#ef4444; }
 .dc-foot { font-size:12px; color:var(--text-2,#9aa4b2); margin-top:6px; }
 .dc-choice { margin-top:12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
 </style>

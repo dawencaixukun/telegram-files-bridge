@@ -40,7 +40,7 @@
               {% if _st == 'download' %}
                 <span class="pill download"><span class="p-dot"></span>下载中</span>
               {% elif _st == 'waiting_disk' %}
-                <span class="pill warn" title="{{ t.error_msg or '本地磁盘使用率超 85%，任务已安全挂起，回落至 75% 自动恢复调度' }}"><span class="p-dot"></span>磁盘挂起</span>
+                <span class="pill warn" title="{{ t.error_msg or '本地磁盘使用率超 85%，任务已安全挂起，回落至 75% 自动恢复调度' }}"><span class="p-dot"></span>{{ '等待空间' if '等待空间' in (t.error_msg or '') else '磁盘挂起' }}</span>
               {% elif _st == 'waiting_throttle' %}
                 <span class="pill warn" title="{{ t.error_msg or '按随机节奏排队放行（防 TG 风控）' }}"><span class="p-dot"></span>节流排队</span>
               {% elif _st == 'failed' %}
