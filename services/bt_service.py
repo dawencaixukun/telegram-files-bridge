@@ -43,6 +43,18 @@ from core.state_io import load_json, save_json
 log = logging.getLogger("bt_service")
 
 DOWNLOADS_DIR = paths.downloads()
+
+
+def _dl_dir() -> str:
+    """当前下载落盘根：界面选盘（spec §10.5）保存即生效，每次现算。"""
+    try:
+        from services import multidisk
+        got = multidisk.active_downloads_dir()
+        if got:
+            return got
+    except Exception:  # noqa: BLE001
+        pass
+    return DOWNLOADS_DIR
 _BT_TASKS_FILE = paths.state(".bt_tasks.json")
 _BT_CONFIG_FILE = paths.state(".bt_config.json")
 
@@ -337,8 +349,9 @@ async def submit_bt(payload: Any, remote_dir: str = "") -> Tuple[Dict[str, Any],
     if active >= int(cfg.get("maxQueue") or _BT_MAX_QUEUE):
         raise RqbitError("BT 队列已满，请先清理任务")
 
-    os.makedirs(DOWNLOADS_DIR, exist_ok=True)
-    res = await rqbit_add(send_payload, list_only=False, output_folder=DOWNLOADS_DIR)
+    dl_dir = _dl_dir()
+    os.makedirs(dl_dir, exist_ok=True)
+    res = await rqbit_add(send_payload, list_only=False, output_folder=dl_dir)
     details = res.get("details") if isinstance(res, dict) else None
     details = details if isinstance(details, dict) else {}
     info_hash = str(details.get("info_hash") or ih or "").lower()
@@ -350,7 +363,7 @@ async def submit_bt(payload: Any, remote_dir: str = "") -> Tuple[Dict[str, Any],
         return _BT_TASKS[info_hash], True
 
     name = str(details.get("name") or info_hash[:16])
-    out_folder = str(details.get("output_folder") or DOWNLOADS_DIR)
+    out_folder = str(details.get("output_folder") or dl_dir)
     files = _bt_files_from_details(details, out_folder)
     total = sum(int(f.get("size") or 0) for f in files)
     task = _bt_new_task(info_hash, name, total, files, out_folder, source, str(remote_dir or ""))
@@ -413,7 +426,7 @@ async def retry_bt_task(info_hash: str) -> bool:
 
 def _bt_prune_empty_dirs(path: str) -> None:
     """删掉 downloads 根之下的空目录（不越过根）。"""
-    root = os.path.abspath(DOWNLOADS_DIR)
+    root = os.path.abspath(_dl_dir())
     cur = os.path.abspath(os.path.dirname(path))
     while cur.startswith(root) and cur != root:
         try:

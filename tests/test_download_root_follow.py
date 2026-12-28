@@ -1,0 +1,61 @@
+# -*- coding: utf-8 -*-
+"""§10.5 保存即生效：界面选的盘根要带动下载落盘根（TG/BT/m3u8 共用）。"""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from services import multidisk, volumes
+
+
+class ActiveDownloadsDirTest(unittest.TestCase):
+    def setUp(self):
+        from core import state
+        self.state = state
+        self.orig_cfg = dict(state._UI_CONFIG)
+        self.orig_env = {k: os.environ.get(k) for k in ("TG_DATA_DIRS", "TG_DOWNLOAD_DIR")}
+        self.root = tempfile.mkdtemp(prefix="tgb-dlroot-")
+        os.environ.pop("TG_DATA_DIRS", None)
+
+    def tearDown(self):
+        self.state._UI_CONFIG.clear()
+        self.state._UI_CONFIG.update(self.orig_cfg)
+        for k, v in self.orig_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_ui_selection_redirects_downloads(self):
+        self.state._UI_CONFIG["data_dirs"] = [{"volume": "", "path": self.root}]
+        with mock.patch.object(volumes, "display_probe", return_value={"volumes": []}):
+            got = multidisk.active_downloads_dir()
+        self.assertEqual(os.path.normpath(got),
+                         os.path.normpath(os.path.join(self.root, "downloads", "tg")))
+
+    def test_no_selection_keeps_default(self):
+        self.state._UI_CONFIG["data_dirs"] = []
+        os.environ["TG_DOWNLOAD_DIR"] = "/data/downloads/tg"
+        self.assertEqual(multidisk.active_downloads_dir(), "/data/downloads/tg")
+
+    def test_bt_and_m3u8_helpers_follow_selection(self):
+        from services import bt_service, m3u8_service
+        self.state._UI_CONFIG["data_dirs"] = [{"volume": "", "path": self.root}]
+        with mock.patch.object(volumes, "display_probe", return_value={"volumes": []}):
+            bt = bt_service._dl_dir()
+            m3 = m3u8_service._dl_dir()
+        want = os.path.normpath(os.path.join(self.root, "downloads", "tg"))
+        self.assertEqual(os.path.normpath(bt), want)
+        self.assertEqual(os.path.normpath(m3), want)
+
+    def test_task_scan_covers_old_and_new_dirs(self):
+        from services import task_service
+        self.state._UI_CONFIG["data_dirs"] = [{"volume": "", "path": self.root}]
+        with mock.patch.object(volumes, "display_probe", return_value={"volumes": []}):
+            dirs = [os.path.normpath(d) for d in task_service._download_dirs()]
+        self.assertIn(os.path.normpath(os.path.join(self.root, "downloads", "tg")), dirs)
+        self.assertGreaterEqual(len(dirs), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

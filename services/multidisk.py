@@ -394,6 +394,29 @@ def pick_download_base(default_root: str, need_bytes: int = 0,
         return default_root
 
 
+def active_downloads_dir() -> str:
+    """当前生效的下载落盘根（<数据根>/downloads/tg），每次调用现算 —— 界面选盘保存即生效。
+
+    · 界面选了盘根（data_dirs）或配了 TG_DATA_DIRS → 按多盘选盘落到 <盘根>/downloads/tg；
+    · 都没配 → 原样返回 TG_DOWNLOAD_DIR / paths.downloads()（单盘现状）。
+    注意：程序自身状态（state/secrets/索引）仍在 APP_ROOT_DIR（/data），不跟着搬。
+    """
+    try:
+        from core import paths as _paths
+        default = os.environ.get("TG_DOWNLOAD_DIR") or _paths.downloads()
+    except Exception:  # noqa: BLE001
+        default = os.environ.get("TG_DOWNLOAD_DIR", "")
+    if not disk_configured():
+        return default
+    try:
+        got = pick_download_base(default, 0)
+        if got:
+            return got
+    except Exception:  # noqa: BLE001
+        pass
+    return default
+
+
 def download_base_for(default_root: str, need_bytes: int = 0,
                       preferred: Optional[str] = None) -> str:
     """兜底版：选不到盘时原样返回 default_root（兼容旧调用方）。"""

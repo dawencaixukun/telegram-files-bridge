@@ -128,6 +128,21 @@ _MIME_BY_EXT = {
 }
 
 
+def _download_dirs() -> List[str]:
+    """下载落盘根：当前生效根（界面选盘保存即生效）+ 老默认根。
+    换目录后旧目录里的存量文件仍要在「本地文件」里可见（spec §10.5）。"""
+    dirs: List[str] = []
+    try:
+        from services import multidisk
+        cur = multidisk.active_downloads_dir()
+    except Exception:  # noqa: BLE001
+        cur = ""
+    for d in (cur, _DOWNLOADS_DIR):
+        if d and os.path.abspath(d) not in [os.path.abspath(x) for x in dirs]:
+            dirs.append(d)
+    return dirs
+
+
 def _downloads_scan_invalidate() -> None:
     """删除/新增落地文件后立刻让下一次渲染重扫，不等 TTL。"""
     _DOWNLOADS_SCAN["ts"] = 0.0
@@ -145,7 +160,8 @@ def _m3u8_busy_paths() -> set:
         if str(t.get("state") or "") in ("queued", "running"):
             p = str(t.get("output_path") or t.get("filename") or "")
             if p:
-                busy.add(os.path.abspath(p if os.path.isabs(p) else os.path.join(_DOWNLOADS_DIR, p)))
+                _cur = (_download_dirs() or [_DOWNLOADS_DIR])[0]
+                busy.add(os.path.abspath(p if os.path.isabs(p) else os.path.join(_cur, p)))
     return busy
 
 
@@ -155,28 +171,29 @@ def _downloads_dir_scan() -> List[Dict[str, Any]]:
     if _DOWNLOADS_SCAN["ts"] and now - _DOWNLOADS_SCAN["ts"] < _DOWNLOADS_SCAN_TTL:
         return _DOWNLOADS_SCAN["items"]
     items: List[Dict[str, Any]] = []
-    try:
-        with os.scandir(_DOWNLOADS_DIR) as it:
-            for ent in it:
-                name = ent.name
-                if name.startswith("."):
-                    continue
-                try:
-                    if not ent.is_file(follow_symlinks=False):
+    for _dl in _download_dirs():
+        try:
+            with os.scandir(_dl) as it:
+                for ent in it:
+                    name = ent.name
+                    if name.startswith("."):
                         continue
-                    st = ent.stat()
-                except OSError:
-                    continue
-                items.append({
-                    "uid": _DOWNLOADS_UID_PREFIX + hashlib.sha1(name.encode("utf-8")).hexdigest()[:16],
-                    "name": name,
-                    "path": os.path.abspath(ent.path),
-                    "size_bytes": int(getattr(st, "st_size", 0) or 0),
-                    "mtime": float(getattr(st, "st_mtime", 0) or 0),
-                })
-    except OSError as e:  # noqa: BLE001
-        log.debug("扫描下载目录失败: %s", e)
-        items = []
+                    try:
+                        if not ent.is_file(follow_symlinks=False):
+                            continue
+                        st = ent.stat()
+                    except OSError:
+                        continue
+                    items.append({
+                        "uid": _DOWNLOADS_UID_PREFIX + hashlib.sha1(
+                            (os.path.abspath(ent.path)).encode("utf-8")).hexdigest()[:16],
+                        "name": name,
+                        "path": os.path.abspath(ent.path),
+                        "size_bytes": int(getattr(st, "st_size", 0) or 0),
+                        "mtime": float(getattr(st, "st_mtime", 0) or 0),
+                    })
+        except OSError as e:  # noqa: BLE001
+            log.debug("扫描下载目录失败 %s: %s", _dl, e)
     items.sort(key=lambda x: x["mtime"], reverse=True)
     _DOWNLOADS_SCAN["ts"] = now
     _DOWNLOADS_SCAN["items"] = items

@@ -80,6 +80,9 @@ services:
       - RQBIT_HTTP_BASIC_AUTH_USERPASS_FILE=/run/secrets/rqbit_auth
     volumes:
       - ${TGB_DATA_HOST:-./tgb-data}:/data
+      # 物理盘（与 tgb 服务同一行）：界面里选了盘上别的目录时，BT 落盘目录要能看见它，
+      # 否则 rqbit 写不到所选目录（spec §10.5）。群晖写 /volume1:/volume1。
+      - /vol1:/vol1
       # 改这里：把 vps1 上 app-data/secrets/.rqbit_auth 的内容拷成宿主文件
       # （一行 user:pass），群晖/飞牛都放数据目录里即可
       - ${TGB_DATA_HOST:-./tgb-data}/secrets/.rqbit_auth:/run/secrets/rqbit_auth:ro

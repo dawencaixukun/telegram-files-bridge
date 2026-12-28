@@ -34,6 +34,18 @@ log = logging.getLogger("m3u8_service")
 # 常量与路径配置
 # ---------------------------------------------------------------------
 DOWNLOADS_DIR = paths.downloads()
+
+
+def _dl_dir() -> str:
+    """当前下载落盘根：界面选盘（spec §10.5）保存即生效，每次现算。"""
+    try:
+        from services import multidisk
+        got = multidisk.active_downloads_dir()
+        if got:
+            return got
+    except Exception:  # noqa: BLE001
+        pass
+    return DOWNLOADS_DIR
 _M3U8_TASKS_FILE = paths.state(".m3u8_tasks.json")
 
 _M3U8_MAX_CONCURRENT_DOWNLOADS = 3
@@ -580,8 +592,9 @@ async def _download_worker(task_id: str) -> None:
         headers = task.get("headers") or {}
         req_headers = _build_upstream_headers(headers)
 
-        os.makedirs(DOWNLOADS_DIR, exist_ok=True)
-        tmp_dir = os.path.join(DOWNLOADS_DIR, f".m3u8_tmp_{task_id}")
+        dl_dir = _dl_dir()
+        os.makedirs(dl_dir, exist_ok=True)
+        tmp_dir = os.path.join(dl_dir, f".m3u8_tmp_{task_id}")
         os.makedirs(tmp_dir, exist_ok=True)
 
         final_out_path = ""
@@ -784,7 +797,7 @@ async def _download_worker(task_id: str) -> None:
             # 大文件 ffmpeg 拼接耗时明显（几十秒到数分钟），而此时分片计数已满、
             # 进度 100%，前端看起来像卡死。单列 phase=merging 让页面能显示「合并中」。
             out_filename = task.get("filename") or _clean_m3u8_filename(task.get("title", ""), url)
-            final_out_path = _resolve_unique_filepath(DOWNLOADS_DIR, out_filename)
+            final_out_path = _resolve_unique_filepath(_dl_dir(), out_filename)
             task["filename"] = os.path.basename(final_out_path)
 
             task["phase"] = "merging"
@@ -1173,7 +1186,7 @@ def _task_dir_of(task: Dict[str, Any]) -> Optional[str]:
     task_id = str(task.get("id") or "")
     if not task_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", task_id):
         return None
-    return os.path.join(DOWNLOADS_DIR, f".m3u8_tmp_{task_id}")
+    return os.path.join(_dl_dir(), f".m3u8_tmp_{task_id}")
 
 
 def _safe_remove_task_dir(task: Dict[str, Any]) -> int:
@@ -1182,7 +1195,7 @@ def _safe_remove_task_dir(task: Dict[str, Any]) -> int:
     if not target:
         return 0
     try:
-        real_base = os.path.realpath(DOWNLOADS_DIR)
+        real_base = os.path.realpath(_dl_dir())
         real_target = os.path.realpath(target)
     except OSError:
         return 0
@@ -1228,14 +1241,15 @@ def sweep_m3u8_tmp_dirs(keep_secs: float = _M3U8_TMP_KEEP_SECS) -> Dict[str, Any
     以及保留期内 failed/cancelled 任务（重试可续传）。其余一律删掉——
     包括状态已是 done 但目录还在的（进程崩溃后重启的典型残留）。
     """
-    if not os.path.isdir(DOWNLOADS_DIR):
+    dl_dir = _dl_dir()
+    if not os.path.isdir(dl_dir):
         return {"ok": True, "removed": [], "freed": 0, "kept": 0}
     now = time.time()
     removed: List[str] = []
     freed = 0
     kept = 0
     try:
-        entries = list(os.scandir(DOWNLOADS_DIR))
+        entries = list(os.scandir(dl_dir))
     except OSError as e:  # noqa: BLE001
         return {"ok": False, "message": f"读取下载目录失败: {e}",
                 "removed": [], "freed": 0, "kept": 0}
