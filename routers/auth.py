@@ -126,6 +126,49 @@ async def init_volumes():
     return JSONResponse({"ok": True, **data}, headers={"Cache-Control": "no-store"})
 
 
+@router.get("/init/dirs")
+async def init_dirs(mount: str = "", path: str = ""):
+    """初始化页数据文件夹选择器：列出某卷内当前文件夹下的子文件夹（只读，卷内 realpath 限制）。
+
+    仅在 /init 开放期间（尚未初始化）可匿名访问；初始化完成后返回 403。
+    path 省略时用该卷默认目录（<卷>/docker/tgb）；目录不存在则回退到最近的已存在上级，exists=False。
+    """
+    if not await _init_gate_open():
+        return JSONResponse({"ok": False, "message": "初始化已完成，目录浏览接口已关闭"}, status_code=403)
+    try:
+        from services.volumes import browse_dir
+        data = browse_dir(mount, path)
+    except Exception as e:  # noqa: BLE001
+        log.warning("浏览存储卷目录失败: %s", e)
+        return JSONResponse({"ok": False, "message": "读取文件夹失败，请重试"}, status_code=200,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(data, status_code=200 if data.get("ok") else 400,
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.post("/init/dirs/mkdir")
+async def init_dirs_mkdir(request: Request):
+    """初始化页数据文件夹选择器：在某卷当前文件夹下新建子文件夹（只允许卷内真实路径）。"""
+    if not await _init_gate_open():
+        return JSONResponse({"ok": False, "message": "初始化已完成，目录浏览接口已关闭"}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "请求格式不对"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求格式不对"}, status_code=400)
+    try:
+        from services.volumes import create_subdir
+        data = create_subdir(str(body.get("mount") or ""), str(body.get("parent") or ""),
+                             str(body.get("name") or ""))
+    except Exception as e:  # noqa: BLE001
+        log.warning("新建文件夹失败: %s", e)
+        return JSONResponse({"ok": False, "message": "新建文件夹失败，请重试"}, status_code=200,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(data, status_code=200 if data.get("ok") else 400,
+                        headers={"Cache-Control": "no-store"})
+
+
 @router.post("/init", response_class=HTMLResponse)
 async def init_submit(request: Request):
     """首启初始化：把一次性码/账号透传给后端 bootstrap。"""
@@ -146,8 +189,8 @@ async def init_submit(request: Request):
     password2 = str(form.get("password2", ""))
     if password != password2:
         return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": "两次输入的密码不一致"})
-    if len(password) < 12 or len(password) > 256:
-        return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": "密码长度必须在 12 到 256 位之间"})
+    if len(password) < 6 or len(password) > 256:
+        return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": "密码长度必须在 6 到 256 位之间"})
     if not otp:
         return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": "请输入初始化一次性码"})
     # 后端用户名规则：[a-z0-9][a-z0-9._-]{2,63}
@@ -164,8 +207,16 @@ async def init_submit(request: Request):
             BACKEND.invalidate_bootstrap_status()
         except Exception:  # noqa: BLE001
             pass
+        dir_to_store = nas_dir if dep_mode == "nas" else ""
+        if dep_mode == "nas":
+            # 空值兜底默认目录（<卷>/docker/tgb）；卷内目录规范成展示路径并在缺失时建出来
+            try:
+                from services.volumes import prepare_data_dir
+                dir_to_store = prepare_data_dir(nas_dir)
+            except Exception as e:  # noqa: BLE001
+                log.warning("整理数据目录失败（按原值保存）: %s", e)
         try:
-            set_deployment_mode(dep_mode, nas_dir if dep_mode == "nas" else "")
+            set_deployment_mode(dep_mode, dir_to_store)
         except Exception as e:  # noqa: BLE001
             log.warning("写入部署形态失败（按默认 VPS 继续）: %s", e)
         _clear_login_failures(ip)
@@ -254,8 +305,8 @@ async def auth_password(request: Request):
     new_password = str((body or {}).get("newPassword", "") or (body or {}).get("new", ""))
     if not old_password or not new_password:
         return {"ok": False, "message": "请填写旧密码与新密码"}
-    if len(new_password) < 12 or len(new_password) > 256:
-        return {"ok": False, "message": "新密码长度必须在 12 到 256 位之间"}
+    if len(new_password) < 6 or len(new_password) > 256:
+        return {"ok": False, "message": "新密码长度必须在 6 到 256 位之间"}
     try:
         await BACKEND.auth_password(old_password, new_password)
         # 凭据先更新，再清失效会话，再自愈重登（顺序不可颠倒）

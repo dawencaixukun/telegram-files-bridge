@@ -84,7 +84,7 @@
         {% set _near_pct = _ist.nearFullPct or 0.85 %}
         <div class="field" id="nasDirField" style="display:none;"
              data-default-mount="{{ _def_mount }}" data-default-dir="{{ _def_dir }}" data-near-pct="{{ _near_pct }}">
-          <label for="nas_data_dir">本地数据目录 <span class="hint">(选一块盘存数据，自动落到该卷的 /docker/tgb)</span></label>
+          <label>本地数据目录 <span class="hint">(先选存储卷，再选或新建存放数据的文件夹)</span></label>
           <div class="vol-picker" id="volPicker">
             <button type="button" class="vol-trigger" id="volTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="volMenu">
               {% if _vols %}
@@ -129,15 +129,29 @@
               {% endfor %}
             </div>
           </div>
+          <input type="hidden" id="nas_data_dir" name="nas_data_dir" value="{{ _def_dir }}">
+          <div class="dir-browser" id="dirBrowser" data-mount="{{ _def_mount }}" data-path="{{ _def_dir }}" aria-label="选择数据文件夹">
+            <div class="dir-nav">
+              <button type="button" class="dir-up" id="dirUp" title="返回上一级文件夹" aria-label="返回上一级文件夹" disabled>↑</button>
+              <div class="dir-crumbs" id="dirCrumbs" aria-label="当前文件夹路径"></div>
+            </div>
+            <div class="dir-list" id="dirList" role="listbox" aria-label="子文件夹">
+              {% if _vols %}<div class="dir-empty">正在读取文件夹…</div>{% else %}<div class="dir-empty">未探测到可用卷，无法选择文件夹</div>{% endif %}
+            </div>
+            <div class="dir-new">
+              <button type="button" class="dir-new-toggle" id="dirNewToggle" aria-expanded="false" aria-controls="dirNewForm">＋ 新建文件夹</button>
+              <div class="dir-new-form" id="dirNewForm" hidden>
+                <input class="input" id="dirNewName" placeholder="新文件夹名，例如 tgb" maxlength="100" autocomplete="off" spellcheck="false" aria-label="新文件夹名">
+                <button type="button" class="btn sm primary" id="dirNewCreate">创建</button>
+              </div>
+              <div class="dir-new-err" id="dirNewErr" hidden role="alert"></div>
+            </div>
+          </div>
           <div class="vol-current">
             <span class="vol-current-label">当前生效路径</span>
             <code class="vol-current-path" id="nasDirPath">{{ _def_dir }}</code>
           </div>
-          <button type="button" class="vol-manual-toggle" id="nasDirManualToggle" aria-expanded="false" aria-controls="nasDirManualBox">手动填写路径</button>
-          <div class="vol-manual-box" id="nasDirManualBox" hidden>
-            <input class="input" id="nas_data_dir" name="nas_data_dir" placeholder="/vol1/docker/tgb" value="{{ _def_dir }}" spellcheck="false" autocomplete="off">
-            <div class="vol-hint" id="nasDirHint">数据会保存在这个目录；选卷后自动填成 &lt;卷&gt;/docker/tgb，也可以直接改成你自己的路径。</div>
-          </div>
+          <div class="vol-hint" id="nasDirHint">数据会存到当前打开的文件夹（点文件夹进入，↑ 返回上一级）；默认 &lt;卷&gt;/docker/tgb，可换成任意文件夹或新建。</div>
         </div>
         <div class="field">
           <label for="otp">服务器一次性码 <span class="hint">(系统已生成，无需手敲)</span></label>
@@ -158,7 +172,7 @@
         {% if variant == 'init' %}
         <div class="field">
           <label for="password">密码</label>
-          <input class="input" id="password" name="password" type="password" autocomplete="new-password" placeholder="至少 12 位">
+          <input class="input" id="password" name="password" type="password" autocomplete="new-password" placeholder="至少 6 位">
         </div>
         <div class="field">
           <label for="password2">确认密码</label>
@@ -232,7 +246,7 @@
       });
     })();
 
-    /* 初始化页 · 存储卷选择：选卷 → 回填 <卷>/docker/tgb；手填路径仍可用 */
+    /* 初始化页 · 存储位置：选卷 → 卷内目录浏览器选/新建文件夹（owner 17:01：不再写死 docker/tgb，也不手填路径） */
     (function () {
       var field = document.getElementById('nasDirField');
       if (!field) return;
@@ -241,31 +255,28 @@
       var menu = document.getElementById('volMenu');
       var tName = document.getElementById('volTriggerName');
       var tSub = document.getElementById('volTriggerSub');
-      var hint = document.getElementById('nasDirHint');
       var pathEl = document.getElementById('nasDirPath');
-      var manualBox = document.getElementById('nasDirManualBox');
-      var manualToggle = document.getElementById('nasDirManualToggle');
+      var hint = document.getElementById('nasDirHint');
+      var crumbs = document.getElementById('dirCrumbs');
+      var list = document.getElementById('dirList');
+      var upBtn = document.getElementById('dirUp');
+      var newToggle = document.getElementById('dirNewToggle');
+      var newForm = document.getElementById('dirNewForm');
+      var newName = document.getElementById('dirNewName');
+      var newCreate = document.getElementById('dirNewCreate');
+      var newErr = document.getElementById('dirNewErr');
       if (!input || !trigger || !menu) return;
-      var HINT_DEFAULT = '数据会保存在这个目录；选卷后自动填成 <卷>/docker/tgb，也可以直接改成你自己的路径。';
 
-      function setPath(v) {
-        input.value = v || '';
-        if (pathEl) pathEl.textContent = input.value || '（未填写）';
-      }
-      function paintPath() {
-        if (pathEl) pathEl.textContent = (input.value || '').trim() || '（未填写）';
-      }
-      if (manualToggle && manualBox) {
-        manualToggle.addEventListener('click', function (e) {
-          e.preventDefault();
-          var open = manualBox.hidden;
-          manualBox.hidden = !open;
-          manualToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-          manualToggle.textContent = open ? '收起手动填写' : '手动填写路径';
-          if (open) input.focus();
+      var FOLDER_SVG = '<svg class="dir-item-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+      var HINT_DEFAULT = '数据会存到当前打开的文件夹（点文件夹进入，↑ 返回上一级）；默认 <卷>/docker/tgb，可换成任意文件夹或新建。';
+      var state = { mount: '', label: '', path: '', displayPath: '', parent: '', isRoot: true, exists: true, requestedDisplayPath: '', volumeLabel: '' };
+      var reqSeq = 0;
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
         });
       }
-
       function fmtBytes(n) {
         n = Number(n) || 0;
         var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'], i = 0;
@@ -273,43 +284,20 @@
         return i === 0 ? Math.round(n) + ' B' : n.toFixed(1) + ' ' + units[i];
       }
       function fmtPct(p) { return Math.round((Number(p) || 0) * 100) + '%'; }
-      function esc(s) {
-        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-        });
-      }
       function opts() { return Array.prototype.slice.call(menu.querySelectorAll('.vol-opt')); }
       function mountOf(o) { return o.getAttribute('data-mount') || ''; }
       function labelOf(o) { return o.getAttribute('data-label') || mountOf(o); }
-      function pathMatches(val, cand) {
-        cand = String(cand || '').replace(/\/+$/, '');
-        if (!cand) return false;
-        if (cand === '/') return val.charAt(0) === '/';
-        return val === cand || val.indexOf(cand + '/') === 0;
-      }
-      function matchOpt(val) {
-        var best = null, bestLen = -1;
-        opts().forEach(function (o) {
-          [mountOf(o), labelOf(o), o.getAttribute('data-dir') || ''].forEach(function (c) {
-            if (pathMatches(val, c) && c.length > bestLen) { best = o; bestLen = c.length; }
-          });
-        });
-        return best;
+      function optByMount(m) {
+        var found = null;
+        opts().forEach(function (o) { if (!found && mountOf(o) === m) found = o; });
+        return found;
       }
 
-      function updateHint() {
-        if (!hint) return;
-        var val = (input.value || '').trim();
-        var best = matchOpt(val);
-        if (best) {
-          hint.textContent = '将保存到 ' + labelOf(best) + '：可用 '  + (best.getAttribute('data-free') || '') +
-            ' / 共 ' + (best.getAttribute('data-total') || '') + '，可改成该卷下的其他路径。';
-        } else if (val) {
-          hint.textContent = '使用手动填写的路径：' + val + '（不在上面的卷下，请确认容器里这个目录已挂载且可写）。';
-        } else {
-          hint.textContent = HINT_DEFAULT;
-        }
+      function setTarget(display) {
+        input.value = display || '';
+        if (pathEl) pathEl.textContent = display || '（未选择）';
       }
+      function setHint(text) { if (hint) hint.textContent = text || HINT_DEFAULT; }
 
       function showSelected(opt) {
         opts().forEach(function (o) {
@@ -322,39 +310,188 @@
         if (tSub) tSub.textContent = '可用 ' + (opt.getAttribute('data-free') || '') + ' / 共 ' +
           (opt.getAttribute('data-total') || '') + ' · 已用 ' + (opt.getAttribute('data-pct') || '');
       }
-
-      function syncFromInput() {
-        if (!opts().length) { updateHint(); return; }
-        var val = (input.value || '').trim();
-        var m = matchOpt(val);
-        if (m) { showSelected(m); updateHint(); return; }
-        showSelected(null);
-        if (tName) tName.textContent = '自定义路径';
-        if (tSub) tSub.textContent = val ? ('直接使用 ' + val) : '请在下方填写路径';
-        updateHint();
-      }
-
       function openMenu(open) {
         menu.hidden = !open;
         trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
-      trigger.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        openMenu(menu.hidden);
-      });
+      trigger.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); openMenu(menu.hidden); });
       document.addEventListener('click', function (e) { if (!field.contains(e.target)) openMenu(false); });
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape') openMenu(false); });
+
+      function renderCrumbs() {
+        if (!crumbs) return;
+        crumbs.innerHTML = '';
+        var rootLabel = state.volumeLabel || state.label || state.mount;
+        var mountNorm = String(state.mount || '').replace(/\/+$/, '');
+        var rootCrumb = document.createElement('button');
+        rootCrumb.type = 'button';
+        rootCrumb.className = 'dir-crumb' + (state.isRoot ? ' current' : '');
+        rootCrumb.textContent = rootLabel;
+        rootCrumb.title = rootLabel;
+        rootCrumb.addEventListener('click', function () { gotoDir(state.mount); });
+        crumbs.appendChild(rootCrumb);
+        var cur = String(state.path || '');
+        var rest = '';
+        if (cur !== state.mount) {
+          if (mountNorm === '') rest = cur;
+          else if (cur.indexOf(mountNorm + '/') === 0) rest = cur.slice(mountNorm.length + 1);
+        }
+        if (rest) {
+          var acc = mountNorm;
+          rest.split('/').filter(Boolean).forEach(function (seg) {
+            acc += '/' + seg;
+            var sep = document.createElement('span');
+            sep.className = 'dir-crumb-sep'; sep.textContent = '/';
+            crumbs.appendChild(sep);
+            var b = document.createElement('button');
+            b.type = 'button';
+            var p = acc;
+            b.className = 'dir-crumb' + (acc === cur ? ' current' : '');
+            b.textContent = seg;
+            b.addEventListener('click', function () { gotoDir(p); });
+            crumbs.appendChild(b);
+          });
+        }
+      }
+
+      function renderList(data) {
+        if (!list) return;
+        list.innerHTML = '';
+        var dirs = data.dirs || [];
+        if (!dirs.length) {
+          var emp = document.createElement('div');
+          emp.className = 'dir-empty';
+          emp.textContent = '这个文件夹里没有子文件夹（可以直接用当前文件夹，或新建一个）';
+          list.appendChild(emp);
+          return;
+        }
+        dirs.forEach(function (d) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dir-item';
+          b.setAttribute('role', 'option');
+          b.setAttribute('data-path', d.path || '');
+          b.innerHTML = FOLDER_SVG + '<span class="dir-item-name">' + esc(d.name) + '</span><span class="dir-item-go" aria-hidden="true">进入 ›</span>';
+          b.addEventListener('click', function () { gotoDir(d.path); });
+          list.appendChild(b);
+        });
+        if (data.truncated) {
+          var tip = document.createElement('div');
+          tip.className = 'dir-empty';
+          tip.textContent = '子文件夹太多，只显示前 ' + dirs.length + ' 个（可先在文件管理里新建好文件夹，或直接用它做上一级）';
+          list.appendChild(tip);
+        }
+      }
+
+      function applyData(data) {
+        state.mount = data.mount || state.mount;
+        state.volumeLabel = data.volumeLabel || '';
+        state.path = data.path || '';
+        state.displayPath = data.displayPath || '';
+        state.parent = data.parent || '';
+        state.isRoot = !!data.isRoot;
+        state.exists = data.exists !== false;
+        state.requestedDisplayPath = data.requestedDisplayPath || '';
+        renderCrumbs();
+        renderList(data);
+        if (upBtn) upBtn.disabled = !state.parent;
+        if (state.exists) {
+          setTarget(state.displayPath);
+          setHint('当前文件夹：' + state.displayPath + '。点文件夹进入下一级，点 ↑ 返回上一级，或新建文件夹。');
+        } else {
+          setTarget(state.requestedDisplayPath || state.displayPath);
+          setHint('默认目录 ' + (state.requestedDisplayPath || '') + ' 还不存在，提交时会自动创建；也可以在下面另选一个文件夹或新建。');
+        }
+        showSelected(optByMount(state.mount));
+      }
+
+      function gotoDir(path) {
+        var mount = state.mount;
+        if (!mount) return;
+        var seq = ++reqSeq;
+        if (list) list.innerHTML = '<div class="dir-empty">正在读取文件夹…</div>';
+        fetch('/init/dirs?mount=' + encodeURIComponent(mount) + '&path=' + encodeURIComponent(path || ''), {
+          headers: { 'Accept': 'application/json' }, cache: 'no-store'
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (seq !== reqSeq) return;
+          if (!d || !d.ok) {
+            if (list) list.innerHTML = '<div class="dir-empty">' + esc((d && d.message) || '读取文件夹失败') + '</div>';
+            setHint((d && d.message) || '读取文件夹失败，请重试');
+            return;
+          }
+          applyData(d);
+        }).catch(function () {
+          if (seq !== reqSeq) return;
+          if (list) list.innerHTML = '<div class="dir-empty">读取文件夹失败，请检查网络后重试</div>';
+        });
+      }
+
+      function chooseVolume(opt) {
+        if (!opt || opt.disabled) return;
+        state.mount = mountOf(opt);
+        state.label = labelOf(opt);
+        showSelected(opt);
+        closeNewForm();
+        gotoDir(opt.getAttribute('data-dir') || '');
+      }
+
       menu.addEventListener('click', function (e) {
         var opt = e.target && e.target.closest ? e.target.closest('.vol-opt') : null;
         if (!opt || opt.disabled) return;
-        showSelected(opt);
-        setPath(opt.getAttribute('data-dir') || '');
-        updateHint();
+        chooseVolume(opt);
         openMenu(false);
       });
-      input.addEventListener('input', function () { paintPath(); syncFromInput(); });
-      input.addEventListener('change', function () { paintPath(); syncFromInput(); });
+      if (upBtn) upBtn.addEventListener('click', function () { if (state.parent) gotoDir(state.parent); });
+
+      function closeNewForm() {
+        if (!newForm) return;
+        newForm.hidden = true;
+        if (newToggle) { newToggle.setAttribute('aria-expanded', 'false'); newToggle.hidden = false; }
+        if (newErr) { newErr.hidden = true; newErr.textContent = ''; }
+      }
+      function openNewForm() {
+        if (!newForm) return;
+        newForm.hidden = false;
+        if (newToggle) { newToggle.setAttribute('aria-expanded', 'true'); newToggle.hidden = true; }
+        if (newErr) { newErr.hidden = true; newErr.textContent = ''; }
+        if (newName) { newName.value = ''; newName.focus(); }
+      }
+      function newError(msg) {
+        if (!newErr) return;
+        newErr.textContent = msg || '';
+        newErr.hidden = !msg;
+      }
+      function submitNewDir() {
+        if (!newName || !state.mount) return;
+        var name = (newName.value || '').trim();
+        if (!name) { newError('请输入文件夹名'); newName.focus(); return; }
+        var mount = state.mount;
+        var parent = state.path || '';
+        if (newCreate) newCreate.disabled = true;
+        newError('');
+        fetch('/init/dirs/mkdir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ mount: mount, parent: parent, name: name })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (newCreate) newCreate.disabled = false;
+          if (!d || !d.ok) { newError((d && d.message) || '新建文件夹失败'); return; }
+          closeNewForm();
+          if (newName) newName.value = '';
+          gotoDir(d.path || parent);
+        }).catch(function () {
+          if (newCreate) newCreate.disabled = false;
+          newError('新建文件夹失败，请检查网络后重试');
+        });
+      }
+      if (newToggle) newToggle.addEventListener('click', openNewForm);
+      if (newCreate) newCreate.addEventListener('click', submitNewDir);
+      if (newName) {
+        newName.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); submitNewDir(); }
+          if (e.key === 'Escape') { e.preventDefault(); closeNewForm(); }
+        });
+      }
 
       function renderMenu(vols) {
         var html = '';
@@ -383,17 +520,36 @@
             '</span></button>';
         });
         menu.innerHTML = html;
-        syncFromInput();
       }
 
-      paintPath();
-      syncFromInput();
+      /* 首屏服务端已渲染卷列表与默认目录：直接浏览默认卷的默认文件夹（<卷>/docker/tgb，不存在则停在最近可读的上级） */
+      var initialMount = field.getAttribute('data-default-mount') || '';
+      var initialDir = field.getAttribute('data-path') || '';
+      if (initialMount) {
+        state.mount = initialMount;
+        var initOpt = optByMount(initialMount);
+        if (initOpt) { state.label = labelOf(initOpt); showSelected(initOpt); }
+        gotoDir(initialDir);
+      } else if (list) {
+        list.innerHTML = '<div class="dir-empty">未探测到可用卷，无法选择文件夹</div>';
+      }
+
       /* 打开页面时用后端探测接口刷新一次容量（服务端首屏已渲染一份，接口失败不影响使用） */
       if (window.fetch) {
         fetch('/init/volumes', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            if (d && d.ok && d.volumes && d.volumes.length) renderMenu(d.volumes);
+            if (!d || !d.ok || !d.volumes || !d.volumes.length) return;
+            renderMenu(d.volumes);
+            if (state.mount) {
+              var cur = optByMount(state.mount);
+              if (cur) showSelected(cur);
+            } else {
+              var m = d.defaultMount || d.volumes[0].mount;
+              state.mount = m;
+              var o = optByMount(m);
+              if (o) { state.label = labelOf(o); showSelected(o); gotoDir(o.getAttribute('data-dir') || d.defaultDir || ''); }
+            }
           })
           .catch(function () {});
       }
