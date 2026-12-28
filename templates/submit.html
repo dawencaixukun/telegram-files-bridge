@@ -240,6 +240,34 @@
         <span class="sl-rows muted tnum" x-show="rows.length" x-cloak><span x-text="rows.length"></span> 条链接</span>
       </div>
 
+      {% set _msS = nas_storage() if (nas_storage is defined and nas_storage()) else none %}
+      {% if _msS and _msS.configured and (_msS.disks|selectattr('exists')|list|length) > 1 %}
+      <!-- 下载目标盘（spec-storage-mode §7.4.3）：默认自动=剩余最多；选择会记住，下次打开仍预选 -->
+      <div class="sl-disk-pick" style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px;flex-wrap:wrap;">
+        <label for="submitDiskPick">下载目标盘：</label>
+        <select id="submitDiskPick" class="input sm" style="max-width:240px;">
+          <option value="" {% if not last_disk_choice() %}selected{% endif %}>自动（剩余最多的盘）</option>
+          {% for d in _msS.disks if d.exists and d.state != 'missing' %}
+          <option value="{{ d.path }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }}（剩 {{ (d.free / 1073741824)|round(1) }} GB{{ ' · 已满' if d.state == 'full' else '' }}）</option>
+          {% endfor %}
+        </select>
+        <span class="hint" id="submitDiskHint"></span>
+      </div>
+      <script>
+      (function(){
+        var sel = document.getElementById('submitDiskPick');
+        if (!sel || !window.fetch) return;
+        sel.addEventListener('change', function(){
+          fetch('/api/storage/disk-choice', {method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({path: sel.value})}).then(function(r){return r.json();}).then(function(d){
+              var h = document.getElementById('submitDiskHint');
+              if (h) h.textContent = d && d.ok ? (sel.value ? '已记住：新文件优先落该盘（满了会自动换盘）' : '已切回自动（剩余最多）') : ((d&&d.message)||'保存失败');
+          }).catch(function(){});
+        });
+      })();
+      </script>
+      {% endif %}
+
       <div class="sl-editor">
         <pre class="sl-gutter tnum" x-ref="gutter" aria-hidden="true" x-text="gutter">1</pre>
         <textarea class="textarea sl-input" id="submitLinks" name="links" x-ref="text" @input="parse()"
