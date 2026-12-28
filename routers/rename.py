@@ -63,7 +63,10 @@ async def rename_scan(request: Request):
 
 @router.get("/api/rename/items")
 async def rename_items():
-    return {"ok": True, "items": rs.load_items(), "queue": rs.queue_status()}
+    sk = rs.list_skipped()
+    return {"ok": True, "items": rs.load_items(), "queue": rs.queue_status(),
+            "skipped": sk["items"], "skipped_total": sk["total"],
+            "undo": rs.undo_info()}
 
 
 @router.post("/api/rename/start")
@@ -76,6 +79,24 @@ async def rename_confirm(request: Request):
     body = await request.json()
     return await rs.confirm_rename(str(body.get("id") or ""),
                                    str(body.get("newName") or ""))
+
+
+@router.post("/api/rename/apply")
+async def rename_apply(request: Request):
+    """结果页「执行重命名」：批量确认改名，后端记一次撤销快照。"""
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    body = body or {}
+    return await rs.apply_batch(body.get("items") or [])
+
+
+@router.post("/api/rename/undo")
+async def rename_undo():
+    """撤销最近一批重命名（只保留一次）。"""
+    return await rs.undo_last()
 
 
 @router.post("/api/rename/dirs")

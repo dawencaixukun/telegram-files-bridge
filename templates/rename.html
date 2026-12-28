@@ -82,6 +82,37 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 [data-theme="light"] .rn-err { color: #B91C1C; }
 .rn-confirm { white-space: nowrap; }
 
+/* ===== 待重命名结果页改造：视图切换 / 命中原因 / 冲突标红 / 底部固定条 ===== */
+.rn-view-seg { margin-left: 2px; }
+.rn-view-seg button { font-size: 12.5px; }
+.rn-view-seg button b { font-weight: 700; opacity: .75; margin-left: 2px; }
+.rn-nonew { font-size: 12px; color: var(--text-3); }
+.rn-table tbody tr.rn-row.conflict { background: rgba(248, 113, 113, 0.09); box-shadow: inset 3px 0 0 var(--err); }
+.rn-table tbody tr.rn-row.conflict:hover { background: rgba(248, 113, 113, 0.15); }
+.rn-row.conflict .rn-new-input.input { border-color: rgba(248, 113, 113, 0.65); background: rgba(248, 113, 113, 0.10); color: #FECACA; }
+[data-theme="light"] .rn-row.conflict .rn-new-input.input { color: #991B1B; background: #FEF2F2; }
+.rn-row.is-skip .diff-old, .rn-row.rn-row-skip .diff-old { background: transparent; border-color: transparent; color: var(--text-2); }
+.rn-row.is-skip td { opacity: .6; }
+.rn-row.rn-row-skip td { color: var(--text-3); }
+.rn-skip-reason { font-size: 11.5px; color: var(--text-3); line-height: 1.45; word-break: break-word; }
+.rn-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rn-ops .btn { white-space: nowrap; }
+.rn-summary { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--brand-wash); border: 1px solid var(--brand-line); font-size: 12.5px; font-weight: 600; color: #7DD3FC; line-height: 1.55; word-break: break-word; }
+[data-theme="light"] .rn-summary { color: #075985; }
+.rn-summary.is-err { background: var(--err-bg); border-color: rgba(248, 113, 113, 0.35); color: #FCA5A5; }
+[data-theme="light"] .rn-summary.is-err { color: #991B1B; }
+.rn-summary[hidden] { display: none; }
+.rn-sticky-bar { position: sticky; bottom: 0; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin: 14px -22px -12px; padding: 12px 22px; border-top: 1px solid var(--border-subtle); border-radius: 0 0 var(--radius-card) var(--radius-card); background: var(--surface-1); box-shadow: 0 -8px 20px rgba(0, 0, 0, 0.28); }
+.rn-sticky-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rn-sel-summary { font-size: 13px; font-weight: 700; color: var(--text-1); }
+.rn-sel-summary b { font-weight: 700; }
+.rn-sel-summary .rn-conf-n { color: #F87171; }
+.rn-sel-summary.has-conflict { color: #F87171; }
+.rn-sticky-hint { font-size: 12px; color: var(--text-3); }
+.rn-sticky-hint:empty { display: none; }
+.rn-sticky-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.rn-sticky-actions .btn[hidden] { display: none; }
+
 /* 目录选择弹窗 */
 .rn-dir-modal { max-width: 560px; }
 .rn-dir-path { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
@@ -95,6 +126,8 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
   .rn-config-foot { padding: 12px 16px; }
   .rn-head-side { margin-left: 0; width: 100%; justify-content: space-between; }
   .rn-list-card { padding: 16px 14px 10px; }
+  .rn-sticky-bar { margin: 12px -14px -10px; padding: 10px 14px; }
+  .rn-sticky-actions { margin-left: 0; width: 100%; justify-content: flex-end; }
 }
 </style>
 {% endblock %}
@@ -184,14 +217,18 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
   </div>
 </div>
 
-<!-- 变更预览对比：原文件名 → 可编辑的新文件名，逐条确认后才真正改名 -->
+<!-- 待重命名：扫描结果表（原名 → 新名 + 命中原因），勾选后批量执行，一次可撤销 -->
 <div class="card pad-lg rn-list-card">
   <div class="card-head u-jcsb rn-list-head">
     <div class="u-flex-c10 rn-list-title">
-      <h2 class="card-title"><svg class="icon"><use href="#ic-edit"/></svg>变更预览对比</h2>
+      <h2 class="card-title"><svg class="icon"><use href="#ic-edit"/></svg>待重命名</h2>
+      <div class="seg rn-view-seg" role="group" aria-label="查看范围">
+        <button type="button" id="rn-view-all" class="active" aria-pressed="true" onclick="rnSetView('all')">全部 <b class="tnum" id="rn-view-all-n">0</b></button>
+        <button type="button" id="rn-view-recog" aria-pressed="false" onclick="rnSetView('recognized')">仅看已识别 <b class="tnum" id="rn-view-recog-n">0</b></button>
+      </div>
       <div id="rn-counts"><span class="card-sub">清单加载中…</span></div>
     </div>
-    <button class="icon-btn xs" type="button" onclick="rnList()" title="刷新清单" aria-label="刷新清单">
+    <button class="icon-btn xs" type="button" onclick="rnList(true)" title="刷新清单" aria-label="刷新清单">
       <svg><use href="#ic-refresh"/></svg>
     </button>
   </div>
@@ -202,16 +239,27 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
           <th><input type="checkbox" class="check" id="rn-check-all" onchange="rnCheckAll(this.checked)" aria-label="全选当前行" disabled></th>
           <th>原文件名</th>
           <th></th>
-          <th style="width:33%;">新文件名（可编辑）</th>
-          <th style="width:170px;">来源 / 乱码类型</th>
-          <th style="width:118px;">状态</th>
-          <th style="width:104px;">操作</th>
+          <th style="width:30%;">新文件名（可编辑）</th>
+          <th style="width:150px;">命中原因</th>
+          <th style="width:132px;">状态 / 跳过原因</th>
+          <th style="width:132px;">操作</th>
         </tr>
       </thead>
       <tbody id="rn-list">
         <tr><td colspan="7"><div class="empty" style="padding:38px 12px;"><p>正在读取清单…</p></div></td></tr>
       </tbody>
     </table>
+  </div>
+  <div class="rn-summary" id="rn-summary" role="status" aria-live="polite" hidden></div>
+  <div class="rn-sticky-bar" id="rn-sticky-bar">
+    <div class="rn-sticky-info">
+      <span class="rn-sel-summary" id="rn-sel-summary">已选 <b class="tnum">0</b> 项 · <b class="tnum">0</b> 项冲突</span>
+      <span class="rn-sticky-hint" id="rn-sticky-hint"></span>
+    </div>
+    <div class="rn-sticky-actions">
+      <button class="btn sm ghost" type="button" id="rn-undo-btn" onclick="rnUndo()" hidden><svg class="icon"><use href="#ic-undo"/></svg><span id="rn-undo-label">撤销上一次</span></button>
+      <button class="btn sm primary" type="button" id="rn-apply-btn" onclick="rnApply()" disabled><svg class="icon"><use href="#ic-check"/></svg><span id="rn-apply-label">执行重命名</span></button>
+    </div>
   </div>
 </div>
 
@@ -233,11 +281,17 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 
 <script>
 /* ===== 批量重命名：全部走真实 /api/rename/* 接口 ===== */
-var rnDrafts = {};       // 用户手改但未确认的拟名（按 input id 暂存，轮询重绘时保留）
-var rnSel = {};          // 行勾选态（纯视觉选择，实际改名仍是逐条确认）
+var rnDrafts = {};       // 用户手改但未确认的新名（按 input id 暂存，轮询重绘时保留）
+var rnSel = {};          // 行勾选态；未记录 = 默认（有拟名即勾选）
+var rnSkip = {};         // 用户手动「跳过」的已识别条目 id → true
+var rnItems = [];        // 已识别条目（/api/rename/items）
+var rnSkipped = [];      // 未识别条目（扫描时跳过，带跳过原因，供「全部」视图）
+var rnUndoInfo = { available: false, count: 0 };
+var rnView = 'all';      // 'all' = 全部（已识别 + 未识别）| 'recognized' = 仅看已识别
+var rnApplying = false;
 var rnScanning = false;
 var rnSeq = 0;
-var RN_CATS = { source: '来源站堆标签/默认名', recording: '录屏分段', dup_suffix: '重复下载后缀', underscore: '下划线堆叠', date_only: '仅日期', tg_file_id: 'TG 文件 ID', generic: '通用默认名', hashtag: '标签堆叠', hash: '哈希/长 ID', serial: '序列默认名', numeric: '纯数字', random: '随机串', mojibake: '乱码字符', empty: '空文件名' };
+var RN_CATS = { source: '来源站堆标签/默认名', recording: '录屏分段', dup_suffix: '重复下载后缀', date_only: '仅日期', tg_file_id: 'TG 文件 ID', generic: '通用默认名', hashtag: '标签堆叠', hash: '哈希/长 ID', serial: '序列默认名', numeric: '纯数字', random: '随机串', mojibake: '乱码字符', empty: '空文件名', underscore: '下划线堆叠名' };
 // [状态胶囊类, 中文标签, 统计 chip 类]
 var RN_STATUS = {
   pending: ['pending', '待拟名', ''],
@@ -254,6 +308,13 @@ async function rnPost(url, body) {
   return r.json();
 }
 function rnMsg(t) { var el = document.getElementById('rn-msg'); if (el) el.textContent = t || ''; }
+function rnSetSummary(text, isErr) {
+  var el = document.getElementById('rn-summary');
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || '';
+  el.classList.toggle('is-err', !!isErr);
+}
 
 async function rnLoadCfg() {
   try {
@@ -285,7 +346,6 @@ function rnKeyState(has) {
   st.textContent = has ? '已存 api_key，保存后仅本机留存' : '未配置视觉模型，去设置页填写';
   st.classList.toggle('is-ok', has);
 }
-// 同步函数：直接返回当前选中的来源，供 rnSource() 的调用方（保存/扫描）内联使用
 function rnSource() {
   var r = document.querySelector('input[name=rn-source]:checked');
   return r ? r.value : 'cloud';
@@ -295,7 +355,6 @@ function rnModeTag() {
   var h = document.getElementById('rn-source-hint');
   if (h) h.textContent = local ? '扫描本地下载落地目录（含子目录，限定在下载目录范围内）' : '扫描 OpenList 云端归档目录（含子目录，不全盘）';
 }
-// 折叠只收起目录配置区，底部状态与操作按钮始终可见
 function rnToggleConfig() {
   var b = document.getElementById('rn-config-body');
   if (!b) return;
@@ -315,21 +374,23 @@ async function rnScan() {
       source: rnSource()
     });
     if (d.ok) {
-      rnDrafts = {}; rnSel = {};
-      rnMsg((d.source === 'local' ? '本地' : '云端') + ' ' + (d.root || '') + ' 乱码 ' + d.total + ' 个，正常命名跳过 ' + d.skipped_normal + ' 个');
+      rnDrafts = {}; rnSel = {}; rnSkip = {};
+      rnView = 'all';   // 扫描后默认「全部」：未识别条目也要能被看见
+      rnSetSummary('', false);
+      rnMsg((d.source === 'local' ? '本地' : '云端') + ' ' + (d.root || '') + ' 待重命名 ' + d.total + ' 个，未识别跳过 ' + d.skipped_normal + ' 个');
     } else {
       rnMsg(d.message || '扫描失败');
     }
   } catch (e) { rnMsg('扫描失败：' + (e && e.message || e)); }
   rnScanning = false;
-  rnList();
+  rnList(true);
 }
 async function rnStart() {
   try {
     var d = await rnPost('/api/rename/start');
     rnMsg(d.message || '');
   } catch (e) { rnMsg('启动拟名失败：' + (e && e.message || e)); }
-  rnList();
+  rnList(true);
 }
 function esc(s) { return String(s || '').replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
@@ -337,10 +398,9 @@ function rnStatus(st) {
   var m = RN_STATUS[st] || ['pending', st || '未知', ''];
   return '<span class="pill ' + m[0] + '"><span class="p-dot"></span>' + esc(m[1]) + '</span>';
 }
-// 头部统计：来自真实 queue.counts / running / current / paused_disk
 function rnCounts(q, items) {
   var counts = q.counts || {}, seen = {};
-  var parts = ['<span class="rn-total"><b class="tnum">' + items.length + '</b> 项</span>'];
+  var parts = ['<span class="rn-total"><b class="tnum">' + items.length + '</b> 项已识别</span>'];
   ['pending', 'running', 'suggested', 'failed', 'done'].forEach(function (k) {
     seen[k] = 1;
     if (counts[k]) parts.push('<span class="chip ' + RN_STATUS[k][2] + '">' + RN_STATUS[k][1] + ' <b class="tnum">' + counts[k] + '</b></span>');
@@ -352,30 +412,154 @@ function rnCounts(q, items) {
   if (q.paused_disk) parts.push('<span class="chip err">磁盘水位暂停</span>');
   return parts.join('');
 }
+
+/* ---- 行状态 / 新名 / 冲突判定（纯前端；后端执行改名时仍会再预检一遍） ---- */
+function rnDirOf(p) { p = String(p || '').replace(/\\/g, '/'); var i = p.lastIndexOf('/'); return i >= 0 ? p.slice(0, i) : ''; }
+function rnSrcOf(x) { return x && x.source === 'local' ? 'local' : 'cloud'; }
+function rnNewName(it) {
+  var key = 'rn-name-' + it.id, server = it.suggested || '';
+  var v = rnDrafts[key] !== undefined ? rnDrafts[key] : server;
+  return String(v || '').trim();
+}
+function rnIsSelected(it) {
+  if (it.status === 'done' || rnSkip[it.id]) return false;
+  return rnSel[it.id] !== undefined ? !!rnSel[it.id] : !!it.suggested;
+}
+function rnNameKey(src, dir, name) { return src + '|' + dir + '|' + String(name || '').toLowerCase(); }
+function rnComputeConflicts() {
+  var conflicts = {}, existing = {}, targets = {};
+  rnItems.forEach(function (it) { existing[rnNameKey(rnSrcOf(it), rnDirOf(it.path), it.name)] = true; });
+  rnSkipped.forEach(function (s) { existing[rnNameKey(rnSrcOf(s), rnDirOf(s.path), s.name)] = true; });
+  rnItems.forEach(function (it) {
+    if (!rnIsSelected(it)) return;
+    var nn = rnNewName(it);
+    if (!nn) return;
+    if (nn.toLowerCase() === String(it.name || '').toLowerCase()) { conflicts[it.id] = '与原文件名相同'; return; }
+    var k = rnNameKey(rnSrcOf(it), rnDirOf(it.path), nn);
+    if (existing[k]) conflicts[it.id] = '同目录已有同名文件「' + nn + '」';
+    (targets[k] = targets[k] || []).push(it.id);
+  });
+  Object.keys(targets).forEach(function (k) {
+    if (targets[k].length > 1) targets[k].forEach(function (id) { if (!conflicts[id]) conflicts[id] = '多行新文件名重复'; });
+  });
+  return conflicts;
+}
+
+/* ---- 表格渲染：待重命名（已识别） + 未识别（仅「全部」视图） ---- */
 function rnEmptyRow() {
   return '<tr><td colspan="7"><div class="empty" style="padding:38px 12px;">' +
     '<div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><use href="#ic-inbox"/></svg></div>' +
-    '<h3>暂无条目，先扫描选定目录</h3><p>扫描后会在这里列出乱码文件名与拟名结果，逐个确认后才会改名。</p></div></td></tr>';
+    '<h3>暂无待重命名条目，先扫描选定目录</h3><p>扫描后会先列出待重命名表格（原名 → 新名 + 命中原因），未识别的也会列出跳过原因。</p></div></td></tr>';
 }
-function rnRow(it) {
+function rnItemRow(it, conflicts) {
   var id = esc(it.id), key = 'rn-name-' + it.id;
-  var server = it.suggested || (it.status === 'done' ? it.name : '');
+  var server = it.suggested || '';
   var val = rnDrafts[key] !== undefined ? rnDrafts[key] : server;
-  var checked = rnSel[it.id] !== undefined ? rnSel[it.id] : !!it.suggested;
+  var done = it.status === 'done';
+  var skipped = !!rnSkip[it.id] && !done;
+  var checked = rnIsSelected(it);
+  var conf = conflicts[it.id] || '';
   var isLocal = it.source === 'local';
   var cat = RN_CATS[it.category] || it.category || '未分类';
-  var done = it.status === 'done';
-  var op = done
-    ? '<button class="btn sm ghost" type="button" disabled title="已确认改名完成">已改名</button>'
-    : '<button class="btn sm primary rn-confirm" type="button" onclick="rnConfirm(\'' + id + '\')">确认改名</button>';
-  return '<tr class="rn-row' + (checked ? ' selected' : '') + '" data-id="' + id + '">' +
-    '<td><input type="checkbox" class="check rn-row-check" data-id="' + id + '"' + (checked ? ' checked' : '') + ' onchange="rnCheckRow(this)" aria-label="选择该行"></td>' +
+  var cls = 'rn-row' + (checked ? ' selected' : '') + (conf ? ' conflict' : '') + (skipped ? ' is-skip' : '') + (done ? ' is-done' : '');
+  var ph = (it.status === 'pending' || it.status === 'running') ? '待拟名（可手填）' : '拟名';
+  var newCell = done
+    ? '<span class="chip ok"><svg><use href="#ic-check"/></svg>' + esc(it.name) + '</span>'
+    : '<input class="input rn-new-input" id="' + key + '" data-v="' + esc(server) + '" value="' + esc(val) + '" placeholder="' + ph + '" autocomplete="off" spellcheck="false" oninput="rnDraft(this)" onchange="rnDraft(this);rnRender()" aria-label="新文件名">';
+  var statusCell;
+  if (done) statusCell = rnStatus('done');
+  else if (conf) statusCell = '<span class="pill failed"><span class="p-dot"></span>冲突</span><div class="rn-err" title="' + esc(conf) + '">' + esc(conf) + '</div>';
+  else if (skipped) statusCell = '<span class="pill pending"><span class="p-dot"></span>已跳过</span>';
+  else statusCell = rnStatus(it.status) + (it.error ? '<div class="rn-err" title="' + esc(it.error) + '">' + esc(it.error) + '</div>' : '');
+  var op;
+  if (done) op = '<button class="btn sm ghost" type="button" disabled title="已确认改名完成">已改名</button>';
+  else op = '<button class="btn sm ghost rn-skip-btn" type="button" onclick="rnToggleSkip(&quot;' + id + '&quot;)">' + (skipped ? '恢复' : '跳过') + '</button>' +
+            '<button class="btn sm primary rn-confirm" type="button" onclick="rnConfirm(&quot;' + id + '&quot;)"' + (conf || skipped ? ' disabled' : '') + '>改名</button>';
+  return '<tr class="' + cls + '" data-id="' + id + '">' +
+    '<td><input type="checkbox" class="check rn-row-check" data-id="' + id + '"' + (checked ? ' checked' : '') + (done || skipped ? ' disabled' : '') + ' onchange="rnCheckRow(this)" aria-label="选择该行"></td>' +
     '<td><div class="diff-old" title="' + esc(it.name) + '">' + esc(it.name) + '</div><div class="rn-path" title="' + esc(it.path) + '">' + esc(it.path) + '</div></td>' +
     '<td class="rn-arrow"><svg class="icon xs" aria-hidden="true"><use href="#ic-arrow-right"/></svg></td>' +
-    '<td><input class="input rn-new-input" id="' + key + '" data-v="' + esc(server) + '" value="' + esc(val) + '" placeholder="拟名" autocomplete="off" spellcheck="false" oninput="rnDraft(this)"></td>' +
-    '<td><div class="rn-meta"><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span></div></td>' +
-    '<td>' + rnStatus(it.status) + (it.error ? '<div class="rn-err" title="' + esc(it.error) + '">' + esc(it.error) + '</div>' : '') + '</td>' +
-    '<td>' + op + '</td></tr>';
+    '<td>' + newCell + '</td>' +
+    '<td><div class="rn-meta"><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span></div></td>' +
+    '<td>' + statusCell + '</td>' +
+    '<td><div class="rn-ops">' + op + '</div></td></tr>';
+}
+function rnSkippedRow(s) {
+  var isLocal = s.source === 'local';
+  return '<tr class="rn-row rn-row-skip">' +
+    '<td><input type="checkbox" class="check" disabled aria-label="未识别项不参与重命名"></td>' +
+    '<td><div class="diff-old" title="' + esc(s.name) + '">' + esc(s.name) + '</div><div class="rn-path" title="' + esc(s.path) + '">' + esc(s.path) + '</div></td>' +
+    '<td class="rn-arrow"></td>' +
+    '<td><span class="rn-nonew">— 不改名</span></td>' +
+    '<td><div class="rn-meta"><span class="chip">未识别</span><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span></div></td>' +
+    '<td><span class="rn-skip-reason">已跳过 · ' + esc(s.reason || '未命中乱码规则') + '</span></td>' +
+    '<td><span class="rn-skip-reason">—</span></td></tr>';
+}
+
+function rnSyncViewButtons() {
+  var all = document.getElementById('rn-view-all'), rec = document.getElementById('rn-view-recog');
+  if (!all || !rec) return;
+  var isAll = rnView === 'all';
+  all.classList.toggle('active', isAll);
+  all.setAttribute('aria-pressed', isAll ? 'true' : 'false');
+  rec.classList.toggle('active', !isAll);
+  rec.setAttribute('aria-pressed', !isAll ? 'true' : 'false');
+  document.getElementById('rn-view-all-n').textContent = rnItems.length + rnSkipped.length;
+  document.getElementById('rn-view-recog-n').textContent = rnItems.length;
+}
+function rnSetView(v) {
+  rnView = v === 'recognized' ? 'recognized' : 'all';
+  rnRender();
+}
+function rnRender() {
+  var list = document.getElementById('rn-list');
+  if (!list) return;
+  var act = document.activeElement;
+  var focusId = (act && act.id && act.id.indexOf('rn-name-') === 0) ? act.id : '';
+  var ss = null, se = null;
+  if (focusId) { try { ss = act.selectionStart; se = act.selectionEnd; } catch (e) { /* 忽略 */ } }
+  var conflicts = rnComputeConflicts();
+  var html = rnItems.map(function (it) { return rnItemRow(it, conflicts); }).join('');
+  if (rnView === 'all') html += rnSkipped.map(rnSkippedRow).join('');
+  list.innerHTML = html || rnEmptyRow();
+  rnSyncViewButtons();
+  rnSyncCheckAll();
+  rnUpdateBar();
+  if (focusId) {
+    var f = document.getElementById(focusId);
+    if (f) { f.focus(); try { if (ss !== null) f.setSelectionRange(ss, se); } catch (e) { /* 忽略 */ } }
+  }
+}
+function rnUpdateBar() {
+  var conflicts = rnComputeConflicts();
+  var selected = rnItems.filter(rnIsSelected);
+  var nConf = Object.keys(conflicts).length;
+  var noName = selected.filter(function (it) { return !rnNewName(it); }).length;
+  var ready = selected.filter(function (it) { return rnNewName(it) && !conflicts[it.id]; });
+  var sum = document.getElementById('rn-sel-summary');
+  if (sum) {
+    sum.innerHTML = '已选 <b class="tnum">' + selected.length + '</b> 项 · <b class="tnum' + (nConf ? ' rn-conf-n' : '') + '">' + nConf + '</b> 项冲突';
+    sum.classList.toggle('has-conflict', nConf > 0);
+  }
+  var hint = [];
+  if (noName) hint.push(noName + ' 项还没填新名');
+  if (nConf) hint.push('冲突行已标红，改好新名或跳过才能执行');
+  var hintEl = document.getElementById('rn-sticky-hint');
+  if (hintEl) hintEl.textContent = hint.join(' · ');
+  var btn = document.getElementById('rn-apply-btn');
+  if (btn) {
+    btn.disabled = rnApplying || nConf > 0 || !ready.length;
+    btn.title = nConf > 0 ? '存在名称冲突，先处理标红的行' : (!ready.length ? '先勾选带新名的条目' : '');
+  }
+  var lbl = document.getElementById('rn-apply-label');
+  if (lbl) lbl.textContent = rnApplying ? '执行中…' : ('执行重命名' + (ready.length && !nConf ? '（' + ready.length + '）' : ''));
+  var ub = document.getElementById('rn-undo-btn');
+  if (ub) {
+    ub.hidden = !(rnUndoInfo && rnUndoInfo.available);
+    ub.disabled = rnApplying;
+    var ul = document.getElementById('rn-undo-label');
+    if (ul) ul.textContent = '撤销上一次' + (rnUndoInfo && rnUndoInfo.count ? '（' + rnUndoInfo.count + ' 项）' : '');
+  }
 }
 function rnDraft(el) {
   if (el.value === (el.dataset.v || '')) delete rnDrafts[el.id];
@@ -384,7 +568,7 @@ function rnDraft(el) {
 function rnSyncCheckAll() {
   var all = document.getElementById('rn-check-all'), list = document.getElementById('rn-list');
   if (!all || !list) return;
-  var cs = list.querySelectorAll('.rn-row-check'), on = 0;
+  var cs = list.querySelectorAll('.rn-row-check:not(:disabled)'), on = 0;
   cs.forEach(function (c) { if (c.checked) on++; });
   all.disabled = !cs.length;
   all.checked = cs.length > 0 && on === cs.length;
@@ -392,30 +576,29 @@ function rnSyncCheckAll() {
 }
 function rnCheckRow(el) {
   rnSel[el.dataset.id] = el.checked;
-  var tr = el.closest('tr');
-  if (tr) tr.classList.toggle('selected', el.checked);
-  rnSyncCheckAll();
+  rnRender();
 }
 function rnCheckAll(on) {
-  var list = document.getElementById('rn-list');
-  if (!list) return;
-  list.querySelectorAll('.rn-row-check').forEach(function (c) {
-    c.checked = on;
-    rnSel[c.dataset.id] = on;
-    var tr = c.closest('tr');
-    if (tr) tr.classList.toggle('selected', on);
+  rnItems.forEach(function (it) {
+    if (it.status === 'done' || rnSkip[it.id]) return;
+    rnSel[it.id] = on;
   });
-  rnSyncCheckAll();
+  rnRender();
 }
-async function rnList() {
-  if (document.hidden) return;
+function rnToggleSkip(id) {
+  if (rnSkip[id]) { delete rnSkip[id]; rnSel[id] = true; }
+  else { rnSkip[id] = true; delete rnSel[id]; }
+  rnRender();
+}
+
+async function rnList(force) {
+  if (document.hidden && !force) return;
   var seq = ++rnSeq;
   try {
     var r = await fetch('/api/rename/items');
     if (!r.ok) return;
     var d = await r.json();
     if (seq !== rnSeq || !d || d.ok === false) return;
-    var items = d.items || [], q = d.queue || {};
     var list = document.getElementById('rn-list');
     if (!list) return;
     // 重绘前记住焦点与光标，避免 5s 轮询打断正在编辑的新文件名
@@ -427,28 +610,84 @@ async function rnList() {
       if (el.value === (el.dataset.v || '')) delete rnDrafts[el.id];
       else rnDrafts[el.id] = el.value;
     });
-    document.getElementById('rn-counts').innerHTML = rnCounts(q, items);
-    list.innerHTML = items.map(rnRow).join('') || rnEmptyRow();
-    rnSyncCheckAll();
+    rnItems = d.items || [];
+    rnSkipped = d.skipped || [];
+    rnUndoInfo = d.undo || { available: false, count: 0 };
+    document.getElementById('rn-counts').innerHTML = rnCounts(d.queue || {}, rnItems);
+    rnRender();
     if (focusId) {
       var f = document.getElementById(focusId);
       if (f) { f.focus(); try { if (ss !== null) f.setSelectionRange(ss, se); } catch (e) { /* 忽略 */ } }
     }
   } catch (e) { /* 轮询失败保留上次渲染 */ }
 }
+
+/* ---- 执行重命名（批量，走 /api/rename/apply，后端记一次撤销快照） ---- */
+async function rnApply() {
+  if (rnApplying) return;
+  var conflicts = rnComputeConflicts();
+  if (Object.keys(conflicts).length) { rnSetSummary('有名称冲突，先处理标红的行再执行', true); return; }
+  var picked = rnItems.filter(function (it) { return rnIsSelected(it) && rnNewName(it); });
+  if (!picked.length) { rnMsg('先勾选要重命名的条目'); return; }
+  rnApplying = true; rnUpdateBar();
+  rnMsg('正在重命名 ' + picked.length + ' 项…');
+  rnSetSummary('正在重命名 ' + picked.length + ' 项…', false);
+  var res;
+  try {
+    res = await rnPost('/api/rename/apply', { items: picked.map(function (it) { return { id: it.id, newName: rnNewName(it) }; }) });
+  } catch (e) {
+    rnApplying = false; rnUpdateBar();
+    rnSetSummary('重命名请求失败：' + (e && e.message || e), true);
+    return;
+  }
+  rnApplying = false;
+  if (!res || !res.ok) { rnSetSummary((res && res.message) || '重命名失败', true); rnUpdateBar(); return; }
+  var failed = res.failed || [];
+  var userSkipped = rnItems.filter(function (it) { return it.status !== 'done' && rnSkip[it.id]; }).length;
+  var unrec = rnSkipped.length;
+  var confN = parseInt(res.skipped_conflict || 0, 10) || 0;
+  var parts = [], skippedTotal = 0;
+  if (confN) { parts.push(confN + ' 项冲突'); skippedTotal += confN; }
+  if (unrec) { parts.push(unrec + ' 项未识别'); skippedTotal += unrec; }
+  if (userSkipped) { parts.push(userSkipped + ' 项已跳过'); skippedTotal += userSkipped; }
+  if (failed.length) { parts.push(failed.length + ' 项失败'); skippedTotal += failed.length; }
+  var text = '已重命名 ' + (res.renamed || 0) + ' 项';
+  if (skippedTotal) text += '，跳过 ' + skippedTotal + ' 项（' + parts.join(' / ') + '）';
+  if (res.renamed > 0) text += ' · 可点「撤销上一次」恢复原名';
+  if (failed.length) text += '。失败：' + failed.slice(0, 3).map(function (f) { return (f.name || f.id) + '（' + (f.message || '失败') + '）'; }).join('；');
+  rnSetSummary(text, failed.length > 0 && !res.renamed);
+  rnMsg(text);
+  picked.forEach(function (it) { delete rnDrafts['rn-name-' + it.id]; delete rnSel[it.id]; });
+  rnList(true);
+}
+async function rnUndo() {
+  if (rnApplying) return;
+  if (!rnUndoInfo || !rnUndoInfo.available) return;
+  var n = rnUndoInfo.count || 0;
+  if (!window.confirm('撤销上一次重命名，把 ' + n + ' 项恢复成原名？')) return;
+  rnApplying = true; rnUpdateBar();
+  var d;
+  try { d = await rnPost('/api/rename/undo', {}); }
+  catch (e) {
+    rnApplying = false; rnUpdateBar();
+    rnSetSummary('撤销失败：' + (e && e.message || e), true);
+    return;
+  }
+  rnApplying = false;
+  rnSetSummary((d && d.message) || (d && d.ok ? '已撤销' : '撤销失败'), !(d && d.ok));
+  rnMsg((d && d.message) || '');
+  rnList(true);
+}
 async function rnConfirm(id) {
   var el = document.getElementById('rn-name-' + id);
   var v = el ? el.value.trim() : '';
   if (!v) { rnMsg('先填新名'); if (el) el.focus(); return; }
   try {
-    var d = await rnPost('/api/rename/confirm', { id: id, newName: v });
-    rnMsg(d.message || '');
-    if (d.ok && el) {
-      delete rnDrafts['rn-name-' + id];
-      el.dataset.v = el.value;   // 已确认的值不再当草稿保留
-    }
+    var d = await rnPost('/api/rename/apply', { items: [{ id: id, newName: v }] });
+    rnMsg((d && d.message) || (d && d.failed && d.failed.length ? (d.failed[0].message || '改名失败') : ''));
+    if (d && d.ok && d.renamed && el) { delete rnDrafts['rn-name-' + id]; el.dataset.v = el.value; }
   } catch (e) { rnMsg('改名请求失败：' + (e && e.message || e)); }
-  rnList();
+  rnList(true);
 }
 
 /* ---- 目录选择弹窗 ---- */
