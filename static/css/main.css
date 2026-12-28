@@ -4100,3 +4100,14 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 .initcode-val { font-family: var(--font-mono, monospace); font-size: 21px; font-weight: 700;
   letter-spacing: .14em; color: var(--text-1, #e6edf3); line-height: 1.2; user-select: all; word-break: break-all; }
 .initcode-copy { flex: none; min-width: 64px; }
+
+/* 触摸端 /init 交互控件的原生点击高亮（gtask_e4df239340「点卡片出现残影」）：
+   手机/平板浏览器在按钮上叠的半透明高亮块，渲染不稳时就像弹层没弹出留了个影子。
+   去掉高亮、禁用双击缩放延迟；键盘焦点仍由 :focus-visible 保留。 */
+.disk-card, .dir-crumb, .dir-item, .dir-up, .dir-new-toggle,
+.dir-actions .btn, .vol-advanced summary, .initcode-copy {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}

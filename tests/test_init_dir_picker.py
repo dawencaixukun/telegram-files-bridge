@@ -399,6 +399,13 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         self.assertIn("还没有挂载物理盘", html)
         self.assertIn('name="nas_data_dir" value="/vol1/docker/tgb"', html)
 
+    def test_tap_highlight_suppressed(self):
+        """gtask_e4df239340：点卡片/目录项不出现浏览器原生点击高亮「残影」。"""
+        css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
+        css = open(css_path, encoding="utf-8").read()
+        self.assertIn("-webkit-tap-highlight-color: transparent", css)
+        self.assertIn("touch-action: manipulation", css)
+
     def test_browser_css_present(self):
         css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
         css = open(css_path, encoding="utf-8").read()
