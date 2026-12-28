@@ -82,10 +82,18 @@ services:
 
 ## 多块盘（可选）
 
-默认单盘（数据全放 compose 里 `TGB_DATA_HOST` 指定的目录）。机器上有多块独立挂载的盘时，在 compose 的 `tgb.environment` 里加一行，逗号分隔多个数据根路径（每块盘一个路径即可，同一块盘写多个目录会自动合并）：
+**在初始化页自选数据盘与文件夹（推荐）**：在 compose 的 `tgb.volumes` 里把要用的物理盘挂整块盘（一块盘一行；容器内路径与宿主一致时，界面直接显示宿主路径）：
 
 ```yaml
-- TG_DATA_DIRS=/vol1/docker/tgb,/vol2/docker/tgb
+- /volume1:/volume1
+```
+
+挂好重建容器后，`/init` 的「数据盘与文件夹」会列出这块盘，可从盘根逐层选任意文件夹或新建，选中保存即生效（优先于环境变量）。第二块盘照抄一行（如 `/volume2:/volume2`）。
+
+也可以用环境变量指定多块盘的数据根（旧写法兼容；界面选择优先）：
+
+```yaml
+- TG_DATA_DIRS=/volume1/docker/tgb,/volume2/docker/tgb
 ```
 
 - 新文件默认落到剩余空间最多的盘；提交页可手动指定某一块盘（记得上次选择）。
