@@ -373,3 +373,20 @@ class VolumeForDirAndOnboardingTest(unittest.TestCase):
             tg_creds_saved=False, openlist_saved=False, done=False)
         self.assertIn("/data", html2)
         self.assertNotIn("所在卷", html2)
+
+
+class DisplayProbeTest(unittest.TestCase):
+    """展示口径：有真实卷时隐藏 overlay 根盘；全是临时盘时保留。"""
+
+    def test_hides_ephemeral_when_real_exists(self):
+        data = {"volumes": [
+            {"mount": "/data", "ephemeral": False},
+            {"mount": "/", "ephemeral": True},
+        ], "defaultMount": "/data"}
+        out = V.display_probe(data)
+        self.assertEqual([v["mount"] for v in out["volumes"]], ["/data"])
+
+    def test_keeps_ephemeral_when_no_real(self):
+        data = {"volumes": [{"mount": "/", "ephemeral": True}]}
+        out = V.display_probe(data)
+        self.assertEqual([v["mount"] for v in out["volumes"]], ["/"])

@@ -117,8 +117,8 @@ async def init_volumes():
         return JSONResponse({"ok": False, "message": "初始化已完成，卷探测接口已关闭", "volumes": []},
                             status_code=403)
     try:
-        from services.volumes import probe_volumes
-        data = probe_volumes()
+        from services.volumes import display_probe
+        data = display_probe()
     except Exception as e:  # noqa: BLE001
         log.warning("探测存储卷失败: %s", e)
         return JSONResponse({"ok": False, "message": "探测存储卷失败", "volumes": [], "defaultMount": "",

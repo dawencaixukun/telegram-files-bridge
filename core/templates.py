@@ -145,8 +145,8 @@ templates.env.globals["last_disk_choice"] = _tpl_last_disk_choice
 def _tpl_init_storage() -> Dict[str, Any]:
     """初始化页「本地数据目录」：容器可见挂载卷 + 默认卷/默认目录；探测失败回退空列表不炸页。"""
     try:
-        from services.volumes import probe_volumes
-        return probe_volumes()
+        from services.volumes import display_probe
+        return display_probe()
     except Exception:
         return {"volumes": [], "defaultMount": "", "defaultDir": "/vol1/docker/tgb",
                 "nearFullPct": 0.85}

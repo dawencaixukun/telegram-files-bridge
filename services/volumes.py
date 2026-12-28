@@ -337,3 +337,16 @@ def volume_for_dir(path: str, probed: Optional[Dict[str, Any]] = None) -> Option
             if len(m) > best_len:
                 best, best_len = v, len(m)
     return best
+
+
+def display_probe(data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """展示口径（designer 16:38 / PM 确认）：容器里有真实数据卷时，隐藏容器临时盘
+    （overlay 根盘），避免看起来像多了个没用的选项 / 空的卷列表；全是临时盘时原样返回。"""
+    if data is None:
+        data = probe_volumes()
+    vols = data.get("volumes") or []
+    real = [v for v in vols if not v.get("ephemeral")]
+    if real and len(real) != len(vols):
+        data = dict(data)
+        data["volumes"] = real
+    return data
