@@ -169,6 +169,28 @@ async def _disk_guard_or_enqueue_links(links: List[str], source_tag: str):
 
 async def _disk_guard_check() -> int:
     """磁盘高低水位动态熔断保护与应急清理。"""
+    # 本地优先（NAS）模式：满盘只暂停+提醒，绝不自动删用户文件（spec-storage-mode §7.6.3）。
+    try:
+        from core.state import deployment_mode
+        if deployment_mode() == "nas":
+            from services import multidisk
+            full = multidisk.full_disks()
+            if full:
+                names = ", ".join(f"{d.get('name') or d.get('path')}(剩 {d.get('free', 0) / 1024 ** 3:.1f}GB)" for d in full)
+                log.warning("NAS 本地优先模式：%d 块盘触高水位（%s）——只暂停接收新文件并提醒，不删任何文件", len(full), names)
+                try:
+                    from services.notification_service import notify_disk_watermark_alert
+                    notify_disk_watermark_alert(
+                        max(float(d.get("usedPct", 0.0)) * 100.0 for d in full),
+                        float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0) or 85.0),
+                        min(float(d.get("free", 0)) / 1024 ** 3 for d in full),
+                        len(_WAITING_DISK_TASKS))
+                except Exception as e:  # noqa: BLE001
+                    log.debug("派发磁盘告警通知异常: %s", e)
+            return 0
+    except Exception as e:  # noqa: BLE001
+        log.debug("NAS 模式水位判定异常，回落原逻辑: %s", e)
+
     if not _ARCHIVE_CONFIG.get("diskAutoClean", True):
         return 0
 
