@@ -732,3 +732,126 @@ class DirPickerTest(unittest.TestCase):
                 cfg = rs.load_config()
                 self.assertEqual(cfg["root"], "/onedrive/other")
                 self.assertEqual(cfg["local_root"], "/data/downloads/tg/a")
+
+
+class RenameResultPageTest(unittest.TestCase):
+    """结果页改造：未识别清单 / 批量执行 / 一次撤销 / 模板要素。"""
+
+    def setUp(self):
+        self._old_items = rs._items
+        self._old_loaded = rs._items_loaded
+        self._old_sk_loaded = rs._skipped_loaded
+        self._old_sk_cache = rs._skipped_cache
+
+    def tearDown(self):
+        rs._items = self._old_items
+        rs._items_loaded = self._old_loaded
+        rs._skipped_loaded = self._old_sk_loaded
+        rs._skipped_cache = self._old_sk_cache
+
+    def test_scan_local_lists_unrecognized_with_reason(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = os.path.join(td, "downloads", "tg")
+            os.makedirs(dl)
+            for rel in ("54.mp4", "优优1.mp4", "notes.txt"):
+                with open(os.path.join(dl, rel), "wb") as f:
+                    f.write(b"x" * 10)
+            rs._items = []
+            rs._items_loaded = True
+            rs._skipped_loaded = False
+            rs._skipped_cache = {}
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)),                  mock.patch.object(rs.paths, "downloads", lambda n="": dl):
+                out = rs.scan_local(dl)
+                sk = rs.list_skipped()
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["total"], 1)          # 54.mp4 待重命名
+            self.assertEqual(out["skipped_normal"], 1)  # 优优1 已按规格命名
+            self.assertEqual(out["skipped_listed"], 1)
+            self.assertEqual([r["name"] for r in sk["items"]], ["优优1.mp4"])
+            self.assertEqual(sk["items"][0]["source"], "local")
+            self.assertIn("未命中乱码规则", sk["items"][0]["reason"])
+            self.assertEqual(sk["total"]["local"], 1)
+
+    def test_apply_batch_renames_and_undo_restores_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = os.path.join(td, "54.mp4")
+            b = os.path.join(td, "26.mp4")
+            for f in (a, b):
+                with open(f, "wb") as fh:
+                    fh.write(b"video")
+            items = [
+                {"id": "a1", "source": "local", "path": a, "name": "54.mp4",
+                 "size": 5, "category": "numeric", "status": "suggested",
+                 "suggested": "甲一.mp4", "error": "", "updated": 0},
+                {"id": "b1", "source": "local", "path": b, "name": "26.mp4",
+                 "size": 5, "category": "numeric", "status": "suggested",
+                 "suggested": "乙二.mp4", "error": "", "updated": 0}]
+            rs._items = items
+            rs._items_loaded = True
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)),                  mock.patch.object(rs, "sync_ledger", return_value=(0, 0)):
+                out = asyncio.run(rs.apply_batch(
+                    [{"id": "a1", "newName": "甲一.mp4"},
+                     {"id": "b1", "newName": "乙二.mp4"}]))
+                self.assertTrue(out["ok"], out)
+                self.assertEqual(out["renamed"], 2)
+                self.assertEqual(out["failed"], [])
+                self.assertTrue(out["undo"]["available"])
+                self.assertEqual(out["undo"]["count"], 2)
+                self.assertTrue(os.path.isfile(os.path.join(td, "甲一.mp4")))
+                self.assertTrue(os.path.isfile(os.path.join(td, "乙二.mp4")))
+                self.assertEqual(items[0]["status"], "done")
+                # 撤销：名字与条目状态都还原
+                un = asyncio.run(rs.undo_last())
+                self.assertTrue(un["ok"], un)
+                self.assertEqual(un["undone"], 2)
+                self.assertTrue(os.path.isfile(a))
+                self.assertTrue(os.path.isfile(b))
+                self.assertFalse(os.path.exists(os.path.join(td, "甲一.mp4")))
+                self.assertEqual(items[0]["status"], "suggested")
+                self.assertEqual(items[0]["suggested"], "甲一.mp4")
+                self.assertEqual(items[0]["name"], "54.mp4")
+                self.assertFalse(un["undo"]["available"])  # 只保留一次撤销
+                again = asyncio.run(rs.undo_last())
+                self.assertFalse(again["ok"])
+
+    def test_apply_batch_conflict_not_renamed(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = os.path.join(td, "54.mp4")
+            with open(a, "wb") as fh:
+                fh.write(b"video")
+            with open(os.path.join(td, "占位.mp4"), "wb") as fh:
+                fh.write(b"other")
+            items = [{"id": "c1", "source": "local", "path": a,
+                      "name": "54.mp4", "size": 5, "category": "numeric",
+                      "status": "suggested", "suggested": "占位.mp4",
+                      "error": "", "updated": 0}]
+            rs._items = items
+            rs._items_loaded = True
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)):
+                out = asyncio.run(rs.apply_batch(
+                    [{"id": "c1", "newName": "占位.mp4"}]))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["renamed"], 0)
+            self.assertEqual(out["skipped_conflict"], 1)
+            self.assertEqual(len(out["failed"]), 1)
+            self.assertTrue(os.path.isfile(a))
+            self.assertFalse(out["undo"]["available"])
+
+    def test_template_has_result_page_parts(self):
+        html = (pathlib.Path(__file__).parent.parent
+                / "templates/rename.html").read_text(encoding="utf-8")
+        for label in ("待重命名", "仅看已识别", "命中原因", "查看范围",
+                      "已选", "项冲突", "执行重命名", "撤销上一次",
+                      "已跳过 ·", "不改名", "跳过", "恢复"):
+            self.assertIn(label, html)
+        for fn in ("rnSetView", "rnComputeConflicts", "rnApply", "rnUndo",
+                   "rnSkippedRow", "rnToggleSkip", "/api/rename/apply",
+                   "/api/rename/undo", "skipped", "undo"):
+            self.assertIn(fn, html)
+        # 冲突行标红样式与底部固定条
+        self.assertIn("tr.rn-row.conflict", html)
+        self.assertIn("position: sticky", html)
+        self.assertIn("rn-sel-summary", html)

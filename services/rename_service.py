@@ -504,6 +504,58 @@ def _merge_scan(source: str, found: List[Dict[str, Any]],
     return len(items)
 
 
+# 未识别（classify_name 返回 None）的视频：扫描时顺手记下来，供结果页
+# 「全部」视图显示跳过原因。只改展示侧数据，不动 classify_name 判定规则。
+SKIPPED_REASON = "未命中乱码规则（名称已按规格备注）"
+_SKIPPED_MAX = 500
+_skipped_cache: Dict[str, Any] = {}
+_skipped_loaded = False
+
+
+def _skipped_file() -> str:
+    return paths.state(".rename_skipped.json")
+
+
+def load_skipped() -> Dict[str, Any]:
+    """{"cloud": [...], "local": [...], "total": {"cloud": n, "local": m}}"""
+    global _skipped_cache, _skipped_loaded
+    if not _skipped_loaded:
+        _skipped_loaded = True
+        raw = load_json_or(_skipped_file(), {})
+        if isinstance(raw, dict):
+            _skipped_cache = {
+                "cloud": [r for r in (raw.get("cloud") or []) if isinstance(r, dict)],
+                "local": [r for r in (raw.get("local") or []) if isinstance(r, dict)],
+                "total": dict(raw.get("total") or {}),
+            }
+        else:
+            _skipped_cache = {"cloud": [], "local": [], "total": {}}
+    return _skipped_cache
+
+
+def _save_skipped(source: str, rows: List[Dict[str, Any]], total: int) -> None:
+    d = load_skipped()
+    d[source] = rows[:_SKIPPED_MAX]
+    d.setdefault("total", {})[source] = int(total)
+    save_json(_skipped_file(), d)
+
+
+def list_skipped() -> Dict[str, Any]:
+    """结果页「全部」视图：未识别条目（含跳过原因）+ 各自总数。"""
+    d = load_skipped()
+    rows = []
+    for src in ("cloud", "local"):
+        for r in d.get(src) or []:
+            rows.append({"source": src, "path": str(r.get("path") or ""),
+                         "name": str(r.get("name") or ""),
+                         "reason": str(r.get("reason") or SKIPPED_REASON)})
+    total = d.get("total") or {}
+    return {"items": rows,
+            "total": {"cloud": int(total.get("cloud") or len(d.get("cloud") or [])),
+                      "local": int(total.get("local") or len(d.get("local") or []))},
+            "listed": len(rows)}
+
+
 async def scan_cloud(root: str = "") -> Dict[str, Any]:
     """扫描云端树，刷新云端乱码清单（保留本地条目与已有拟名/状态）。"""
     from services.openlist_service import _openlist_tree_index
@@ -515,19 +567,24 @@ async def scan_cloud(root: str = "") -> Dict[str, Any]:
     if not idx or not idx.get("ok"):
         return {"ok": False, "source": "cloud",
                 "message": "云端扫描失败（OpenList 未就绪或超时）"}
-    found, skipped = [], 0
+    found, skipped, skip_rows = [], 0, []
     for path, size in sorted((idx.get("files") or {}).items()):
         name = posixpath.basename(path)
         cat = classify_name(name)
         if cat is None:
             if posixpath.splitext(name)[1].lower() in VIDEO_EXTS:
                 skipped += 1
+                if len(skip_rows) < _SKIPPED_MAX:
+                    skip_rows.append({"path": path, "name": name,
+                                      "reason": SKIPPED_REASON})
             continue
         found.append({"path": path, "name": name, "size": size,
                       "category": cat})
+    _save_skipped("cloud", skip_rows, skipped)
     total = _merge_scan("cloud", found, skipped)
     return {"ok": True, "source": "cloud", "root": root, "total": total,
-            "skipped_normal": skipped, "complete": bool(idx.get("complete"))}
+            "skipped_normal": skipped, "skipped_listed": len(skip_rows),
+            "complete": bool(idx.get("complete"))}
 
 
 def local_root() -> str:
@@ -539,7 +596,7 @@ def scan_local(root: str = "") -> Dict[str, Any]:
     base, err = validate_local_dir(root or local_root())
     if err:
         return {"ok": False, "source": "local", "message": err}
-    found, skipped = [], 0
+    found, skipped, skip_rows = [], 0, []
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames
                              if not os.path.islink(os.path.join(dirpath, d)))
@@ -551,6 +608,10 @@ def scan_local(root: str = "") -> Dict[str, Any]:
             if cat is None:
                 if ext in VIDEO_EXTS:
                     skipped += 1
+                    if len(skip_rows) < _SKIPPED_MAX:
+                        skip_rows.append({"path": os.path.join(dirpath, name),
+                                          "name": name,
+                                          "reason": SKIPPED_REASON})
                 continue
             full = os.path.join(dirpath, name)
             try:
@@ -559,9 +620,11 @@ def scan_local(root: str = "") -> Dict[str, Any]:
                 continue
             found.append({"path": full, "name": name, "size": size,
                           "category": cat})
+    _save_skipped("local", skip_rows, skipped)
     total = _merge_scan("local", found, skipped)
     return {"ok": True, "source": "local", "root": base, "total": total,
-            "skipped_normal": skipped, "complete": True}
+            "skipped_normal": skipped, "skipped_listed": len(skip_rows),
+            "complete": True}
 
 
 async def scan(root: str = "", source: str = "",
@@ -1031,3 +1094,152 @@ def _confirm_local(item: Dict[str, Any], clean: str) -> Dict[str, Any]:
     return {"ok": True, "source": "local", "newPath": new_path,
             "updatedJobs": jobs, "updatedIndex": index,
             "message": f"已改名「{clean}」"}
+
+
+# ---------------- 批量执行 / 撤销（结果页底部操作条） ----------------
+
+_UNDO_FILE = ".rename_undo.json"
+_UNDO_KEYS = ("path", "name", "suggested", "status", "error", "updated")
+
+
+def _undo_file() -> str:
+    return paths.state(_UNDO_FILE)
+
+
+def load_undo() -> Dict[str, Any]:
+    d = load_json_or(_undo_file(), {})
+    return d if isinstance(d, dict) else {}
+
+
+def undo_info() -> Dict[str, Any]:
+    """结果页「撤销上一次」按钮状态：只保留最近一批撤销记录。"""
+    d = load_undo()
+    entries = d.get("entries") or []
+    return {"available": bool(entries), "count": len(entries),
+            "ts": int(d.get("ts") or 0)}
+
+
+def _save_undo(entries: List[Dict[str, Any]]) -> None:
+    save_json(_undo_file(), {"ts": int(time.time()), "entries": list(entries)})
+
+
+async def apply_batch(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """结果页「执行重命名」：逐条走 confirm_rename（冲突预检照旧），
+    把本次改成功的条目记成一份撤销快照（只保留最近一批）。绝不删除文件。"""
+    if not isinstance(entries, list) or not entries:
+        return {"ok": False, "message": "没有要重命名的条目"}
+    renamed, failed, undo_entries = 0, [], []
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        item_id = str(e.get("id") or "")
+        new_name = str(e.get("newName") or "").strip()
+        item = next((r for r in load_items() if r["id"] == item_id), None)
+        if not item:
+            failed.append({"id": item_id, "name": "",
+                           "message": "条目不存在，请重新扫描"})
+            continue
+        if item.get("status") == "done":
+            failed.append({"id": item_id, "name": item.get("name") or "",
+                           "message": "该条目已改过名"})
+            continue
+        before = {k: item.get(k) for k in _UNDO_KEYS}
+        res = await confirm_rename(item_id, new_name)
+        if res.get("ok"):
+            renamed += 1
+            undo_entries.append({
+                "id": item_id, "source": _norm_source(item.get("source")),
+                "before": before, "afterPath": item.get("path"),
+                "afterName": item.get("name")})
+        else:
+            failed.append({"id": item_id, "name": before.get("name") or "",
+                           "message": res.get("message") or "改名失败"})
+    if undo_entries:
+        _save_undo(undo_entries)
+    conflict = sum(1 for f in failed if "已有" in str(f.get("message") or ""))
+    msg = f"已重命名 {renamed} 项"
+    if failed:
+        msg += f"，{len(failed)} 项未执行"
+    if renamed:
+        msg += "，可撤销一次"
+    return {"ok": True, "renamed": renamed, "failed": failed,
+            "skipped_conflict": conflict, "undo": undo_info(), "message": msg}
+
+
+def _undo_local(cur_path: str, old_path: str, old_name: str) -> Tuple[bool, str]:
+    if not os.path.isfile(cur_path):
+        return False, "现文件不存在（可能已被移动），无法撤销"
+    if os.path.normcase(cur_path) == os.path.normcase(old_path):
+        return True, ""
+    if os.path.exists(old_path):
+        return False, f"原名已被占用：{old_name}"
+    try:
+        os.rename(cur_path, old_path)
+    except OSError as e:
+        return False, f"撤销改名失败: {e}"
+    sync_ledger(cur_path, old_path, old_name, "local")
+    return True, ""
+
+
+async def _undo_cloud(cur_path: str, old_path: str,
+                      old_name: str) -> Tuple[bool, str]:
+    parent = posixpath.dirname(cur_path)
+    import importlib
+    ol = importlib.import_module("services.openlist_service")
+    token = await ol._openlist_token()
+    code, content, _ = await ol._openlist_list_all(token, parent)
+    names = {str(c.get("name") or "").lower() for c in (content or [])}
+    if old_name.lower() in names:
+        return False, f"原名已被占用：{old_name}"
+    resp = await ol._openlist_client.post(
+        "/api/fs/rename", json={"path": cur_path, "name": old_name},
+        headers={"Authorization": token})
+    code, _data, msg = ol._openlist_env(resp)
+    if resp.status_code != 200 or code != 200:
+        return False, f"撤销改名失败: {msg or code}"
+    sync_ledger(cur_path, old_path, old_name, "cloud")
+    return True, ""
+
+
+async def undo_last() -> Dict[str, Any]:
+    """撤销最近一批重命名：文件改回原名、台账同步、条目状态还原。"""
+    d = load_undo()
+    entries = [e for e in (d.get("entries") or []) if isinstance(e, dict)]
+    if not entries:
+        return {"ok": False, "undone": 0, "failed": [],
+                "undo": undo_info(), "message": "没有可撤销的重命名记录"}
+    undone, failed, remain = 0, [], []
+    for ent in reversed(entries):
+        item_id = str(ent.get("id") or "")
+        before = ent.get("before") or {}
+        old_path = str(before.get("path") or "")
+        old_name = str(before.get("name") or "")
+        item = next((r for r in load_items() if r["id"] == item_id), None)
+        if not item or not old_path or not old_name:
+            failed.append({"id": item_id, "name": old_name,
+                           "message": "条目已不在清单里，无法撤销"})
+            remain.append(ent)
+            continue
+        cur_path = str(item.get("path") or ent.get("afterPath") or "")
+        if _norm_source(ent.get("source")) == "local":
+            ok, msg = _undo_local(cur_path, old_path, old_name)
+        else:
+            ok, msg = await _undo_cloud(cur_path, old_path, old_name)
+        if not ok:
+            failed.append({"id": item_id, "name": old_name, "message": msg})
+            remain.append(ent)
+            continue
+        item.update(path=old_path, name=old_name,
+                    suggested=before.get("suggested") or "",
+                    status=before.get("status") or "pending",
+                    error=before.get("error") or "",
+                    updated=int(time.time()))
+        _save_items()
+        undone += 1
+    _save_undo(list(reversed(remain)))
+    msg = f"已撤销 {undone} 项，恢复原名"
+    if failed:
+        msg += f"，{len(failed)} 项失败：" + "；".join(
+            f"{f['name'] or f['id']}（{f['message']}）" for f in failed[:3])
+    return {"ok": undone > 0, "undone": undone, "failed": failed,
+            "undo": undo_info(), "message": msg}
