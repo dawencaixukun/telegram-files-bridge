@@ -4065,11 +4065,11 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
   font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
 .dir-crumb { background: none; border: 0; padding: 1px 4px; border-radius: 6px; color: var(--text-2); cursor: pointer;
   font: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dir-crumb:hover { color: var(--text-1); background: var(--brand-wash); }
+.dir-crumb:hover { color: var(--brand); background: var(--brand-wash); }
 .dir-crumb.current { color: var(--text-1); font-weight: 600; cursor: default; }
 .dir-crumb.current:hover { background: none; }
 .dir-crumb-sep { color: var(--text-3); }
-.dir-list { max-height: 176px; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.dir-list { max-height: 176px; min-height: 120px; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
 .dir-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid transparent;
   border-radius: 7px; background: transparent; color: var(--text-1); font: inherit; font-size: 13px; text-align: left;
   cursor: pointer; }
@@ -4084,8 +4084,8 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 .dir-item-go { margin-left: auto; flex: 0 0 auto; font-size: 12px; color: var(--text-2); }
 .dir-item.no-write .dir-item-go { margin-left: 0; }
 .dir-empty { padding: 10px 8px; font-size: 12px; color: var(--text-2); line-height: 1.5; }
-.dir-actions { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--border); }
-.dir-actions .btn { flex: 1 1 50%; justify-content: center; }
+.dir-actions { display: flex; justify-content: flex-start; gap: 8px; padding: 8px; border-top: 1px solid var(--border); }
+.dir-actions .btn { flex: 0 0 auto; justify-content: center; }
 .dir-actions .btn[disabled], .dir-new-toggle[disabled] { opacity: .5; cursor: not-allowed; }
 .dir-new-form { display: flex; gap: 6px; padding: 0 8px 8px; }
 .dir-new-form[hidden] { display: none; }

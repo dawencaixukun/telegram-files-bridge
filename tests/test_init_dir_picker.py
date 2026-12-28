@@ -376,6 +376,10 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         self.assertNotIn('id="dirUseBtn"', html)
         self.assertNotIn('已选文件夹', html)
         self.assertIn('将保存到 ', html)
+        self.assertIn('（盘根）· 建议新建一个子文件夹', html)
+        self.assertIn('这个文件夹里还没有子文件夹', html)
+        self.assertIn('这个文件夹不可写，请换一个或返回上一级', html)
+        self.assertIn("sep.textContent = '›'", html)
         self.assertIn('id="dirNewToggle"', html)
         self.assertIn('id="dirNewName" value="tgb"', html)       # 新建默认建议 tgb（可改，不写死）
         self.assertIn("/init/dirs", html)

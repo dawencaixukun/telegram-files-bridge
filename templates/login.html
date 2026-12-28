@@ -287,8 +287,10 @@
         if (!hint) return;
         if (!state.hasVol) { hint.textContent = '还没有挂载物理盘：请先在 compose 里挂一块盘（例如 - /vol1:/vol1）。'; return; }
         if (!state.mount || !state.displayPath) { hint.textContent = '选一个文件夹，或新建一个。'; return; }
-        if (!state.canWrite) { hint.textContent = '当前文件夹没有写入权限，换一个文件夹，或返回上一级新建。'; return; }
-        hint.textContent = '将保存到 ' + state.displayPath + '（浏览到哪，就选到哪）。';
+        if (!state.canWrite) { hint.textContent = '这个文件夹不可写，请换一个或返回上一级'; return; }
+        hint.textContent = state.isRoot
+          ? '将保存到 ' + state.displayPath + '（盘根）· 建议新建一个子文件夹'
+          : '将保存到 ' + state.displayPath;
       }
       function refreshButtons() {
         if (newToggle) {
@@ -300,7 +302,7 @@
       function paintWarn() {
         if (!state.hasVol) { setWarn(''); return; }
         if (!state.mount) { setWarn(''); return; }
-        if (!state.canWrite && state.path) { setWarn('当前文件夹没有写入权限，不能选作数据目录；请换一个文件夹，或新建。'); return; }
+        if (!state.canWrite && state.path) { setWarn('这个文件夹不可写，请换一个或返回上一级'); return; }
         if (state.nearFull) { setWarn('这块盘快满了（已用 ' + (state.usedPctText || '') + '），建议先清理空间或换一块盘。'); return; }
         setWarn('');
       }
@@ -316,7 +318,8 @@
         rootCrumb.className = 'dir-crumb' + (state.isRoot ? ' current' : '');
         rootCrumb.textContent = rootLabel;
         rootCrumb.title = rootLabel;
-        rootCrumb.addEventListener('click', function () { gotoDir(state.mount); });
+        if (state.isRoot) rootCrumb.disabled = true;
+        else rootCrumb.addEventListener('click', function () { gotoDir(state.mount); });
         crumbs.appendChild(rootCrumb);
         var cur = String(state.path || '');
         var rest = '';
@@ -329,14 +332,16 @@
           rest.split('/').filter(Boolean).forEach(function (seg) {
             acc += '/' + seg;
             var sep = document.createElement('span');
-            sep.className = 'dir-crumb-sep'; sep.textContent = '/';
+            sep.className = 'dir-crumb-sep'; sep.textContent = '›';
             crumbs.appendChild(sep);
             var b = document.createElement('button');
             b.type = 'button';
             var p = acc;
-            b.className = 'dir-crumb' + (acc === cur ? ' current' : '');
+            var isCur = (acc === cur);
+            b.className = 'dir-crumb' + (isCur ? ' current' : '');
             b.textContent = seg;
-            b.addEventListener('click', function () { gotoDir(p); });
+            if (isCur) b.disabled = true;
+            else b.addEventListener('click', function () { gotoDir(p); });
             crumbs.appendChild(b);
           });
         }
@@ -348,7 +353,7 @@
         if (!dirs.length) {
           var emp = document.createElement('div');
           emp.className = 'dir-empty';
-          emp.textContent = '这个文件夹里没有子文件夹；当前文件夹即选中，可点「新建文件夹」。';
+          emp.textContent = '这个文件夹里还没有子文件夹';
           list.appendChild(emp);
           return;
         }
