@@ -617,6 +617,7 @@
           </div>
           <div id="dataDirPicker" hidden style="padding:0 16px 16px;">
             <div class="disk-cards" id="sdCards" role="radiogroup" aria-label="数据盘"></div>
+            <div class="vol-hint">只列出已挂载进容器的盘；新加硬盘需在 compose 的 volumes 里加一行再重建容器</div>
             <div class="dir-browser" id="sdBrowser">
               <div class="dir-warn" id="sdWarn" hidden></div>
               <div class="dir-nav">
@@ -636,7 +637,7 @@
             </div>
             <div class="vol-hint" id="sdHint">选一个文件夹，或新建一个。</div>
             <div style="margin-top:8px;display:flex;gap:8px;">
-              <button type="button" class="btn sm primary" id="sdSaveBtn" disabled>保存并生效</button>
+              <button type="button" class="btn sm primary" id="sdSaveBtn" disabled>保存并用于新下载</button>
               <button type="button" class="btn sm ghost" id="sdCancelBtn">收起</button>
             </div>
           </div>
@@ -1870,8 +1871,8 @@
         if (!st.hasVol) { hint.textContent = '没有检测到已挂载的数据盘，请检查 compose 的 volumes'; return; }
         if (!st.mount || !st.displayPath) { hint.textContent = '选一个文件夹，或新建一个。'; return; }
         if (!st.canWrite) { hint.textContent = '这个文件夹不可写，请换一个或返回上一级'; return; }
-        hint.textContent = st.isRoot ? ('将保存到 ' + st.displayPath + '（盘根）· 建议新建一个子文件夹')
-                                     : ('将保存到 ' + st.displayPath);
+        hint.textContent = '新下载将落在这里：' + st.displayPath +
+          (st.isRoot ? '（盘根）· 建议新建一个子文件夹' : '') + '；旧目录里的文件不会搬动';
       }
       function refresh() {
         if (newToggle) newToggle.disabled = !st.mount || !st.canWrite || !st.hasVol;

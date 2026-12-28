@@ -83,6 +83,11 @@ class StorageDataDirApiTest(unittest.TestCase):
         self.assertIn("/api/storage/dirs", html)
         self.assertIn("/api/storage/data-dir", html)
         self.assertIn("X-CSRF-Token", html)
+        # designer 规格文案
+        self.assertIn("保存并用于新下载", html)
+        self.assertIn("新下载将落在这里：", html)
+        self.assertIn("旧目录里的文件不会搬动", html)
+        self.assertIn("只列出已挂载进容器的盘；新加硬盘需在 compose 的 volumes 里加一行再重建容器", html)
 
 
 if __name__ == "__main__":
