@@ -108,6 +108,15 @@
   .settings-wrap .rn-prompt-row:hover { border-color: var(--border-strong); }
   .settings-wrap .rn-prompt-state { margin-left: auto; }
   .settings-wrap .vm-prompt-body { margin-top: 2px; }
+  /* 命名规格 */
+  .settings-wrap .ns-field { width: 100%; margin-bottom: 0; }
+  .settings-wrap .ns-field .hint { color: var(--text-3); }
+  .settings-wrap .ns-field .rn-error { margin: 2px 0 0; padding: 8px 12px; }
+  .settings-wrap .ns-samples { margin: 2px 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+  .settings-wrap .ns-samples-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  .settings-wrap .ns-sample { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; flex-wrap: wrap; }
+  .settings-wrap .ns-sample-name { flex: 1 1 200px; min-width: 0; font-size: 12.5px; color: var(--text-1); overflow-wrap: anywhere; }
+  .settings-wrap .ns-empty { margin: 0 0 14px; }
 
   /* 归档与自动转存 */
   .settings-wrap .arch-list { gap: 0; }
@@ -1360,6 +1369,58 @@
             <span class="set-mini" x-text="hasKey ? '已存 api_key，保存后仅本机留存' : '未存 api_key，保存后仅本机留存'"></span>
           </div>
         </div>
+        <!-- 命名规格（自定义模板）：不符合规格的文件名才当作乱码，交给 AI 按规格拟名 -->
+        <div class="card" x-data="nameSpecCard()" x-init="init()">
+          <div class="set-card-head">
+            <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-check"/></svg></span>
+            <div class="st-text">
+              <div class="st-title">命名规格</div>
+              <div class="st-sub">文件名不符合规格才当作乱码，交给 AI 按规格拟名</div>
+            </div>
+            <div class="st-aside">
+              <span class="pill u-shrink0" :class="active ? 'archived' : 'pending'">
+                <span class="p-dot"></span><span x-text="active ? '已启用自定义规格' : '使用内置乱码判定规则'"></span>
+              </span>
+            </div>
+          </div>
+          <div class="set-list">
+            <div class="set-row">
+              <div class="sr-info">
+                <label class="sr-label" for="vm-name-spec">命名规格模板</label>
+                <div class="sr-desc">留空 = 使用内置乱码判定规则；填写后只有符合模板的文件名才跳过。可用占位符 {作者} {描述}，其余字符（含固定前缀、分隔符）原样匹配</div>
+              </div>
+              <div class="sr-control grow" style="flex-direction:column; align-items:stretch">
+                <div class="field ns-field">
+                  <input id="vm-name-spec" class="input" x-model="template" @input="onInput()" placeholder="如 优优-{描述}，留空用内置规则" autocomplete="off" spellcheck="false">
+                  <span class="hint">可用占位符 {作者} {描述}，其余字符原样匹配；例：优优-{描述}</span>
+                  <div class="rn-error ns-error" x-show="error" x-cloak>
+                    <svg class="icon"><use href="#ic-alert"/></svg>
+                    <span x-text="error"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="ns-samples" x-show="samples.length" x-cloak>
+            <div class="ns-samples-title">用最近一次扫描的真实文件名试一下</div>
+            <template x-for="s in samples" :key="s.name">
+              <div class="ns-sample">
+                <span class="ns-sample-name" x-text="s.name"></span>
+                <span class="chip ok u-shrink0" x-show="s.match">✓ 符合规格，跳过</span>
+                <span class="chip amber u-shrink0" x-show="!s.match">✗ 不符合规格，会交给 AI 拟名</span>
+              </div>
+            </template>
+          </div>
+          <p class="hint ns-empty" x-show="!samples.length && valid" x-cloak>先到「乱码重命名」页扫描一次，这里会用本次扫描的真实文件名给示例</p>
+          <div class="row set-actions">
+            <button class="btn primary" type="button" :disabled="saving || !valid" @click="save()">
+              <span x-show="saving" class="spinner"></span>
+              <svg x-show="!saving" class="icon"><use href="#ic-check"/></svg>
+              保存命名规格
+            </button>
+            <span class="set-mini">保存后不自动重新扫描，重新扫描后生效</span>
+          </div>
+        </div>
       </section>
 
       <!-- 分类 5：外观与通知 -->
@@ -1871,6 +1932,70 @@
             if (d && d.ok) { self.apiKey = ''; window.__toast('视觉模型已保存', 'success', d.message || ''); self.load(); }
             else window.__toast('保存失败', 'error', (d && d.message) || '');
           }).catch(function (e) { self.saving = false; window.__toast('保存失败', 'error', '网络错误：' + e); });
+      }
+    };
+  }
+
+  /* 命名规格卡片（独立组件，不动视觉模型卡片）：模板校验 + 实时示例（最近扫描真实文件名） */
+  function nameSpecCard() {
+    return {
+      template: '', error: '', valid: true, active: false,
+      samples: [], saving: false, _seq: 0, _timer: null,
+      post: function (url, body) {
+        return fetch(url, { method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
+      },
+      init: function () {
+        var self = this;
+        fetch('/api/rename/config', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { var c = (d && d.config) || {};
+            self.template = c.name_spec || '';
+            self.preview();
+          }).catch(function () { self.preview(); });
+      },
+      onInput: function () {
+        // 防抖 250ms：输入停顿后再刷新示例
+        var self = this;
+        if (this._timer) clearTimeout(this._timer);
+        this._timer = setTimeout(function () { self.preview(); }, 250);
+      },
+      preview: function () {
+        var self = this, seq = ++this._seq, tpl = this.template || '';
+        this.post('/api/rename/spec/preview', { template: tpl })
+          .then(function (d) {
+            if (seq !== self._seq) return;  // 只认最后一次请求的结果
+            d = d || {};
+            self.valid = !!d.valid;
+            self.active = !!d.active;
+            self.error = d.valid ? '' : (d.error || '模板不合法');
+            self.samples = (d.valid && d.samples) ? d.samples : [];
+          }).catch(function (e) {
+            if (seq !== self._seq) return;
+            self.valid = false; self.active = false;
+            self.error = '校验失败：网络错误 ' + e; self.samples = [];
+          });
+      },
+      save: function () {
+        var self = this;
+        if (this.saving || !this.valid) return;
+        this.saving = true;
+        // 只传 name_spec，其它配置字段不覆盖；不自动触发重新扫描
+        this.post('/api/rename/config', { name_spec: this.template || '' })
+          .then(function (d) {
+            self.saving = false;
+            if (d && d.ok) {
+              window.__toast('规格已更新，重新扫描后生效', 'success');
+              self.preview();
+            } else {
+              self.error = (d && d.message) || '保存失败';
+              window.__toast('保存失败', 'error', (d && d.message) || '');
+            }
+          }).catch(function (e) {
+            self.saving = false;
+            window.__toast('保存失败', 'error', '网络错误：' + e);
+          });
       }
     };
   }

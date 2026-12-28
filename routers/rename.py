@@ -26,14 +26,33 @@ async def rename_config_get():
 @router.post("/api/rename/config")
 async def rename_config_save(request: Request):
     body = await request.json()
+    body = body or {}
     def _opt(k):  # 字段缺席 = 不改已存值（设置页/乱码页各存一半）
         return str(body.get(k)) if body.get(k) is not None else None
+    name_spec = _opt("name_spec")
+    if name_spec is not None:
+        err = rs.spec_error(name_spec)
+        if err:  # 非法命名规格：不保存任何字段，保留旧值
+            return {"ok": False, "message": err}
     rs.save_config(_opt("base_url"), _opt("model"), _opt("custom_prompt"),
                    _opt("root"),
                    str(body.get("api_key") or "") or None,
                    source=_opt("source") or None,
-                   local_root=_opt("local_root"))
+                   local_root=_opt("local_root"),
+                   name_spec=name_spec)
     return {"ok": True, "message": "已保存（api_key 不回显，留空不改旧 key）"}
+
+
+@router.post("/api/rename/spec/preview")
+async def rename_spec_preview(request: Request):
+    """命名规格实时示例：校验模板 + 用最近一次扫描的真实文件名判定（不保存、不扫描）。"""
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    body = body if isinstance(body, dict) else {}
+    return rs.spec_preview(str(body.get("template") or ""))
 
 
 @router.post("/api/rename/models")

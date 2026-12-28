@@ -180,8 +180,56 @@ def _is_underscore_stack(s: str) -> bool:
     return len(parts) >= 3 and len(s) >= 8
 
 
-def classify_name(name: str) -> Optional[str]:
-    """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。"""
+# ---------------- 命名规格模板（owner 自定义） ----------------
+# 模板用花括号占位符 {作者} / {描述}，其余字符（含分隔符 -、固定前缀）按字面匹配；
+# 不符合规格的才算乱码候选，交给 AI 按规格拟名。空模板 = 用下面内置乱码判定规则。
+_SPEC_PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
+_SPEC_TOKEN_RE = re.compile(r"\{(作者|描述)\}")
+_SPEC_TOKENS = ("作者", "描述")
+_SPEC_AUTHOR_RE = r"[^\s\-—–]+"    # 作者段：至少 1 字符，不含空白和 -/—/–
+_SPEC_DESC_RE = r".+"
+
+
+def spec_error(spec: Any) -> str:
+    """校验命名规格模板；合法（含留空）返回 ""，否则返回中文错误文案。
+    spec.strip()=="" → 合法（内置规则）；非法占位符报错；非空但无占位符报错；
+    不成对的单个 { / } 当字面量，不报错。"""
+    s = str(spec or "")
+    if not s.strip():
+        return ""
+    for name in _SPEC_PLACEHOLDER_RE.findall(s):
+        if name not in _SPEC_TOKENS:
+            return f"不认识的占位符 {{{name}}}，只支持 {{作者}} {{描述}}"
+    if not any(tok in s for tok in _SPEC_TOKENS):
+        return "模板至少要包含一个占位符 {作者} 或 {描述}"
+    return ""
+
+
+def spec_matches(name: str, spec: str) -> bool:
+    """文件名是否符合命名规格：去扩展名 + strip 后整串锚定匹配。
+    字面量 re.escape，{作者} 不含空白/-/—/–，{描述} .+，大小写敏感。
+    成对的 {作者}/{描述} 才是占位符，不成对的 { / } 当字面量。
+    空模板 / 非法模板视为未启用规格，一律返回 False。"""
+    s = str(spec or "")
+    if not s.strip() or spec_error(s):
+        return False
+    stem, _ext = posixpath.splitext(str(name or ""))
+    target = stem.strip()
+    parts: List[str] = []
+    pos = 0
+    for m in _SPEC_TOKEN_RE.finditer(s):
+        parts.append(re.escape(s[pos:m.start()]))
+        parts.append(_SPEC_AUTHOR_RE if m.group(1) == "作者" else _SPEC_DESC_RE)
+        pos = m.end()
+    parts.append(re.escape(s[pos:]))
+    try:
+        return re.fullmatch("".join(parts), target, flags=re.DOTALL) is not None
+    except re.error:
+        return False
+
+
+def _classify_builtin(name: str, spec: str = "") -> Optional[str]:
+    """内置乱码判定规则本体；返回细分原因或 None。"""
     stem, ext = posixpath.splitext(str(name or ""))
     # 无扩展名的 TG 文件（如「文件 AgADHQYAAl8nyEc」）也要能识别；其它扩展名照旧跳过
     if ext and ext.lower() not in VIDEO_EXTS:
@@ -230,9 +278,27 @@ def classify_name(name: str) -> Optional[str]:
     if dup and dup.group(1).strip():
         if _BRACKET_DUP_RE.search(s):
             return "dup_suffix"  # (1)/（1） 这类括号编号一律是下载副本后缀（规格名带后缀也归此类）
-        if classify_name(dup.group(1).strip() + (ext or ".mp4")) is not None:
+        if classify_name(dup.group(1).strip() + (ext or ".mp4"), spec) is not None:
             return "dup_suffix"  # 乱名 + 重复下载后缀，如 xxx_2 / xxx - 副本
     return None
+
+
+def classify_name(name: str, spec: str = "") -> Optional[str]:
+    """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。
+
+    spec 非空且合法时：符合规格 → None（跳过）；不符合规格但命中内置规则 →
+    返回内置细分原因（underscore/dup_suffix/source/recording/numeric…）；
+    都不是 → "spec"（不符合自定义规格，交给 AI 按规格拟名）。
+    spec 留空或非法 → 与原来内置规则完全一致。
+    """
+    s = str(spec or "")
+    active = bool(s.strip()) and not spec_error(s)
+    if active and spec_matches(name, s):
+        return None
+    cat = _classify_builtin(name, s if active else "")
+    if active and cat is None:
+        return "spec"
+    return cat
 
 
 def sanitize_suggestion(raw: str, ext: str) -> str:
@@ -267,13 +333,30 @@ def dedupe_name(name: str, taken: set) -> str:
     return name
 
 
-def build_messages(prompt: str, images_b64: List[str], old_name: str) -> List[Dict[str, Any]]:
+def spec_instruction(spec: Any) -> str:
+    """命名规格模板 → 给模型的硬指令；空/非法模板返回 ""（不加任何指令）。"""
+    s = str(spec or "").strip()
+    if not s or spec_error(s):
+        return ""
+    return (
+        f"新文件名必须严格符合命名规格模板：`{s}`。"
+        "把 {作者} 换成识别出的作者名（认不出就按原提示词写法，绝不编造人名），"
+        "把 {描述} 换成服装+场景简述；"
+        "模板里其它文字和分隔符（例如固定前缀「优优-」和「-」）必须原样保留；"
+        "严格按模板结构输出，只输出一个文件名，带原扩展名，不要解释。"
+    )
+
+
+def build_messages(prompt: str, images_b64: List[str], old_name: str,
+                   spec: str = "") -> List[Dict[str, Any]]:
+    extra = spec_instruction(spec)
+    system_prompt = f"{prompt}\n\n{extra}" if extra else prompt
     content: List[Dict[str, Any]] = [
         {"type": "text", "text": f"原文件名：{old_name}。按规则只输出新文件名。"}]
     for b64 in images_b64:
         content.append({"type": "image_url",
                         "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-    return [{"role": "system", "content": prompt},
+    return [{"role": "system", "content": system_prompt},
             {"role": "user", "content": content}]
 
 
@@ -306,14 +389,16 @@ def load_config() -> Dict[str, Any]:
             "custom_prompt": str(cfg.get("custom_prompt") or ""),
             "root": str(cfg.get("root") or ""),
             "local_root": str(cfg.get("local_root") or ""),
-            "source": _norm_source(cfg.get("source"))}
+            "source": _norm_source(cfg.get("source")),
+            "name_spec": str(cfg.get("name_spec") or "")}
 
 
 def save_config(base_url: Optional[str] = None, model: Optional[str] = None,
                 custom_prompt: Optional[str] = None,
                 root: Optional[str] = None, api_key: Optional[str] = None,
                 source: Optional[str] = None,
-                local_root: Optional[str] = None) -> None:
+                local_root: Optional[str] = None,
+                name_spec: Optional[str] = None) -> None:
     # 部分保存：None = 保留已存值。视觉模型在设置页、扫描目录在乱码页，
     # 两处各存各的字段，互不覆盖；显式传空字符串才是清空。
     old = load_config()
@@ -329,12 +414,15 @@ def save_config(base_url: Optional[str] = None, model: Optional[str] = None,
         source = old["source"]
     if local_root is None:  # 云端/本地目录各记各的，互不覆盖
         local_root = old["local_root"]
+    if name_spec is None:  # 命名规格模板：None = 不改已存值，"" = 清空回内置规则
+        name_spec = old["name_spec"]
     save_json(_config_file(), {"base_url": base_url.strip().rstrip("/"),
                                "model": model.strip(),
                                "custom_prompt": custom_prompt,
                                "root": normalize_cloud_dir(root) if root.strip() else "",
                                "local_root": local_root.strip(),
-                               "source": _norm_source(source)})
+                               "source": _norm_source(source),
+                               "name_spec": str(name_spec).strip()})
     if api_key:  # 空 = 不改旧 key；key 只存 secrets 600，永不回显
         os.makedirs(os.path.dirname(_key_file()), exist_ok=True)
         fd = os.open(_key_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -608,9 +696,10 @@ async def scan_cloud(root: str = "") -> Dict[str, Any]:
         return {"ok": False, "source": "cloud",
                 "message": "云端扫描失败（OpenList 未就绪或超时）"}
     found, skipped, skip_rows = [], 0, []
+    spec = load_config()["name_spec"]
     for path, size in sorted((idx.get("files") or {}).items()):
         name = posixpath.basename(path)
-        cat = classify_name(name)
+        cat = classify_name(name, spec)
         if cat is None:
             if posixpath.splitext(name)[1].lower() in VIDEO_EXTS:
                 skipped += 1
@@ -637,6 +726,7 @@ def scan_local(root: str = "") -> Dict[str, Any]:
     if err:
         return {"ok": False, "source": "local", "message": err}
     found, skipped, skip_rows = [], 0, []
+    spec = load_config()["name_spec"]
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames
                              if not os.path.islink(os.path.join(dirpath, d)))
@@ -644,7 +734,7 @@ def scan_local(root: str = "") -> Dict[str, Any]:
             ext = os.path.splitext(name)[1].lower()
             if ext and ext not in VIDEO_EXTS:
                 continue  # 无扩展名的也过一遍：可识别「文件 AgAD…」式 TG 文件
-            cat = classify_name(name)
+            cat = classify_name(name, spec)
             if cat is None:
                 if ext in VIDEO_EXTS:
                     skipped += 1
@@ -911,12 +1001,15 @@ async def fetch_models(base_url: str = "",
             "message": f"拉到 {len(models)} 个模型，下拉选择后保存配置"}
 
 
-async def call_model(images: List[bytes], old_name: str) -> str:
+async def call_model(images: List[bytes], old_name: str,
+                     spec: Optional[str] = None) -> str:
     missing = _vision_missing()
     if missing:
         raise RuntimeError(_vision_error(missing))
     cfg = load_config()
     prompt = cfg["custom_prompt"].strip() or DEFAULT_PROMPT
+    if spec is None:  # 不传 = 用当前已存配置的命名规格（空 = 不加规格指令）
+        spec = cfg["name_spec"]
     b64 = [base64.b64encode(b).decode() for b in images]
     headers = {"Content-Type": "application/json"}
     if _api_key():
@@ -925,7 +1018,7 @@ async def call_model(images: List[bytes], old_name: str) -> str:
         resp = await client.post(
             cfg["base_url"].rstrip("/") + "/chat/completions",
             json={"model": cfg["model"], "temperature": 0.2,
-                  "messages": build_messages(prompt, b64, old_name)},
+                  "messages": build_messages(prompt, b64, old_name, spec)},
             headers=headers)
     if resp.status_code != 200:
         raise RuntimeError(f"模型返回 {resp.status_code}")
@@ -1297,3 +1390,83 @@ async def undo_last() -> Dict[str, Any]:
             f"{f['name'] or f['id']}（{f['message']}）" for f in failed[:3])
     return {"ok": undone > 0, "undone": undone, "failed": failed,
             "undo": undo_info(), "message": msg}
+
+
+# ---------------- 命名规格实时预览 ----------------
+
+def spec_preview(template: str, samples: Optional[List[str]] = None) -> Dict[str, Any]:
+    """设置页「命名规格」实时示例：校验模板 + 用最近一次扫描的真实文件名判定。
+
+    samples 不传时自动取最近扫描样本（recent_scan_names()）。判定统一
+    classify_name(name, template) is None；去重取 3 条，若既有命中又有不命中，
+    两种都展示（先各取 1 条再补足到 3 条）。模板非法 → ok=false、samples 空。
+    """
+    tpl = str(template or "")
+    err = spec_error(tpl)
+    if err:
+        return {"ok": False, "valid": False, "active": False, "error": err,
+                "samples": []}
+    active = bool(tpl.strip())
+    if samples is None:
+        samples = recent_scan_names()
+    rows: List[Dict[str, Any]] = []
+    seen = set()
+    for name in samples:
+        nm = str(name or "").strip()
+        if not nm or nm in seen:
+            continue
+        seen.add(nm)
+        rows.append({"name": nm, "match": classify_name(nm, tpl) is None})
+    return {"ok": True, "valid": True, "active": active, "error": "",
+            "samples": _pick_samples(rows)}
+
+
+def _pick_samples(rows: List[Dict[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:
+    """去重取 limit 条示例；若既有命中又有不命中，先各取 1 条再按原顺序补足。"""
+    hits = [r for r in rows if r["match"]]
+    miss = [r for r in rows if not r["match"]]
+    picked: List[Dict[str, Any]] = []
+    if hits and miss:  # 两种结果都展示，方便一眼对比
+        picked = hits[:1] + miss[:1]
+    # 补足：命中池不命中池交替各补一条，尽量让两种状态都出现在 3 条里
+    extras = []
+    for i in range(max(len(hits), len(miss))):
+        for pool in (hits, miss):
+            if i < len(pool) and pool[i] not in picked:
+                extras.append(pool[i])
+    for r in extras:
+        if len(picked) >= limit:
+            break
+        picked.append(r)
+    return picked[:limit]
+
+
+def recent_scan_names() -> List[str]:
+    """最近一次扫描的真实文件名（去重）：items 的 name + state 下
+    .rename_skipped.json（未识别缓存，可能不存在，容错）的 name。只读不写。"""
+    names: List[str] = []
+    seen = set()
+
+    def _add(n: Any) -> None:
+        nm = str(n or "").strip()
+        if nm and nm not in seen:
+            seen.add(nm)
+            names.append(nm)
+
+    try:
+        for r in load_items():
+            if isinstance(r, dict):
+                _add(r.get("name"))
+    except Exception:
+        pass
+    sk_file = _skipped_file()
+    if os.path.isfile(sk_file):
+        raw = load_json_or(sk_file, {})
+        if isinstance(raw, dict):
+            for src in SOURCES:
+                for r in raw.get(src) or []:
+                    if isinstance(r, dict):
+                        _add(r.get("name"))
+                    elif isinstance(r, str):
+                        _add(r)
+    return names

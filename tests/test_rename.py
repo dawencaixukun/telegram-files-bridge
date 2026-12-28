@@ -230,7 +230,10 @@ class LocalSourceTest(unittest.TestCase):
             by_source = {r["source"] for r in rs._items}
             self.assertEqual(by_source, {"cloud", "local"})
             local = [r for r in rs._items if r["source"] == "local"]
-            self.assertTrue(all(r["path"].startswith(dl) for r in local))
+            # Windows 上 TemporaryDirectory 会给短路径 8.3 形，统一 normcase/realpath 再比
+            base_cmp = os.path.normcase(os.path.realpath(dl))
+            self.assertTrue(all(os.path.normcase(os.path.realpath(r["path"])).startswith(base_cmp)
+                                for r in local))
 
     def test_confirm_local_renames_and_syncs_ledger(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1035,3 +1038,244 @@ class QueueStateTest(unittest.TestCase):
         self.assertEqual(rs._items[0]["status"], "pending")
         self.assertEqual(rs._items[0]["error"], "")
 
+
+class NameSpecTest(unittest.TestCase):
+    """命名规格自定义模板：校验 / 匹配 / classify_name 带 spec / AI 指令。"""
+
+    def test_spec_error(self):
+        self.assertEqual(rs.spec_error(""), "")
+        self.assertEqual(rs.spec_error("   "), "")
+        self.assertEqual(rs.spec_error("优优-{描述}"), "")
+        self.assertEqual(rs.spec_error("{作者}-{描述}"), "")
+        # 不成对的单个花括号当字面量，不报错
+        self.assertEqual(rs.spec_error("优优-{描述"), "")
+        self.assertEqual(rs.spec_error("{作者}-{描述}}"), "")
+        err = rs.spec_error("{服装}-{描述}")
+        self.assertIn("不认识的占位符", err)
+        self.assertEqual(err, "不认识的占位符 {服装}，只支持 {作者} {描述}")
+        err2 = rs.spec_error("优优-")
+        self.assertIn("至少要包含一个占位符", err2)
+
+    def test_spec_matches(self):
+        self.assertTrue(rs.spec_matches("优优-白丝 cos.mp4", "优优-{描述}"))
+        self.assertFalse(rs.spec_matches("优优1.mp4", "优优-{描述}"))
+        self.assertTrue(rs.spec_matches("台北娜娜-红色高跟鞋 #白丝.mp4", "{作者}-{描述}"))
+        self.assertFalse(rs.spec_matches("50.mp4", "优优-{描述}"))
+        # 作者段整体不含空白/-/—/–：空白作者名整串锚定不命中
+        self.assertTrue(rs.spec_matches("台北-娜娜-白丝.mp4", "{作者}-{描述}"))
+        self.assertFalse(rs.spec_matches("台北 娜娜.mp4", "{作者}"))
+        self.assertFalse(rs.spec_matches("台北—娜娜.mp4", "{作者}"))
+        self.assertFalse(rs.spec_matches("台-北.mp4", "{作者}"))
+        # 大小写敏感；固定前缀按字面匹配
+        self.assertFalse(rs.spec_matches("YY-白丝.mp4", "yy-{描述}"))
+        self.assertTrue(rs.spec_matches("YY-白丝.mp4", "YY-{描述}"))
+        self.assertTrue(rs.spec_matches("白丝.mp4", "{描述}"))
+        self.assertFalse(rs.spec_matches("优优-.mp4", "优优-{描述}"))  # 描述至少 1 字符
+        self.assertFalse(rs.spec_matches("优优-白丝.mp4", ""))  # 空模板不启用规格
+
+    def test_classify_with_spec(self):
+        spec = "优优-{描述}"
+        self.assertIsNone(rs.classify_name("优优-白丝.mp4", spec))
+        self.assertEqual(rs.classify_name("优优1.mp4", spec), "spec")
+        self.assertEqual(rs.classify_name("50.mp4", spec), "numeric")  # 内置细分原因保留
+        self.assertEqual(rs.classify_name("rrzaihanm (1).mp4", spec), "dup_suffix")
+        self.assertEqual(rs.classify_name("IMG_1249.MP4", spec), "serial")
+        self.assertEqual(rs.classify_name("合ie-白丝.mp4", spec), "spec")
+        # 默认参数 / 空模板 / 非法模板 = 原行为
+        self.assertIsNone(rs.classify_name("优优1.mp4"))
+        self.assertIsNone(rs.classify_name("优优1.mp4", ""))
+        self.assertIsNone(rs.classify_name("优优1.mp4", "{服装}"))
+
+    def test_build_messages_with_spec(self):
+        msgs = rs.build_messages("我的提示词", ["QUJD"], "50.mp4", spec="优优-{描述}")
+        sys_msg = msgs[0]["content"]
+        self.assertIn("我的提示词", sys_msg)
+        self.assertIn("优优-{描述}", sys_msg)
+        self.assertIn("{作者}", sys_msg)
+        self.assertIn("{描述}", sys_msg)
+        self.assertIn("原样保留", sys_msg)
+        # 空 / 非法 spec：原提示词保持不动
+        for spec in ("", "   ", "{服装}"):
+            m = rs.build_messages("我的提示词", ["QUJD"], "50.mp4", spec=spec)
+            self.assertEqual(m[0]["content"], "我的提示词")
+        self.assertEqual(rs.build_messages("p", [], "a.mp4")[0]["content"], "p")
+
+    def test_config_name_spec_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, "state", n)), \
+                 mock.patch.object(rs.paths, "secrets",
+                                   lambda n="": os.path.join(td, "secrets", n)):
+                self.assertEqual(rs.load_config()["name_spec"], "")  # 老配置无 key
+                rs.save_config(name_spec="优优-{描述}")
+                self.assertEqual(rs.load_config()["name_spec"], "优优-{描述}")
+                self.assertEqual(rs.public_config()["name_spec"], "优优-{描述}")
+                rs.save_config(model="m2")  # None = 不改已存值
+                self.assertEqual(rs.load_config()["name_spec"], "优优-{描述}")
+                rs.save_config(name_spec="")  # 显式清空
+                self.assertEqual(rs.load_config()["name_spec"], "")
+
+
+class NameSpecApiTest(unittest.TestCase):
+    """接口：/api/rename/spec/preview 与 /api/rename/config 的 name_spec 校验。"""
+
+    def setUp(self):
+        self._old = (rs._items, rs._items_loaded, rs._skipped_loaded,
+                     dict(rs._skipped_cache))
+        self._td = tempfile.TemporaryDirectory()
+        self.td = self._td.name
+        self._patches = [
+            mock.patch.object(rs.paths, "state",
+                              lambda n="": os.path.join(self.td, "state", n)),
+            mock.patch.object(rs.paths, "secrets",
+                              lambda n="": os.path.join(self.td, "secrets", n)),
+        ]
+        for p in self._patches:
+            p.start()
+        os.makedirs(os.path.join(self.td, "state"), exist_ok=True)
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        self._td.cleanup()
+        rs._items, rs._items_loaded, rs._skipped_loaded, cache = self._old
+        rs._skipped_cache = cache
+
+    class _Req:
+        def __init__(self, body):
+            self._body = body
+
+        async def json(self):
+            return self._body
+
+    def _preview(self, template):
+        from routers import rename as r
+        return asyncio.run(r.rename_spec_preview(self._Req({"template": template})))
+
+    def _save(self, body):
+        from routers import rename as r
+        return asyncio.run(r.rename_config_save(self._Req(body)))
+
+    def test_preview_empty_samples(self):
+        rs._items, rs._items_loaded = [], True
+        out = self._preview("优优-{描述}")
+        self.assertTrue(out["ok"] and out["valid"] and out["active"])
+        self.assertEqual(out["error"], "")
+        self.assertEqual(out["samples"], [])
+
+    def test_preview_invalid(self):
+        out = self._preview("{服装}-{描述}")
+        self.assertFalse(out["ok"])
+        self.assertFalse(out["valid"])
+        self.assertFalse(out["active"])
+        self.assertIn("不认识的占位符", out["error"])
+        self.assertEqual(out["samples"], [])
+
+    def test_preview_with_real_samples(self):
+        rs._items = [
+            {"id": "a", "name": "优优-白丝 cos.mp4", "status": "pending"},
+            {"id": "b", "name": "优优1.mp4", "status": "pending"},
+            {"id": "c", "name": "50.mp4", "status": "pending"},
+        ]
+        rs._items_loaded = True
+        sk = os.path.join(self.td, "state", ".rename_skipped.json")
+        with open(sk, "w", encoding="utf-8") as f:
+            json.dump({"cloud": [{"name": "台北娜娜-红色高跟鞋.mp4"}],
+                       "local": [{"name": "50.mp4"}]}, f, ensure_ascii=False)
+        out = self._preview("优优-{描述}")
+        self.assertTrue(out["ok"] and out["valid"] and out["active"])
+        self.assertEqual(len(out["samples"]), 3)
+        by = {s["name"]: s["match"] for s in out["samples"]}
+        self.assertEqual(len(by), 3)
+        self.assertTrue(by["优优-白丝 cos.mp4"])
+        # 命中先各取 1 条再按原顺序补足：优优-白丝(命中) + 优优1(不命中) + 50(不命中)
+        self.assertFalse(by["优优1.mp4"])
+        self.assertFalse(by["50.mp4"])
+        self.assertNotIn("台北娜娜-红色高跟鞋.mp4", by)
+        # 两种结果都展示
+        self.assertIn(True, by.values())
+        self.assertIn(False, by.values())
+        # 空模板 = 内置规则（优优-白丝 与 优优1 都是正常名，50 是 numeric）
+        out0 = self._preview("")
+        self.assertTrue(out0["ok"] and out0["valid"])
+        self.assertFalse(out0["active"])
+        by0 = {s["name"]: s["match"] for s in out0["samples"]}
+        self.assertEqual(len(by0), 3)
+        self.assertTrue(by0["优优1.mp4"])
+        self.assertFalse(by0["50.mp4"])
+        # 真实 {作者}-{描述} 模板：先各取 1 条命中/不命中，再交替补足命中 →
+        # 3 条里两种状态都在
+        out2 = self._preview("{作者}-{描述}")
+        self.assertEqual([(s["name"], s["match"]) for s in out2["samples"]],
+                         [("优优-白丝 cos.mp4", True),
+                          ("优优1.mp4", False),
+                          ("台北娜娜-红色高跟鞋.mp4", True)])
+        # 空模板走的也是同一条判定：优优-白丝/优优1/台北娜娜 都是正常名（match=True），50 是乱码
+        out4 = self._preview("")
+        self.assertEqual([(s["name"], s["match"]) for s in out4["samples"]],
+                         [("优优-白丝 cos.mp4", True),
+                          ("50.mp4", False),
+                          ("优优1.mp4", True)])
+
+    def test_preview_without_skipped_file_tolerated(self):
+        rs._items = [{"id": "a", "name": "优优-白丝.mp4"}]
+        rs._items_loaded = True
+        self.assertFalse(os.path.exists(
+            os.path.join(self.td, "state", ".rename_skipped.json")))
+        out = self._preview("优优-{描述}")
+        self.assertEqual(out["samples"], [{"name": "优优-白丝.mp4", "match": True}])
+
+    def test_config_saves_name_spec_and_rejects_invalid(self):
+        rs.save_config("https://gw.example/v1", "m1", "提示")
+        out = self._save({"name_spec": "优优-{描述}"})
+        self.assertTrue(out["ok"])
+        self.assertEqual(rs.load_config()["name_spec"], "优优-{描述}")
+        self.assertEqual(rs.load_config()["model"], "m1")
+        # 非法：ok=false 且旧值不被覆盖，其它字段也不动
+        bad = self._save({"name_spec": "{服装}-{描述}", "model": "hack"})
+        self.assertFalse(bad["ok"])
+        self.assertIn("不认识的占位符", bad["message"])
+        cfg = rs.load_config()
+        self.assertEqual(cfg["name_spec"], "优优-{描述}")
+        self.assertEqual(cfg["model"], "m1")
+        # 缺席 = 不改已存值
+        self.assertTrue(self._save({"model": "m2"})["ok"])
+        self.assertEqual(rs.load_config()["name_spec"], "优优-{描述}")
+        # 清空回内置规则
+        self.assertTrue(self._save({"name_spec": ""})["ok"])
+        self.assertEqual(rs.load_config()["name_spec"], "")
+
+    def test_scan_uses_configured_name_spec(self):
+        with tempfile.TemporaryDirectory() as td:
+            dl = os.path.join(td, "downloads", "tg")
+            os.makedirs(dl)
+            for rel in ("54.mp4", "优优1.mp4", "优优-白丝.mp4"):
+                with open(os.path.join(dl, rel), "wb") as f:
+                    f.write(b"x" * 10)
+            rs._items, rs._items_loaded = [], True
+            rs._skipped_loaded, rs._skipped_cache = False, {}
+            with mock.patch.object(rs.paths, "state",
+                                   lambda n="": os.path.join(td, n)), \
+                 mock.patch.object(rs.paths, "downloads", lambda n="": dl), \
+                 mock.patch.object(rs.paths, "secrets",
+                                   lambda n="": os.path.join(td, "secrets", n)):
+                rs.save_config(name_spec="优优-{描述}")
+                out = rs.scan_local(dl)
+            self.assertTrue(out["ok"])
+            cats = {r["name"]: r["category"] for r in rs._items}
+            self.assertEqual(cats["54.mp4"], "numeric")
+            self.assertEqual(cats["优优1.mp4"], "spec")
+            self.assertNotIn("优优-白丝.mp4", cats)  # 符合规格，跳过
+            self.assertEqual(out["skipped_normal"], 1)
+
+    def test_settings_has_name_spec_card_and_rename_has_spec_label(self):
+        root = pathlib.Path(__file__).parent.parent
+        settings = (root / "templates/settings.html").read_text(encoding="utf-8")
+        for label in ("nameSpecCard()", 'id="vm-name-spec"', "命名规格",
+                      "保存命名规格", "/api/rename/spec/preview",
+                      "规格已更新，重新扫描后生效",
+                      "✓ 符合规格，跳过", "✗ 不符合规格，会交给 AI 拟名",
+                      "先到「乱码重命名」页扫描一次"):
+            self.assertIn(label, settings)
+        rename = (root / "templates/rename.html").read_text(encoding="utf-8")
+        self.assertIn("spec: '不符合自定义规格'", rename)
