@@ -4073,7 +4073,8 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 .dir-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 1px solid transparent;
   border-radius: 7px; background: transparent; color: var(--text-1); font: inherit; font-size: 13px; text-align: left;
   cursor: pointer; }
-.dir-item:hover:not([disabled]) { background: var(--brand-wash); border-color: var(--border); }
+/* 悬停只变底色、不加描边（owner 22:57：细边框看着像「弹不出来的小框」） */
+.dir-item:hover:not([disabled]) { background: var(--brand-wash); }
 .dir-item[disabled], .dir-item.no-write { opacity: .55; cursor: not-allowed; }
 .dir-item:focus-visible, .dir-crumb:focus-visible, .dir-up:focus-visible, .dir-new-toggle:focus-visible,
 .disk-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
