@@ -135,13 +135,13 @@
           </details>
         </div>
         <div class="field">
-          <label for="otp">服务器一次性码 <span class="hint">(系统已生成，无需手敲)</span></label>
+          <label>服务器一次性码 <span class="hint">(系统已生成，无需手敲)</span></label>
           <div class="initcode-box">
             <span class="initcode-val" id="otpDisplay">{{ bootstrap_code|default('————-————-————') }}</span>
             <button type="button" class="btn sm ghost initcode-copy" id="otpCopyBtn" aria-label="复制一次性码">复制</button>
           </div>
-          <input class="input num" id="otp" name="otp" placeholder="例如 XXXX-XXXX-XXXX" autocomplete="one-time-code"
-                 value="{{ bootstrap_code|default('') }}" style="letter-spacing:.2em;text-transform:uppercase;margin-top:8px;">
+          {# 一次性码只显示一遍（上面那块），表单值走隐藏域，避免看起来像两个码 #}
+          <input type="hidden" id="otp" name="otp" value="{{ bootstrap_code|default('') }}">
         </div>
         {% endif %}
 
@@ -216,7 +216,12 @@
         };
         var fallback = function () {
           try {
-            if (inp) { inp.select(); inp.setSelectionRange(0, inp.value.length); }
+            if (disp) {
+              var r = document.createRange();
+              r.selectNodeContents(disp);
+              var sel = window.getSelection();
+              if (sel) { sel.removeAllRanges(); sel.addRange(r); }
+            }
             document.execCommand('copy');
             done();
           } catch (e) {}

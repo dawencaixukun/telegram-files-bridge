@@ -415,6 +415,12 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         self.assertIn("-webkit-tap-highlight-color: transparent", css)
         self.assertIn("touch-action: manipulation", css)
 
+    def test_otp_shown_only_once(self):
+        """一次性码只在上面那块显示一次；表单值走隐藏域，不再出现第二个输入框（designer 23:49）。"""
+        html = self._render()
+        self.assertIn('type="hidden" id="otp" name="otp"', html)
+        self.assertNotIn('class="input num" id="otp"', html)
+
     def test_no_flash_on_dir_switch(self):
         """切目录不先清空列表（保留旧列表到数据回来再原地替换），auth 页卡片不做毛玻璃。"""
         html = self._render()
