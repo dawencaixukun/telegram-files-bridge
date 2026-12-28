@@ -256,13 +256,16 @@ class InitTemplateVolumesTest(unittest.TestCase):
         self.assertIn("只读", html)
         self.assertIn("推荐", html)
         self.assertIn("/init/volumes", html)                    # 前端用探测接口刷新
-        # 选文件夹 = 目录浏览器：面包屑 + 子文件夹列表 + 「用这个文件夹」「新建文件夹」
-        self.assertIn('id="nasDirPath"', html)
+        # 选文件夹 = 目录浏览器（浏览即选中，gtask_80922054ea）：面包屑 + 子文件夹列表 + 「新建文件夹」
         self.assertIn('id="dirBrowser"', html)
         self.assertIn('id="dirCrumbs"', html)
         self.assertIn('id="dirList"', html)
-        self.assertIn('id="dirUseBtn"', html)
         self.assertIn('id="dirNewToggle"', html)
+        # 二次确认按钮与「已选文件夹」那一行已去掉，只留面包屑一条路径 + 实时提示行
+        self.assertNotIn('id="dirUseBtn"', html)
+        self.assertNotIn('已选文件夹', html)
+        self.assertNotIn('id="nasDirPath"', html)
+        self.assertIn('将保存到 ', html)
         self.assertIn('id="dirNewName"', html)
         self.assertIn('value="tgb"', html)                      # 新建文件夹默认建议 tgb（可改）
         self.assertNotIn("nasDirManualToggle", html)            # 不是手动输入：手填只收在折叠的高级入口里
@@ -294,7 +297,6 @@ class InitTemplateVolumesTest(unittest.TestCase):
         self.assertIn('data-mount="/data"', html)
         self.assertIn('data-label="/vol1/docker/tgb"', html)
         self.assertIn('<span class="disk-card-name">/vol1/docker/tgb</span>', html)
-        self.assertIn('<code class="vol-current-path" id="nasDirPath">/vol1/docker/tgb</code>', html)
         self.assertIn('id="dirBrowser" data-mount="/data" data-path="/vol1/docker/tgb"', html)
 
     def test_login_variant_has_no_volume_picker(self):

@@ -119,7 +119,6 @@
               {% if _vols %}<div class="dir-empty">正在读取文件夹…</div>{% else %}<div class="dir-empty">还没有挂载物理盘，无法选择文件夹</div>{% endif %}
             </div>
             <div class="dir-actions">
-              <button type="button" class="btn sm primary dir-use" id="dirUseBtn" disabled>用这个文件夹</button>
               <button type="button" class="btn sm ghost dir-new-toggle" id="dirNewToggle" {% if not _vols %}disabled{% endif %}>＋ 新建文件夹</button>
             </div>
             <div class="dir-new-form" id="dirNewForm" hidden>
@@ -128,10 +127,6 @@
               <button type="button" class="btn sm ghost" id="dirNewCancel">取消</button>
             </div>
             <div class="dir-new-err" id="dirNewErr" hidden role="alert"></div>
-          </div>
-          <div class="vol-current">
-            <span class="vol-current-label">已选文件夹</span>
-            <code class="vol-current-path" id="nasDirPath">{{ _def_dir }}</code>
           </div>
           <div class="vol-hint" id="nasDirHint">选一个文件夹，或新建一个。</div>
           <details class="vol-advanced" id="nasDirAdvanced">
@@ -232,7 +227,9 @@
       });
     })();
 
-    /* 初始化页 · 数据盘与文件夹（spec §10.4）：选盘卡片 → 目录浏览器（面包屑 + 子文件夹 + 「用这个文件夹」「新建文件夹」） */
+    /* 初始化页 · 数据盘与文件夹（spec §10.4 + gtask_80922054ea 浏览即选中）：
+       选盘卡片 → 目录浏览器。当前所在文件夹就是选中的数据目录（无二次确认），
+       面包屑是唯一路径显示，提示行实时写「将保存到 …」，「新建文件夹」建完自动进入。 */
     (function () {
       var field = document.getElementById('nasDirField');
       if (!field) return;
@@ -241,7 +238,6 @@
       var crumbs = document.getElementById('dirCrumbs');
       var list = document.getElementById('dirList');
       var upBtn = document.getElementById('dirUp');
-      var useBtn = document.getElementById('dirUseBtn');
       var newToggle = document.getElementById('dirNewToggle');
       var newForm = document.getElementById('dirNewForm');
       var newName = document.getElementById('dirNewName');
@@ -249,7 +245,6 @@
       var newCancel = document.getElementById('dirNewCancel');
       var newErr = document.getElementById('dirNewErr');
       var warnEl = document.getElementById('dirWarn');
-      var pathEl = document.getElementById('nasDirPath');
       var hint = document.getElementById('nasDirHint');
       var manual = document.getElementById('nasDirManualInput');
       if (!input || !cards || !list) return;
@@ -280,7 +275,6 @@
         state.selectedPath = cpath || '';
         input.value = display || '';
         if (manual) manual.value = display || '';
-        if (pathEl) pathEl.textContent = display || '（未选择）';
         refreshButtons();
         updateHint();
       }
@@ -292,21 +286,11 @@
       function updateHint() {
         if (!hint) return;
         if (!state.hasVol) { hint.textContent = '还没有挂载物理盘：请先在 compose 里挂一块盘（例如 - /vol1:/vol1）。'; return; }
-        if (!state.selected) { hint.textContent = '选一个文件夹，或新建一个。'; return; }
-        if (state.displayPath && state.selected === state.displayPath) {
-          hint.textContent = state.isRoot
-            ? '选一个文件夹，或新建一个（当前已选盘根目录 ' + state.selected + '）。'
-            : '已选用：' + state.selected + '。可继续进入子文件夹后点「用这个文件夹」更换，或点「新建文件夹」。';
-        } else {
-          hint.textContent = '已选：' + state.selected + '。当前打开的是 ' + state.displayPath + '，点「用这个文件夹」换成它。';
-        }
+        if (!state.mount || !state.displayPath) { hint.textContent = '选一个文件夹，或新建一个。'; return; }
+        if (!state.canWrite) { hint.textContent = '当前文件夹没有写入权限，换一个文件夹，或返回上一级新建。'; return; }
+        hint.textContent = '将保存到 ' + state.displayPath + '（浏览到哪，就选到哪）。';
       }
       function refreshButtons() {
-        var canUse = !!state.mount && state.canWrite && !!state.path && state.displayPath !== state.selected;
-        if (useBtn) {
-          useBtn.disabled = !canUse;
-          useBtn.title = !state.mount ? '先选一块盘' : (!state.canWrite ? '当前文件夹没有写入权限' : (state.displayPath === state.selected ? '当前已选用这个文件夹' : ''));
-        }
         if (newToggle) {
           newToggle.disabled = !state.mount || !state.canWrite || !state.hasVol;
           newToggle.title = (state.mount && !state.canWrite) ? '当前文件夹没有写入权限，不能新建' : '';
@@ -332,7 +316,7 @@
         rootCrumb.className = 'dir-crumb' + (state.isRoot ? ' current' : '');
         rootCrumb.textContent = rootLabel;
         rootCrumb.title = rootLabel;
-        rootCrumb.addEventListener('click', function () { gotoDir(state.mount, { keepSelect: true }); });
+        rootCrumb.addEventListener('click', function () { gotoDir(state.mount); });
         crumbs.appendChild(rootCrumb);
         var cur = String(state.path || '');
         var rest = '';
@@ -352,7 +336,7 @@
             var p = acc;
             b.className = 'dir-crumb' + (acc === cur ? ' current' : '');
             b.textContent = seg;
-            b.addEventListener('click', function () { gotoDir(p, { keepSelect: true }); });
+            b.addEventListener('click', function () { gotoDir(p); });
             crumbs.appendChild(b);
           });
         }
@@ -364,7 +348,7 @@
         if (!dirs.length) {
           var emp = document.createElement('div');
           emp.className = 'dir-empty';
-          emp.textContent = '这个文件夹里没有子文件夹，可以直接用这个文件夹，或新建一个。';
+          emp.textContent = '这个文件夹里没有子文件夹；当前文件夹即选中，可点「新建文件夹」。';
           list.appendChild(emp);
           return;
         }
@@ -379,7 +363,7 @@
           b.innerHTML = FOLDER_SVG + '<span class="dir-item-name">' + esc(d.name) + '</span>' +
             (writable ? '' : '<span class="dir-item-tag">无写入权限</span>') +
             '<span class="dir-item-go" aria-hidden="true">›</span>';
-          if (writable) b.addEventListener('click', function () { gotoDir(d.path, { keepSelect: true }); });
+          if (writable) b.addEventListener('click', function () { gotoDir(d.path); });
           else b.disabled = true;
           list.appendChild(b);
         });
@@ -405,14 +389,16 @@
         renderCrumbs();
         renderList(data);
         paintWarn();
+        // 浏览即选中：当前所在文件夹就是数据目录（不可写则不选，等用户换/新建）
+        if (state.canWrite && state.displayPath) setSelected(state.displayPath, state.path);
+        else setSelected('', '');
         refreshButtons();
         updateHint();
       }
 
-      function gotoDir(path, opts) {
+      function gotoDir(path) {
         var mount = state.mount;
         if (!mount) return;
-        var needSelect = !!(opts && opts.select);
         var seq = ++state.reqSeq;
         list.innerHTML = '<div class="dir-empty">正在读取文件夹…</div>';
         fetch('/init/dirs?mount=' + encodeURIComponent(mount) + '&path=' + encodeURIComponent(path || ''), {
@@ -427,7 +413,6 @@
             return;
           }
           applyData(d);
-          if (needSelect) setSelected(d.displayPath, d.path);
         }).catch(function () {
           if (seq !== state.reqSeq) return;
           list.innerHTML = '<div class="dir-empty">读取文件夹失败，请检查网络后重试</div>';
@@ -447,21 +432,18 @@
         state.label = card.getAttribute('data-label') || state.mount;
         state.selected = ''; state.selectedPath = ''; state.path = '';
         state.canWrite = false; state.parent = '';
-        input.value = ''; if (pathEl) pathEl.textContent = '（未选择）'; if (manual) manual.value = '';
+        input.value = ''; if (manual) manual.value = '';
         paintCards();
         closeNewForm();
         refreshButtons();
-        gotoDir('', { select: true });
+        gotoDir('');
       }
       cards.addEventListener('click', function (e) {
         var c = e.target && e.target.closest ? e.target.closest('.disk-card') : null;
         if (c) chooseCard(c);
       });
 
-      if (upBtn) upBtn.addEventListener('click', function () { if (state.parent) gotoDir(state.parent, { keepSelect: true }); });
-      if (useBtn) useBtn.addEventListener('click', function () {
-        if (!useBtn.disabled) setSelected(state.displayPath, state.path);
-      });
+      if (upBtn) upBtn.addEventListener('click', function () { if (state.parent) gotoDir(state.parent); });
 
       function closeNewForm() {
         if (!newForm) return;
@@ -496,7 +478,7 @@
           if (newCreate) newCreate.disabled = false;
           if (!d || !d.ok) { newError((d && d.message) || '新建文件夹失败'); return; }
           closeNewForm();
-          gotoDir(d.path || parent, { select: true });
+          gotoDir(d.path || parent);
         }).catch(function () {
           if (newCreate) newCreate.disabled = false;
           newError('新建文件夹失败，请检查网络后重试');
@@ -515,9 +497,9 @@
         manual.addEventListener('input', function () {
           var v = (manual.value || '').trim();
           input.value = v;
-          if (pathEl) pathEl.textContent = v || '（未选择）';
           state.selected = v;
           state.selectedPath = '';
+          if (hint) hint.textContent = v ? ('将保存到 ' + v) : '选一个文件夹，或新建一个。';
           refreshButtons();
         });
       }
@@ -561,7 +543,7 @@
         state.label = firstCard ? (firstCard.getAttribute('data-label') || initialMount) : initialMount;
         state.hasVol = true;
         paintCards();
-        gotoDir('', { select: true });
+        gotoDir('');
       } else if (!cards.querySelector('.disk-card')) {
         state.hasVol = false;
         updateHint();
@@ -579,7 +561,7 @@
               state.mount = m;
               var c = cards.querySelector('.disk-card[data-mount="' + String(m).replace(/"/g, '\\"') + '"]');
               if (c) state.label = c.getAttribute('data-label') || m;
-              gotoDir('', { select: true });
+              gotoDir('');
             } else if (state.mount) {
               paintCards();
             } else {

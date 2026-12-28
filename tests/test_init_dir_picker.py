@@ -372,7 +372,10 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         self.assertIn('id="dirCrumbs"', html)
         self.assertIn('id="dirList"', html)
         self.assertIn('id="dirUp"', html)
-        self.assertIn('id="dirUseBtn"', html)
+        # 浏览即选中：无「用这个文件夹」二次确认按钮、无第二行「已选文件夹」，只有面包屑 + 实时提示
+        self.assertNotIn('id="dirUseBtn"', html)
+        self.assertNotIn('已选文件夹', html)
+        self.assertIn('将保存到 ', html)
         self.assertIn('id="dirNewToggle"', html)
         self.assertIn('id="dirNewName" value="tgb"', html)       # 新建默认建议 tgb（可改，不写死）
         self.assertIn("/init/dirs", html)
