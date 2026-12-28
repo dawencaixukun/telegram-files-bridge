@@ -54,6 +54,15 @@ _RECORDING_RE = re.compile(
 _DUP_SUFFIX_RE = re.compile(
     r"^(.*?)(?:\s*[\(（]\d+[\)）]|[\s_-]*(?:副本|copy)(?:\s*\d+)?|[\s_-]+\d{1,3})$",
     re.I)
+# 括号编号后缀（「 (1)」「（1）」）：下载重名副本标记；规格名带这种后缀也单独归「重复下载后缀」
+_BRACKET_DUP_RE = re.compile(r"[\s_]*[\(（]\d+[\)）]$")
+# 录屏分段名（云端真实样本）：
+#   824是小桃呢-00.00.00.000-00.08.18.382-seg1.mp4
+#   Joioio_犬九.-00.11.19.570-00.22.41.451-seg2.mp4
+# 两段「时.分.秒.毫秒」时间戳 + 可选 segN，任意前缀（作者名）都算。
+_SEGMENT_RE = re.compile(
+    r"(?:^|[-_\s])\d{1,2}(?:\.\d{2,3}){2,3}"
+    r"[-_\s]+\d{1,2}(?:\.\d{2,3}){2,3}(?:[-_\s]*seg[-_\s]?\d+)?$", re.I)
 _DATE_RE = re.compile(r"^(\d{1,2}月\d{1,2}日|\d{4}[-_]\d{1,2}[-_]\d{1,2}|"
                       r"\d{1,2}[-_.]\d{1,2})([\s(（].*)?$")
 _REMARKED_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z]{2,12}[\s_-]?\d{1,3}$")
@@ -157,6 +166,20 @@ def _classify_hashtag(s: str) -> Optional[str]:
     return "hashtag"
 
 
+def _is_underscore_stack(s: str) -> bool:
+    """下划线堆叠名：没有「作者-描述」的连字符，却被下划线切成 3 段以上。
+
+    真实样本（TG 转发的旧备注名）：
+    「cocopie0218_最新作品_脸逼同框天然巨乳高颜值女神_sosoe_mp4 2.mp4」。
+    作者-描述式规格名（含 - / — / –）不进本规则，
+    「你的kk-儿子用骚妈的内裤打飞机被抓包_黑丝高跟老师的淫语课外辅导 1」不误判。
+    """
+    if any(ch in s for ch in "-—–"):
+        return False
+    parts = [p for p in s.split("_") if p.strip()]
+    return len(parts) >= 3 and len(s) >= 8
+
+
 def classify_name(name: str) -> Optional[str]:
     """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。"""
     stem, ext = posixpath.splitext(str(name or ""))
@@ -172,7 +195,7 @@ def classify_name(name: str) -> Optional[str]:
         # 来源站默认名；带实质中文标题的（如噗噗那批）不算
         if not re.search(r"[\u4e00-\u9fff]{2,}[-—].{2,}", s):
             return "source"
-    if _RECORDING_RE.match(s):
+    if _RECORDING_RE.match(s) or _SEGMENT_RE.search(s):
         return "recording"
     if _DATE_RE.match(s):
         return "date_only"
@@ -201,9 +224,14 @@ def classify_name(name: str) -> Optional[str]:
         return "random"
     if "%" in s or "�" in s:
         return "mojibake"
+    if _is_underscore_stack(s):
+        return "underscore"
     dup = _DUP_SUFFIX_RE.match(s)
-    if dup and dup.group(1).strip() and classify_name(dup.group(1).strip() + (ext or ".mp4")) is not None:
-        return "dup_suffix"  # 乱名 + 重复下载后缀，如 xxx (1) / xxx_2 / xxx - 副本
+    if dup and dup.group(1).strip():
+        if _BRACKET_DUP_RE.search(s):
+            return "dup_suffix"  # (1)/（1） 这类括号编号一律是下载副本后缀（规格名带后缀也归此类）
+        if classify_name(dup.group(1).strip() + (ext or ".mp4")) is not None:
+            return "dup_suffix"  # 乱名 + 重复下载后缀，如 xxx_2 / xxx - 副本
     return None
 
 
@@ -516,11 +544,13 @@ def scan_local(root: str = "") -> Dict[str, Any]:
         dirnames[:] = sorted(d for d in dirnames
                              if not os.path.islink(os.path.join(dirpath, d)))
         for name in sorted(filenames):
-            if os.path.splitext(name)[1].lower() not in VIDEO_EXTS:
-                continue
+            ext = os.path.splitext(name)[1].lower()
+            if ext and ext not in VIDEO_EXTS:
+                continue  # 无扩展名的也过一遍：可识别「文件 AgAD…」式 TG 文件
             cat = classify_name(name)
             if cat is None:
-                skipped += 1
+                if ext in VIDEO_EXTS:
+                    skipped += 1
                 continue
             full = os.path.join(dirpath, name)
             try:
