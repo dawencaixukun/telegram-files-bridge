@@ -5,6 +5,7 @@ core/state.py — 全局单例状态字典、线程/异步安全锁与磁盘持�
 本模块集中管理系统的全局运行时单例字典、队列状态与状态落盘逻辑。
 """
 import os
+import re
 import json
 import time
 import math
@@ -931,25 +932,54 @@ _UI_CONFIG_FILE = paths.state(".ui_config.json")
 _UI_CONFIG: Dict[str, Any] = {"quiet_mask": False, "deployment_mode": "vps", "nas_data_dir": ""}
 
 
+# NAS 卷路径形态：/vol1、/vol2、/volume1、/volumeUSB1 这类挂载点（spec-storage-mode §2.6）
+_NAS_VOLUME_RE = re.compile(r"^/vol(?:ume)?[A-Za-z0-9]*(?:/|$)", re.I)
+
+
+def detect_deployment_mode() -> str:
+    """首次启动自动判定部署形态（spec-storage-mode §2.1，只在配置里没有显式记录时调用）。
+
+    · 显式环境变量 TGB_DEPLOYMENT_MODE=vps|nas 优先（运维可强制钉死）；
+    · 数据目录落在 NAS 卷（/vol*、/volume*）→ 'nas'（本地优先）；
+    · 其它（VPS 本机路径）→ 'vps'（云端优先）。
+    用户手动切换过的值写进配置，之后以配置为准，不再走这里。
+    """
+    explicit = str(os.environ.get("TGB_DEPLOYMENT_MODE", "") or "").strip().lower()
+    if explicit in ("vps", "nas"):
+        return explicit
+    cands: List[str] = []
+    for key in ("TG_DATA_DIR", "TG_DOWNLOAD_DIR", "TG_DATA_DIRS"):
+        raw = str(os.environ.get(key, "") or "")
+        cands.extend(p.strip() for p in raw.split(",") if p.strip())
+    for p in cands:
+        if _NAS_VOLUME_RE.match(p.replace("\\", "/")):
+            return "nas"
+    return "vps"
+
+
 def _ui_config_load() -> None:
     """读 .ui_config.json；缺失/损坏/类型不对一律按未遮蔽处理，不抛。"""
     try:
         if not os.path.exists(_UI_CONFIG_FILE):
             _UI_CONFIG["quiet_mask"] = False
+            _UI_CONFIG["deployment_mode"] = detect_deployment_mode()
+            _UI_CONFIG["nas_data_dir"] = ""
             return
         d = load_json(_UI_CONFIG_FILE)
         ok = isinstance(d, dict) and isinstance(d.get("quiet_mask"), bool)
         _UI_CONFIG["quiet_mask"] = d["quiet_mask"] if ok else False
         # 部署形态（gtask_aa38a05a56 初始化引导第一问的落点）：
-        # vps（默认）/ nas；缺失或不合法一律回退 vps，行为与旧版一致
+        # vps（默认）/ nas；缺失或不合法时按数据目录自动判定（spec §2.1），
+        # 判定不到就是 vps，行为与旧版一致
         mode = d.get("deployment_mode")
-        _UI_CONFIG["deployment_mode"] = mode if mode in ("vps", "nas") else "vps"
+        _UI_CONFIG["deployment_mode"] = mode if mode in ("vps", "nas") else detect_deployment_mode()
         _UI_CONFIG["nas_data_dir"] = str(d.get("nas_data_dir") or "")
         if ok:
             log.info("已恢复界面偏好（安静模式/遮蔽: %s）", _UI_CONFIG["quiet_mask"])
     except Exception as e:  # noqa: BLE001
         log.warning("读取 .ui_config.json 异常，按未遮蔽处理: %s", e)
         _UI_CONFIG["quiet_mask"] = False
+        _UI_CONFIG["deployment_mode"] = "vps"
 
 
 def _ui_config_save() -> None:
