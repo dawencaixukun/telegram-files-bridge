@@ -167,7 +167,16 @@ async def api_storage_migrate(request: Request):
     norm = os.path.normpath(dst_root)
     if norm not in [os.path.normpath(r) for r in multidisk.disk_roots()]:
         return JSONResponse({"ok": False, "message": "目标盘不在已配置的数据盘内"}, status_code=400)
-    return JSONResponse({"ok": False, "message": "跨盘迁移随多盘管理一起上线（台账 localPath 更新接入中）"}, status_code=501)
+    from services import migrate_jobs
+    ok, payload, code = migrate_jobs.start([str(u) for u in uids], norm)
+    return JSONResponse(payload, status_code=code)
+
+
+@router.get("/api/storage/migrate/status")
+async def api_storage_migrate_status():
+    """跨盘迁移后台任务状态（简单轮询，§7.7）。"""
+    from services import migrate_jobs
+    return {"ok": True, **migrate_jobs.status()}
 
 
 @router.get("/api/deployment-mode")

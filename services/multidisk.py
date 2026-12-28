@@ -260,7 +260,7 @@ def _owner_root(src: str):
     best = None
     for r in disk_roots():
         nr = os.path.normpath(r)
-        if ns == nr or ns.startswith(nr.rstrip("/") + "/"):
+        if ns == nr or ns.startswith(nr.rstrip("/\\") + os.sep) or ns.startswith(nr.rstrip("/") + "/"):
             if best is None or len(nr) > len(best):
                 best = nr
     return best

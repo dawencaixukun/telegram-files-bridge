@@ -294,6 +294,15 @@ async def _startup():
     # 90-530ms）不放在 startup 里等（会推迟端口就绪），改由 prewarm_cloud_archive 后台任务
     # 在端口打开后并发预热；请求路径自身全部非阻塞。
 
+    # 跨盘迁移崩溃自愈（spec-storage-mode §7.5.4）：启动清残留 *.tgb-migrating
+    try:
+        from services import multidisk as _md
+        _n = _md.cleanup_migrating()
+        if _n:
+            log.info("启动自愈：清理了 %d 个迁移残留临时文件", _n)
+    except Exception as _e:  # noqa: BLE001
+        log.debug("迁移残留清理异常: %s", _e)
+
     # 封面候选过期清理：抽好 1 小时没选封面删候选图（已选的不删）
     try:
         from services.thumb_frame_service import cover_cleanup_loop
