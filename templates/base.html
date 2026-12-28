@@ -77,61 +77,27 @@
         </span>
         <span>
           <div class="name">TG 归档台</div>
-          <div class="ver">v0.1.0 · Beta</div>
+          <div class="ver">v0.1.0 · {{ 'NAS' if deployment_mode() == 'nas' else 'VPS' }}</div>
         </span>
       </div>
 
       <nav>
+        {# 导航清单按部署形态取（spec-storage-mode §3.3）：VPS/NAS 各一份配置，
+           {{ nav_groups() }} 来自 core/templates.py，图标全部复用现有 #ic-* #}
+        {% for g in nav_groups() %}
         <div class="nav-group">
-          <div class="group-label">操作</div>
-          <a class="nav-item {% if active_nav == 'dashboard' %}active{% endif %}" href="/" aria-label="总览">
-            <svg class="nav-icon"><use href="#ic-grid"/></svg><span>总览</span>
+          <div class="group-label">{{ g.label }}</div>
+          {% for it in g['items'] %}
+          <a class="nav-item {% if (it.match == 'page' and active_page == it.key) or (it.match == 'nav' and active_nav == it.key) %}active{% endif %}" href="{{ it.href }}" aria-label="{{ it.label }}">
+            <svg class="nav-icon"><use href="#{{ it.icon }}"/></svg><span>{{ it.label }}</span>
+            {% if it.badge_key == 'running_count' and running_count %}<span class="badge accent">{{ running_count }}</span>{% endif %}
+            {% if it.badge_key == 'local_unarchived' and local_unarchived %}<span class="badge accent">{{ local_unarchived }}</span>{% endif %}
+            {% if it.badge_key == 'isolated_count' and isolated_count %}<span class="badge {{ it.badge_class }}">{{ isolated_count }}</span>{% endif %}
+            {% if it.badge_key == 'cloud_unconfigured' %}<span class="badge">未配置</span>{% endif %}
           </a>
-          <a class="nav-item {% if active_nav == 'submit' %}active{% endif %}" href="/submit" aria-label="提交下载">
-            <svg class="nav-icon"><use href="#ic-download"/></svg><span>提交下载</span>
-          </a>
-          <a class="nav-item {% if active_nav == 'browse' %}active{% endif %}" href="/browse" aria-label="浏览下载">
-            <svg class="nav-icon"><use href="#ic-search"/></svg><span>浏览下载</span>
-          </a>
-          <a class="nav-item {% if active_nav == 'tasks' %}active{% endif %}" href="/tasks" aria-label="任务队列">
-            <svg class="nav-icon"><use href="#ic-list"/></svg><span>任务队列</span>
-            {% if running_count %}<span class="badge accent">{{ running_count }}</span>{% endif %}
-          </a>
+          {% endfor %}
         </div>
-
-        <div class="nav-group">
-          <div class="group-label">资产</div>
-          <a class="nav-item {% if active_page == 'local' %}active{% endif %}" href="/library/local" aria-label="本地缓存">
-            <svg class="nav-icon"><use href="#ic-hdd"/></svg><span>本地缓存</span>
-            {% if local_unarchived %}<span class="badge accent">{{ local_unarchived }}</span>{% endif %}
-          </a>
-          {% if cloud_archive_enabled() %}
-          <a class="nav-item {% if active_page == 'cloud' %}active{% endif %}" href="/library/cloud" aria-label="云端归档">
-            <svg class="nav-icon"><use href="#ic-cloud"/></svg><span>云端归档</span>
-            {% if isolated_count %}<span class="badge danger">{{ isolated_count }}</span>{% endif %}
-          </a>
-          {% endif %}
-          <a class="nav-item {% if active_nav == 'rename' %}active{% endif %}" href="/rename" aria-label="批量重命名">
-            <svg class="nav-icon"><use href="#ic-edit"/></svg><span>批量重命名</span>
-          </a>
-        </div>
-
-        <div class="nav-group">
-          <div class="group-label">监控</div>
-          <a class="nav-item {% if active_nav == 'account' %}active{% endif %}" href="/account" aria-label="账号健康">
-            <svg class="nav-icon"><use href="#ic-activity"/></svg><span>账号健康</span>
-          </a>
-          <a class="nav-item {% if active_nav == 'logs' %}active{% endif %}" href="/logs" aria-label="日志中心">
-            <svg class="nav-icon"><use href="#ic-terminal"/></svg><span>日志中心</span>
-          </a>
-        </div>
-
-        <div class="nav-group">
-          <div class="group-label">系统</div>
-          <a class="nav-item {% if active_nav == 'settings' %}active{% endif %}" href="/settings" aria-label="系统设置">
-            <svg class="nav-icon"><use href="#ic-cog"/></svg><span>系统设置</span>
-          </a>
-        </div>
+        {% endfor %}
       </nav>
 
       <div class="foot">
@@ -358,10 +324,14 @@
         box.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
         fetch('/api/deployment-mode', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
+          },
           body: JSON.stringify({ mode: mode })
         }).then(function (r) { return r.json(); }).then(function (d) {
           if (!d || !d.ok) throw new Error((d && d.message) || '切换失败');
+          try { localStorage.setItem('tg-deployment-mode', mode); } catch (e) {}
           document.body.style.transition = 'opacity .2s ease';
           document.body.style.opacity = '0';
           setTimeout(function () { location.reload(); }, 210);

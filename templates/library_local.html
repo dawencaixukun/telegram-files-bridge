@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}本地缓存 · TG 归档台{% endblock %}
+{% block title %}{{ '本地文件' if deployment_mode() == 'nas' else '本地缓存' }} · TG 归档台{% endblock %}
 {% block page_id %}library-local{% endblock %}
 {% block active_nav %}library{% endblock %}
 {% block active_page %}local{% endblock %}
-{% block page_title %}本地缓存{% endblock %}
-{% block page_subtitle %}管理服务器本地暂存文件与磁盘空间回收{% endblock %}
-{% block ctx_chip %}<span class="ctx-chip">本地缓存 · 在盘 {{ local_unarchived }}</span>{% endblock %}
+{% block page_title %}{{ '本地文件' if deployment_mode() == 'nas' else '本地缓存' }}{% endblock %}
+{% block page_subtitle %}{{ '存放在本地硬盘上的文件与存储卷空间' if deployment_mode() == 'nas' else '管理服务器本地暂存文件与磁盘空间回收' }}{% endblock %}
+{% block ctx_chip %}<span class="ctx-chip">{{ '本地文件' if deployment_mode() == 'nas' else '本地缓存' }} · 在盘 {{ local_unarchived }}</span>{% endblock %}
 
 {% block head %}
 <style>
@@ -456,7 +456,7 @@
           </div>
           <label class="search-box local-search">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-search"/></svg>
-            <input type="search" id="localSearch" placeholder="搜索本地缓存..." aria-label="搜索本地缓存文件" autocomplete="off" spellcheck="false" onchange="event.stopPropagation()">
+            <input type="search" id="localSearch" placeholder="搜索{{ '本地文件' if deployment_mode() == 'nas' else '本地缓存' }}..." aria-label="搜索{{ '本地文件' if deployment_mode() == 'nas' else '本地缓存' }}文件" autocomplete="off" spellcheck="false" onchange="event.stopPropagation()">
           </label>
           <div class="seg local-view-seg" role="tablist" aria-label="视图切换">
             <button type="button" :class="view==='grid'?'active':''" @click="view='grid'" aria-label="网格视图">

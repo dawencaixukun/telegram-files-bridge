@@ -4005,49 +4005,50 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 999px;
-  background: var(--surface-2, rgba(255, 255, 255, .06));
-  border: 1px solid var(--border, rgba(255, 255, 255, .12));
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   gap: 2px;
 }
 .mode-switch button {
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--muted-foreground, #9aa4b2);
+  color: var(--text-2);
   font: inherit;
   font-size: 12px;
   line-height: 1;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
-  transition: background .2s ease, color .2s ease;
+  transition: background var(--dur-med) var(--ease), color var(--dur-med) var(--ease);
 }
 .mode-switch button.active {
-  background: var(--primary, #4f8cff);
-  color: var(--primary-foreground, #fff);
+  background: var(--brand-grad);
+  color: var(--brand-ink);
   font-weight: 600;
 }
-.mode-switch button:not(.active):hover { color: var(--foreground, #e6edf3); }
+.mode-switch button:not(.active):hover { color: var(--text-1); }
 .mode-switch button[disabled] { opacity: .5; cursor: progress; }
 @media (max-width: 720px) {
   .mode-switch button { padding: 5px 9px; }
 }
 
-/* ---------- 初始化引导：部署形态两张卡（ui-nas-01 §1） ---------- */
+/* ---------- 初始化引导 / 设置页：部署形态两张卡（ui-nas-01 §1） ---------- */
 .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .mode-card {
   position: relative; display: flex; flex-direction: column; gap: 4px;
-  padding: 12px; border-radius: 12px; cursor: pointer;
-  border: 1px solid var(--border, rgba(255,255,255,.12));
-  background: var(--surface-2, rgba(255,255,255,.04));
-  transition: border-color .15s ease, background .15s ease;
+  padding: 12px; border-radius: var(--radius-control); cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
+.mode-card:hover { border-color: var(--border-hover); }
 .mode-card input { position: absolute; opacity: 0; pointer-events: none; }
 .mode-card.selected {
-  border-color: var(--primary, #4f8cff);
-  background: color-mix(in srgb, var(--primary, #4f8cff) 12%, transparent);
+  border-color: var(--brand);
+  background: var(--brand-wash);
 }
-.mode-card .mc-title { font-weight: 600; font-size: 14px; }
-.mode-card .mc-sub { font-size: 12px; color: var(--text-2, #9aa4b2); line-height: 1.4; }
+.mode-card .mc-title { font-weight: 600; font-size: 14px; color: var(--text-1); }
+.mode-card .mc-sub { font-size: 12px; color: var(--text-2); line-height: 1.4; }
 @media (max-width: 480px) { .mode-cards { grid-template-columns: 1fr; } }

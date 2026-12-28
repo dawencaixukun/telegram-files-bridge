@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "partials/_macros.html" import pill %}
-{% block title %}云端归档 · TG 归档台{% endblock %}
+{% block title %}{{ '网盘备份' if deployment_mode() == 'nas' else '云端归档' }} · TG 归档台{% endblock %}
 {% block page_id %}library-cloud{% endblock %}
 {% block active_nav %}library{% endblock %}
 {% block active_page %}cloud{% endblock %}
-{% block page_title %}云端归档{% endblock %}
-{% block page_subtitle %}浏览已同步至 OpenList 网盘的归档媒体库{% endblock %}
+{% block page_title %}{{ '网盘备份' if deployment_mode() == 'nas' else '云端归档' }}{% endblock %}
+{% block page_subtitle %}{{ '可选：浏览二次备份到 OpenList 网盘的归档' if deployment_mode() == 'nas' else '浏览已同步至 OpenList 网盘的归档媒体库' }}{% endblock %}
 {% block ctx_chip %}<span class="ctx-chip">共 {{ cloud_files|length }} 个文件</span>{% endblock %}
 
 {% block head %}

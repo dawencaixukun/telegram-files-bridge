@@ -240,13 +240,44 @@
       window.location.reload();
     };
 
+    /* 存储模式二选一（spec-storage-mode §2.1）：选中即提交，立即生效并重载壳 */
+    function setupStorageMode() {
+      var box = document.getElementById('settingsModeCards');
+      if (!box) return;
+      box.addEventListener('change', function (ev) {
+        var inp = ev.target;
+        if (!inp || inp.type !== 'radio') return;
+        var mode = inp.value;
+        if (box.dataset.busy === '1') return;
+        box.dataset.busy = '1';
+        fetch('/api/deployment-mode', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : ''
+          },
+          body: JSON.stringify({ mode: mode })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.message) || '切换失败');
+          try { localStorage.setItem('tg-deployment-mode', mode); } catch (e) {}
+          window.location.reload();
+        }).catch(function (e) {
+          box.dataset.busy = '';
+          var msg = (e && e.message) ? e.message : '网络错误';
+          if (window.__toast) window.__toast('切换失败', 'error', msg); else alert('切换失败：' + msg);
+        });
+      });
+    }
+
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
         setupSubnav();
+        setupStorageMode();
         setTimeout(notifyRestore, 0);
       });
     } else {
       setupSubnav();
+      setupStorageMode();
       setTimeout(notifyRestore, 0);
     }
   })();
@@ -524,6 +555,42 @@
 
       <!-- 分类 2：存储与 OpenList -->
       <section class="set-cat" id="set-cat-storage" data-set-panel="storage" role="tabpanel" aria-labelledby="set-tab-storage" hidden>
+        <!-- 存储模式（spec-storage-mode §2.1）：二选一，改完立即生效并写进 state/.ui_config.json -->
+        <div class="card" id="storageModeCard">
+          <div class="set-card-head">
+            <span class="icon-orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-hdd"/></svg></span>
+            <div class="st-text">
+              <div class="st-title">存储模式</div>
+              <div class="st-sub">决定界面用 VPS 版还是 NAS 版、以及新任务的默认保存方式；改完立即生效，重启后保持</div>
+            </div>
+            <div class="st-aside">
+              <span class="pill archived"><span class="p-dot"></span><span id="storageModePill">{{ 'NAS 本地优先' if deployment_mode() == 'nas' else 'VPS 云端优先' }}</span></span>
+            </div>
+          </div>
+          <div class="set-list">
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">当前模式</div>
+                <div class="sr-desc">只改默认值与界面清单：不删除、不搬动已有文件，也不回溯修改历史规则</div>
+              </div>
+              <div class="sr-control grow">
+                <div class="mode-cards" id="settingsModeCards" role="radiogroup" aria-label="存储模式" style="width:100%;">
+                  <label class="mode-card {% if deployment_mode() != 'nas' %}selected{% endif %}" data-mode="vps">
+                    <input type="radio" name="settings_deployment_mode" value="vps" {% if deployment_mode() != 'nas' %}checked{% endif %}>
+                    <span class="mc-title">VPS 云端优先</span>
+                    <span class="mc-sub">云端归档为主；磁盘满时保留自动熔断清理</span>
+                  </label>
+                  <label class="mode-card {% if deployment_mode() == 'nas' %}selected{% endif %}" data-mode="nas">
+                    <input type="radio" name="settings_deployment_mode" value="nas" {% if deployment_mode() == 'nas' %}checked{% endif %}>
+                    <span class="mc-title">NAS 本地优先</span>
+                    <span class="mc-sub">本地硬盘为主；满盘只暂停下载并提醒，绝不自动删文件</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- OpenList 云端存储 -->
         <div class="card" x-data="openlistCard()" x-init="load()">
           <div class="set-card-head">
@@ -910,11 +977,16 @@
 
             <div class="set-row">
               <div class="sr-info">
+                {% if deployment_mode() == 'nas' %}
+                <div class="sr-label">自动清理（NAS 下不生效）</div>
+                <div class="sr-desc">本地优先模式满盘时只暂停下载并提醒，<b>不会自动删除任何用户文件</b></div>
+                {% else %}
                 <div class="sr-label">自动熔断</div>
                 <div class="sr-desc">磁盘占用达到高水位时暂停归档，回落到低水位后恢复</div>
+                {% endif %}
               </div>
               <div class="sr-control">
-                <label class="set-switch" title="自动熔断">
+                <label class="set-switch" title="{% if deployment_mode() == 'nas' %}自动清理（本地优先下不生效）{% else %}自动熔断{% endif %}">
                   <span class="switch"><input type="checkbox" x-model="cfg.diskAutoClean"><span class="track"></span></span>
                   <span class="sr-only">自动熔断</span>
                 </label>

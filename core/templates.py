@@ -30,7 +30,6 @@ templates.env.filters["fmt_time"] = _fmt_time
 templates.env.filters["fmt_dur"] = _fmt_dur
 
 # 部署形态（vps/nas）：模板全局以函数形式注入，渲染时读实时值（切换即时生效）。
-# 云端归档入口可见性：NAS 形态且 OpenList 未配置时隐藏（设计稿 ui-nas-01 §2）。
 def _tpl_deployment_mode() -> str:
     try:
         from core.state import deployment_mode as _m
@@ -39,14 +38,13 @@ def _tpl_deployment_mode() -> str:
         return "vps"
 
 
-def _tpl_cloud_archive_enabled() -> bool:
-    if _tpl_deployment_mode() != "nas":
-        return True  # VPS 形态永远保留云端归档
+def _tpl_openlist_configured() -> bool:
+    """OpenList（网盘）是否已配置：未配置时 NAS 版只显示中性「未配置」，不算故障。"""
     try:
         from core.state import _OPENLIST
         return bool(_OPENLIST.get("baseUrl") or _OPENLIST.get("username"))
     except Exception:
-        return True
+        return False
 
 
 def _tpl_nas_data_dir() -> str:
@@ -57,8 +55,67 @@ def _tpl_nas_data_dir() -> str:
         return ""
 
 
+# ---------------------------------------------------------------------
+# 侧边栏导航清单（spec-storage-mode §3.1 / §3.3，designer ui-nas-01 §2）
+# 两个专版各一份配置，base.html 只跑一个 {% for g in nav_groups() %} 循环，
+# 不复制页面模板；图标只复用现有 #ic-*，NAS 版不新增图标。
+# 两边「资产」组内项数一致（3 项），只差顺序与措辞，侧栏不跳位：
+#   VPS：云端归档在前、本地缓存第二，隔离计数亮 badge danger；
+#   NAS：本地文件在前、云端降级为「网盘备份」，不亮隔离红点；
+#        未配网盘时显示中性「未配置」徽标。
+# ---------------------------------------------------------------------
+def _nav_item(key: str, label: str, href: str, icon: str, match: str,
+              badge_key: str = "", badge_class: str = "accent") -> Dict[str, Any]:
+    return {"key": key, "label": label, "href": href, "icon": icon,
+            "match": match,          # 'page' 比 active_page / 'nav' 比 active_nav
+            "badge_key": badge_key, "badge_class": badge_class}
+
+
+def _nav_groups_for(mode: str, openlist_ok: bool) -> List[Dict[str, Any]]:
+    ops = [
+        _nav_item("dashboard", "总览", "/", "ic-grid", "nav"),
+        _nav_item("submit", "提交下载", "/submit", "ic-download", "nav"),
+        _nav_item("browse", "浏览下载", "/browse", "ic-search", "nav"),
+        _nav_item("tasks", "任务队列", "/tasks", "ic-list", "nav",
+                  "running_count", "accent"),
+    ]
+    if mode == "nas":
+        local_item = _nav_item("local", "本地文件", "/library/local", "ic-hdd",
+                               "page", "local_unarchived", "accent")
+        cloud_item = _nav_item("cloud", "网盘备份", "/library/cloud", "ic-cloud",
+                               "page", "" if openlist_ok else "cloud_unconfigured", "")
+        asset_items = [local_item, cloud_item]
+    else:
+        cloud_item = _nav_item("cloud", "云端归档", "/library/cloud", "ic-cloud",
+                               "page", "isolated_count", "danger")
+        local_item = _nav_item("local", "本地缓存", "/library/local", "ic-hdd",
+                               "page", "local_unarchived", "accent")
+        asset_items = [cloud_item, local_item]
+    asset_items.append(_nav_item("rename", "批量重命名", "/rename", "ic-edit", "nav"))
+    return [
+        {"label": "操作", "items": ops},
+        {"label": "资产", "items": asset_items},
+        {"label": "监控", "items": [
+            _nav_item("account", "账号健康", "/account", "ic-activity", "nav"),
+            _nav_item("logs", "日志中心", "/logs", "ic-terminal", "nav"),
+        ]},
+        {"label": "系统", "items": [
+            _nav_item("settings", "系统设置", "/settings", "ic-cog", "nav"),
+        ]},
+    ]
+
+
+def _tpl_nav_groups() -> List[Dict[str, Any]]:
+    try:
+        mode = _tpl_deployment_mode()
+        return _nav_groups_for(mode, _tpl_openlist_configured())
+    except Exception:
+        return _nav_groups_for("vps", True)
+
+
 templates.env.globals["deployment_mode"] = _tpl_deployment_mode
-templates.env.globals["cloud_archive_enabled"] = _tpl_cloud_archive_enabled
+templates.env.globals["openlist_configured"] = _tpl_openlist_configured
+templates.env.globals["nav_groups"] = _tpl_nav_groups
 templates.env.globals["nas_data_dir"] = _tpl_nas_data_dir
 
 

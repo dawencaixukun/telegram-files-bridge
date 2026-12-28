@@ -16,13 +16,13 @@
     <span>已用 {{ (_ns.used / 1073741824)|round(1) }} GB · 剩余 {{ (_ns.free / 1073741824)|round(1) }} GB</span>
     <span class="tnum">{{ (_ns.usedPct * 100)|round(1) }}%</span>
   </div>
-  <div style="height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;">
-    <div style="height:100%;width:{{ [(_ns.usedPct * 100), 100]|min }}%;background:{{ '#ef4444' if _ns.anyFull else ('#f59e0b' if _ns.anyWarn else '#22c55e') }};"></div>
+  <div style="height:8px;border-radius:99px;background:var(--glass-bg-strong);overflow:hidden;">
+    <div style="height:100%;width:{{ [(_ns.usedPct * 100), 100]|min }}%;background:{{ 'var(--err)' if _ns.anyFull else ('var(--warn)' if _ns.anyWarn else 'var(--ok)') }};"></div>
   </div>
   {% if _ns.anyFull %}
-  <div class="alert error" style="margin-top:10px;">有磁盘已满：下载已暂停并提醒，<b>不会自动删除你的任何文件</b>。清理空间后重启即可恢复。</div>
+  <div class="alert error" style="margin-top:10px;">有磁盘已到暂停线：该盘不再接收新文件并已提醒，<b>不会自动删除你的任何文件</b>；腾出空间后自动恢复。</div>
   {% elif _ns.anyWarn %}
-  <div class="alert" style="margin-top:10px;">磁盘用量已过 80%，注意及时清理。</div>
+  <div class="alert" style="margin-top:10px;">磁盘用量已过预警线，注意及时清理。</div>
   {% endif %}
   <details style="margin-top:8px;">
     <summary style="cursor:pointer;font-size:13px;">展开看每块盘</summary>
@@ -33,8 +33,8 @@
           <span>{{ d.path }}</span>
           <span class="tnum">{{ (d.usedPct * 100)|round(1) }}%（剩 {{ (d.free / 1073741824)|round(1) }} GB）</span>
         </div>
-        <div style="height:5px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:3px;">
-          <div style="height:100%;width:{{ [ (d.usedPct * 100), 100 ]|min }}%;background:{{ '#ef4444' if d.state == 'full' else ('#f59e0b' if d.state == 'warn' else '#22c55e') }};"></div>
+        <div style="height:5px;border-radius:99px;background:var(--glass-bg-strong);overflow:hidden;margin-top:3px;">
+          <div style="height:100%;width:{{ [ (d.usedPct * 100), 100 ]|min }}%;background:{{ 'var(--err)' if d.state == 'full' else ('var(--warn)' if d.state == 'warn' else 'var(--ok)') }};"></div>
         </div>
       </div>
       {% endfor %}
