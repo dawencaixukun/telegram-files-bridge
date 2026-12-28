@@ -62,6 +62,18 @@ templates.env.globals["cloud_archive_enabled"] = _tpl_cloud_archive_enabled
 templates.env.globals["nas_data_dir"] = _tpl_nas_data_dir
 
 
+def _tpl_nas_storage():
+    """NAS 首屏容量横条数据（合计 + 逐盘）；任何异常回退 None 不炸首页。"""
+    try:
+        from services import multidisk
+        return multidisk.disk_summary()
+    except Exception:
+        return None
+
+
+templates.env.globals["nas_storage"] = _tpl_nas_storage
+
+
 # ---------------------------------------------------------------------
 # 静态资源版本戳：按文件内容哈希自动生成
 # ---------------------------------------------------------------------

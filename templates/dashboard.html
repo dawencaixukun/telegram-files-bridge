@@ -8,6 +8,40 @@
 
 {% block content %}
 {% set _disk = (stats.get('disk') if stats else none) or {'used_gb': 0, 'total_gb': 0, 'pct': 0} %}
+{% if deployment_mode() == 'nas' and nas_storage() %}
+{% set _ns = nas_storage() %}
+<div class="card u-mb5 nas-cap" id="nasCapBar">
+  <div class="k-head">本地存储总容量 <span class="hint" style="font-weight:400;">共 {{ _ns.disks|length }} 块盘</span></div>
+  <div style="display:flex;justify-content:space-between;font-size:13px;margin:8px 0 6px;">
+    <span>已用 {{ (_ns.used / 1073741824)|round(1) }} GB · 剩余 {{ (_ns.free / 1073741824)|round(1) }} GB</span>
+    <span class="tnum">{{ (_ns.usedPct * 100)|round(1) }}%</span>
+  </div>
+  <div style="height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;">
+    <div style="height:100%;width:{{ [(_ns.usedPct * 100), 100]|min }}%;background:{{ '#ef4444' if _ns.anyFull else ('#f59e0b' if _ns.anyWarn else '#22c55e') }};"></div>
+  </div>
+  {% if _ns.anyFull %}
+  <div class="alert error" style="margin-top:10px;">有磁盘已满：下载已暂停并提醒，<b>不会自动删除你的任何文件</b>。清理空间后重启即可恢复。</div>
+  {% elif _ns.anyWarn %}
+  <div class="alert" style="margin-top:10px;">磁盘用量已过 80%，注意及时清理。</div>
+  {% endif %}
+  <details style="margin-top:8px;">
+    <summary style="cursor:pointer;font-size:13px;">展开看每块盘</summary>
+    <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+      {% for d in _ns.disks %}
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;">
+          <span>{{ d.path }}</span>
+          <span class="tnum">{{ (d.usedPct * 100)|round(1) }}%（剩 {{ (d.free / 1073741824)|round(1) }} GB）</span>
+        </div>
+        <div style="height:5px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:3px;">
+          <div style="height:100%;width:{{ [ (d.usedPct * 100), 100 ]|min }}%;background:{{ '#ef4444' if d.state == 'full' else ('#f59e0b' if d.state == 'warn' else '#22c55e') }};"></div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+</div>
+{% endif %}
 <!-- 顶部 3 张 KPI 卡片：累计下载/上传 · 本地磁盘占用 · 云端归档累计 -->
 <div class="grid g-3 u-mb5">
   {% for k in (stats.get('kpis') if stats else []) %}
