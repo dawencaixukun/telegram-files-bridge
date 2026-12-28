@@ -928,7 +928,7 @@ def _notify_config_save() -> None:
 # 5b. 界面偏好（安静模式/遮蔽）：存服务端，跨设备、清缓存后仍生效
 # ---------------------------------------------------------------------
 _UI_CONFIG_FILE = paths.state(".ui_config.json")
-_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False}
+_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False, "deployment_mode": "vps", "nas_data_dir": ""}
 
 
 def _ui_config_load() -> None:
@@ -940,6 +940,11 @@ def _ui_config_load() -> None:
         d = load_json(_UI_CONFIG_FILE)
         ok = isinstance(d, dict) and isinstance(d.get("quiet_mask"), bool)
         _UI_CONFIG["quiet_mask"] = d["quiet_mask"] if ok else False
+        # 部署形态（gtask_aa38a05a56 初始化引导第一问的落点）：
+        # vps（默认）/ nas；缺失或不合法一律回退 vps，行为与旧版一致
+        mode = d.get("deployment_mode")
+        _UI_CONFIG["deployment_mode"] = mode if mode in ("vps", "nas") else "vps"
+        _UI_CONFIG["nas_data_dir"] = str(d.get("nas_data_dir") or "")
         if ok:
             log.info("已恢复界面偏好（安静模式/遮蔽: %s）", _UI_CONFIG["quiet_mask"])
     except Exception as e:  # noqa: BLE001
@@ -949,7 +954,11 @@ def _ui_config_load() -> None:
 
 def _ui_config_save() -> None:
     try:
-        save_json(_UI_CONFIG_FILE, {"quiet_mask": bool(_UI_CONFIG.get("quiet_mask"))}, indent=2)
+        save_json(_UI_CONFIG_FILE, {
+            "quiet_mask": bool(_UI_CONFIG.get("quiet_mask")),
+            "deployment_mode": str(_UI_CONFIG.get("deployment_mode") or "vps"),
+            "nas_data_dir": str(_UI_CONFIG.get("nas_data_dir") or ""),
+        }, indent=2)
     except Exception as e:  # noqa: BLE001
         log.warning("保存 .ui_config.json 异常: %s", e)
 
@@ -957,6 +966,28 @@ def _ui_config_save() -> None:
 def quiet_mask_enabled() -> bool:
     """服务端记录的安静模式（遮蔽）状态。"""
     return bool(_UI_CONFIG.get("quiet_mask", False))
+
+
+def deployment_mode() -> str:
+    """当前部署形态：'vps'（默认）或 'nas'。决定默认 UI、云端预热与体检项裁剪。"""
+    return "nas" if _UI_CONFIG.get("deployment_mode") == "nas" else "vps"
+
+
+def nas_data_dir() -> str:
+    """NAS 形态下的本地数据目录（宿主侧路径，仅展示用）。"""
+    return str(_UI_CONFIG.get("nas_data_dir") or "")
+
+
+def set_deployment_mode(mode: str, data_dir: str = "") -> str:
+    """设置部署形态并原子落盘；非法值抛 ValueError，由路由层转 400。"""
+    m = str(mode or "").strip().lower()
+    if m not in ("vps", "nas"):
+        raise ValueError("deployment_mode 仅支持 vps / nas")
+    _UI_CONFIG["deployment_mode"] = m
+    _UI_CONFIG["nas_data_dir"] = str(data_dir or "").strip()
+    _ui_config_save()
+    log.info("部署形态已切换为 %s（数据目录: %r）", m, _UI_CONFIG["nas_data_dir"])
+    return m
 
 
 _BATCH_RETRY_LOCK = asyncio.Lock()

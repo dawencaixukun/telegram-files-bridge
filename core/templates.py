@@ -29,6 +29,38 @@ templates.env.filters["fmt_size"] = _fmt_size
 templates.env.filters["fmt_time"] = _fmt_time
 templates.env.filters["fmt_dur"] = _fmt_dur
 
+# 部署形态（vps/nas）：模板全局以函数形式注入，渲染时读实时值（切换即时生效）。
+# 云端归档入口可见性：NAS 形态且 OpenList 未配置时隐藏（设计稿 ui-nas-01 §2）。
+def _tpl_deployment_mode() -> str:
+    try:
+        from core.state import deployment_mode as _m
+        return _m()
+    except Exception:
+        return "vps"
+
+
+def _tpl_cloud_archive_enabled() -> bool:
+    if _tpl_deployment_mode() != "nas":
+        return True  # VPS 形态永远保留云端归档
+    try:
+        from core.state import _OPENLIST
+        return bool(_OPENLIST.get("baseUrl") or _OPENLIST.get("username"))
+    except Exception:
+        return True
+
+
+def _tpl_nas_data_dir() -> str:
+    try:
+        from core.state import nas_data_dir as _d
+        return _d()
+    except Exception:
+        return ""
+
+
+templates.env.globals["deployment_mode"] = _tpl_deployment_mode
+templates.env.globals["cloud_archive_enabled"] = _tpl_cloud_archive_enabled
+templates.env.globals["nas_data_dir"] = _tpl_nas_data_dir
+
 
 # ---------------------------------------------------------------------
 # 静态资源版本戳：按文件内容哈希自动生成

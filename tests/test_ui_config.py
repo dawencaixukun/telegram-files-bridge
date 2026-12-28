@@ -49,7 +49,8 @@ class UiConfigStateTest(unittest.TestCase):
         state._UI_CONFIG["quiet_mask"] = True
         state._ui_config_save()
         with open(self.file, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"quiet_mask": True})
+            self.assertEqual(json.load(f), {
+                "quiet_mask": True, "deployment_mode": "vps", "nas_data_dir": ""})
         # 无残留 tmp
         self.assertFalse([n for n in os.listdir(self.tmp) if ".tmp." in n])
         state._UI_CONFIG["quiet_mask"] = False
@@ -121,7 +122,8 @@ class UiConfigEndpointTest(unittest.TestCase):
             _mk_post(json.dumps({"quiet_mask": True}).encode())))
         self.assertEqual(resp["quiet_mask"], True)
         with open(self.file, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"quiet_mask": True})
+            self.assertEqual(json.load(f), {
+                "quiet_mask": True, "deployment_mode": "vps", "nas_data_dir": ""})
         resp = asyncio.run(self._mod.api_ui_quiet_mask_set(
             _mk_post(json.dumps({"quiet_mask": False}).encode())))
         self.assertEqual(resp["quiet_mask"], False)
@@ -136,3 +138,44 @@ class UiConfigEndpointTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeploymentModeTest(unittest.TestCase):
+    """部署形态（vps/nas）持久化与校验 — gtask_0d47846961 底座。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tgb-depmode-")
+        self.file = os.path.join(self.tmp, ".ui_config.json")
+        self._orig_file = state._UI_CONFIG_FILE
+        self._orig_cfg = dict(state._UI_CONFIG)
+        state._UI_CONFIG_FILE = self.file
+        state._UI_CONFIG.update({"deployment_mode": "vps", "nas_data_dir": ""})
+
+    def tearDown(self):
+        state._UI_CONFIG_FILE = self._orig_file
+        state._UI_CONFIG.clear()
+        state._UI_CONFIG.update(self._orig_cfg)
+
+    def test_default_is_vps(self):
+        state._UI_CONFIG["deployment_mode"] = "garbage"
+        self.assertEqual(state.deployment_mode(), "vps")
+
+    def test_set_nas_persists_roundtrip(self):
+        state.set_deployment_mode("nas", "/vol1/docker/tgb")
+        self.assertEqual(state.deployment_mode(), "nas")
+        self.assertEqual(state.nas_data_dir(), "/vol1/docker/tgb")
+        state._UI_CONFIG.update({"deployment_mode": "vps", "nas_data_dir": ""})
+        state._ui_config_load()
+        self.assertEqual(state.deployment_mode(), "nas")
+        self.assertEqual(state.nas_data_dir(), "/vol1/docker/tgb")
+
+    def test_invalid_mode_rejected(self):
+        with self.assertRaises(ValueError):
+            state.set_deployment_mode("mac")
+
+    def test_old_config_without_mode_defaults_vps(self):
+        with open(self.file, "w", encoding="utf-8") as f:
+            json.dump({"quiet_mask": True}, f)
+        state._UI_CONFIG["deployment_mode"] = "nas"
+        state._ui_config_load()
+        self.assertEqual(state.deployment_mode(), "vps")

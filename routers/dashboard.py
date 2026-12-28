@@ -46,8 +46,12 @@ async def health():
     它），另开 backend 字段。ping 自带 TTL 缓存，频繁探测不会打穿后端。
     """
     backend_ok, backend_msg = await BACKEND.ping()
+    # rqbit 版本：rqbit 的 HTTP API 没有版本端点，由 compose 注入 RQBIT_VERSION
+    # 环境变量（与 rqbit 镜像标签同源）；体检卡直接显示，镜像装错当场现形。
+    rqbit_ver = os.environ.get("RQBIT_VERSION", "").strip()
     return {
         "ok": True,
         "backend": {"ok": backend_ok, "message": backend_msg},
+        "rqbit": {"version": rqbit_ver},
     }
 

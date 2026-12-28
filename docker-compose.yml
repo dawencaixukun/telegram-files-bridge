@@ -25,6 +25,8 @@ services:
       - TG_DATA_DIR=/data
       - TG_DOWNLOAD_DIR=/data/downloads/tg
       - RQBIT_HTTP_API=http://rqbit:3030
+      # rqbit 版本（与 rqbit 服务 image 标签同源）；/health 与体检卡展示用
+      - RQBIT_VERSION=9.1.0
       # 未接网盘就保持空/默认；接了 OpenList 再改成 http://openlist:5244
       - OPENLIST_URL=${OPENLIST_URL:-http://127.0.0.1:5244}
       - TZ=${TZ:-Asia/Shanghai}

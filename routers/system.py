@@ -123,6 +123,26 @@ async def api_logs_txt():
                     headers={"Content-Disposition": f'attachment; filename="bridge-logs-{stamp}.txt"'})
 
 
+@router.get("/api/deployment-mode")
+async def api_deployment_mode_get():
+    """当前部署形态（vps/nas）与 NAS 数据目录。"""
+    return {"ok": True, "mode": deployment_mode(), "nasDataDir": nas_data_dir()}
+
+
+@router.post("/api/deployment-mode")
+async def api_deployment_mode_set(request: Request):
+    """设置部署形态。body: {"mode": "vps"|"nas", "dataDir"?: "..."} """
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    try:
+        mode = set_deployment_mode(str(d.get("mode") or ""), str(d.get("dataDir") or ""))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
+    return {"ok": True, "mode": mode, "nasDataDir": nas_data_dir()}
+
+
 @router.get("/api/system/doctor")
 async def api_system_doctor():
     """System Doctor 全链路系统健康与依赖一键自检接口。"""

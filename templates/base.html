@@ -105,10 +105,12 @@
             <svg class="nav-icon"><use href="#ic-hdd"/></svg><span>本地缓存</span>
             {% if local_unarchived %}<span class="badge accent">{{ local_unarchived }}</span>{% endif %}
           </a>
+          {% if cloud_archive_enabled() %}
           <a class="nav-item {% if active_page == 'cloud' %}active{% endif %}" href="/library/cloud" aria-label="云端归档">
             <svg class="nav-icon"><use href="#ic-cloud"/></svg><span>云端归档</span>
             {% if isolated_count %}<span class="badge danger">{{ isolated_count }}</span>{% endif %}
           </a>
+          {% endif %}
           <a class="nav-item {% if active_nav == 'rename' %}active{% endif %}" href="/rename" aria-label="批量重命名">
             <svg class="nav-icon"><use href="#ic-edit"/></svg><span>批量重命名</span>
           </a>
@@ -168,6 +170,11 @@
         </div>
         <div class="spacer"></div>
         <div class="actions">
+          <div class="mode-switch" id="modeSwitch" role="group" aria-label="界面形态切换"
+               title="切换 VPS / NAS 界面">
+            <button type="button" data-mode="vps" class="{% if deployment_mode() == 'vps' %}active{% endif %}">VPS</button>
+            <button type="button" data-mode="nas" class="{% if deployment_mode() == 'nas' %}active{% endif %}">NAS</button>
+          </div>
           <div class="top-search" role="search" title="全局搜索（Ctrl / ⌘ + K）" onclick="window.__openSpotlightSearch && window.__openSpotlightSearch()">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input type="text" placeholder="搜索文件或任务..." readonly aria-label="全局搜索" tabindex="-1">
@@ -336,6 +343,36 @@
       <symbol id="ic-broom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 3l-7 7"/><path d="M14 6l4 4"/><path d="M5 21c1-4 3-7 7-9l3 3c-2 4-5 6-9 7z"/></symbol>
     </defs>
   </svg>
+
+  <script>
+    /* 部署形态切换（ui-nas-01 §2）：点 VPS|NAS → POST /api/deployment-mode → 0.2s 淡出后重载，
+       记住上次选择由服务端配置负责（跨设备生效）。失败则还原按钮态并提示。 */
+    (function () {
+      var box = document.getElementById('modeSwitch');
+      if (!box || !window.fetch) return;
+      box.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-mode]');
+        if (!btn || btn.classList.contains('active') || box.dataset.busy) return;
+        var mode = btn.dataset.mode;
+        box.dataset.busy = '1';
+        box.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+        fetch('/api/deployment-mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: mode })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.message) || '切换失败');
+          document.body.style.transition = 'opacity .2s ease';
+          document.body.style.opacity = '0';
+          setTimeout(function () { location.reload(); }, 210);
+        }).catch(function (e) {
+          box.dataset.busy = '';
+          box.querySelectorAll('button').forEach(function (b) { b.disabled = false; });
+          alert('切换失败：' + (e && e.message ? e.message : '网络错误'));
+        });
+      });
+    })();
+  </script>
 
   <script>
     /* 顶栏后端延迟指示：真实探测 /health 往返耗时（不伪造数值） */

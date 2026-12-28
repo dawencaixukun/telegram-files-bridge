@@ -3999,3 +3999,37 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* ---------- 部署形态切换（ui-nas-01 §2）：顶栏 VPS | NAS 分段开关 ---------- */
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface-2, rgba(255, 255, 255, .06));
+  border: 1px solid var(--border, rgba(255, 255, 255, .12));
+  gap: 2px;
+}
+.mode-switch button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground, #9aa4b2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .2s ease, color .2s ease;
+}
+.mode-switch button.active {
+  background: var(--primary, #4f8cff);
+  color: var(--primary-foreground, #fff);
+  font-weight: 600;
+}
+.mode-switch button:not(.active):hover { color: var(--foreground, #e6edf3); }
+.mode-switch button[disabled] { opacity: .5; cursor: progress; }
+@media (max-width: 720px) {
+  .mode-switch button { padding: 5px 9px; }
+}
