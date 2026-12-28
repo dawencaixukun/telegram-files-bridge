@@ -109,6 +109,21 @@ class MultiDiskTest(unittest.TestCase):
         self.assertFalse(os.path.exists(res))
         self.assertTrue(os.path.exists(keep))
 
+
+
+    def test_download_base_single_disk_unchanged(self):
+        # 未配置 TG_DATA_DIRS → 原样返回下载基准目录（12b 单盘不回归）
+        os.environ.pop("TG_DATA_DIRS", None)
+        root = os.path.join(self.a, "downloads", "tg")
+        self.assertEqual(multidisk.download_base_for(root), root)
+
+    def test_download_base_multidisk_uses_picked_disk(self):
+        from unittest import mock
+        root = os.path.join(self.a, "downloads", "tg")
+        with mock.patch.object(multidisk, "disk_configured", return_value=True),              mock.patch.object(multidisk, "_owner_root", return_value=self.a),              mock.patch.object(multidisk, "pick_disk", return_value=self.b):
+            got = multidisk.download_base_for(root)
+        self.assertEqual(os.path.normpath(got), os.path.normpath(os.path.join(self.b, "downloads", "tg")))
+
     # ---- 结构 ----
     def test_summary_shape(self):
         s = multidisk.disk_summary()

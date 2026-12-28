@@ -353,3 +353,20 @@ def cleanup_migrating(*roots: str) -> int:
                     except OSError:
                         pass
     return n
+
+def download_base_for(default_root: str) -> str:
+    """下载落盘基准目录（§7.4）：多盘配置时按 pick_disk 选盘，并把 default_root
+    相对它所在数据盘的子路径原样拼到目标盘下；单盘/未配置时原样返回 default_root。"""
+    if not disk_configured():
+        return default_root
+    try:
+        owner = _owner_root(default_root) or _owner_root(os.path.dirname(default_root))
+        rel = os.path.relpath(default_root, owner) if owner else ""
+        if rel in (".", ""):
+            rel = ""
+        picked = pick_disk(0, load_last_choice() or None)
+        if not picked:
+            return default_root
+        return os.path.join(picked, rel) if rel else picked
+    except Exception:
+        return default_root

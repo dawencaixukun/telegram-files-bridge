@@ -1522,7 +1522,15 @@ class KurigramBackend:
 
     def _download_dir(self, tg_id: int, type_: str) -> str:
         sub = {"video": "videos", "photo": "photos"}.get(type_, "files")
-        path = os.path.join(self.download_root, f"kurigram-{tg_id}", sub)
+        # 多盘选盘（spec-storage-mode §7.4）：配了 TG_DATA_DIRS 时按「剩余最多/上次选择」
+        # 选盘，相对数据盘根的目录结构原样保留；单盘未配置时与旧行为完全一致。
+        base = self.download_root
+        try:
+            from services import multidisk
+            base = multidisk.download_base_for(self.download_root)
+        except Exception:
+            base = self.download_root
+        path = os.path.join(base, f"kurigram-{tg_id}", sub)
         os.makedirs(path, exist_ok=True)
         return path
 

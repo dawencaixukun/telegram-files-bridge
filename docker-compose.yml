@@ -24,6 +24,8 @@ services:
       # 改这里：群晖 /volume1/docker/tgb，飞牛 /vol1/docker/tgb
       - TG_DATA_DIR=/data
       - TG_DOWNLOAD_DIR=/data/downloads/tg
+      # 多盘（可选）：多块盘的数据根，逗号分隔；默认空 = 单盘（TG_DATA_DIR）
+      - TG_DATA_DIRS=${TG_DATA_DIRS:-}
       - RQBIT_HTTP_API=http://rqbit:3030
       # rqbit 版本（与 rqbit 服务 image 标签同源）；/health 与体检卡展示用
       - RQBIT_VERSION=9.1.0
