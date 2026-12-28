@@ -24,9 +24,15 @@ def image_exists(image: str) -> bool:
             capture_output=True, text=True, timeout=30).stdout
         import json
         tok = json.loads(token).get("token", "")
+        # GHCR 是 OCI 索引（多架构 manifest list）：不带 Accept 头会被判 404
         r = subprocess.run(
             ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-             "-H", f"Authorization: Bearer {tok}", url],
+             "-H", f"Authorization: Bearer {tok}",
+             "-H", "Accept: application/vnd.oci.image.index.v1+json, "
+                   "application/vnd.oci.image.manifest.v1+json, "
+                   "application/vnd.docker.distribution.manifest.list.v2+json, "
+                   "application/vnd.docker.distribution.manifest.v2+json",
+             url],
             capture_output=True, text=True, timeout=30)
         return r.stdout.strip() == "200"
     # docker hub

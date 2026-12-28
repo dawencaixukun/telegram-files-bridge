@@ -13,11 +13,15 @@
 # 不包含 OpenList（NAS 以本地存储为主；要用网盘归档，自己起 OpenList
 # 再把 OPENLIST_URL 指过去）。rqbit 用官方镜像并钉住 9.1.0 —— 与 vps1 上
 # rqbit.service 实测契约一致（代码里的客户端是按 9.1.0 校准的）。
+#
+# tgb 本体走预构建镜像 ghcr.io/dawencaixukun/tgb:latest（GitHub Actions 自动
+# 构建 amd64 + arm64，公开仓库匿名可拉），NAS 上 pull 完直接起，不用现场编译；
+# 想从源码自己构建就把 image: 换成 build: .。
 
 services:
   tgb:
-    build: .
-    # 镜像建好后想走仓库预构建镜像，把 build 换成 image: 即可
+    image: ghcr.io/dawencaixukun/tgb:latest
+    # 想从源码自己构建：注释掉上面 image:，改用 build: .
     container_name: tgb
     restart: unless-stopped
     environment:

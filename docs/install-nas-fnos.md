@@ -2,7 +2,7 @@
 
 > 适用：飞牛私有云 fnOS（自带 Docker / Docker Compose）。
 > 装不了 Docker 的机型不支持。
-> 状态：随 pm-010 批次 1 交付；镜像名与 compose 字段以最终仓库里的 `deploy/nas/docker-compose.yml` 为准。
+> 状态：随 pm-010 批次 1 交付；镜像名与 compose 字段以仓库根目录的 `docker-compose.yml` 为准。
 
 ## 0. 先选 Docker 数据卷（必做，飞牛实测踩坑）
 
@@ -23,12 +23,12 @@
 
 1. 打开 **Docker → Compose**（或「项目」）→ **新建**。
 2. 名称填 `tgb`，路径选 `/vol1/1000/docker/tgb`。
-3. 粘贴下面的内容（按需改路径与端口）：
+3. 粘贴下面的内容（按需改路径与端口）。`tgb` 用预构建镜像，pull 完直接起，不用现场编译（想自己从源码构建就把 `image:` 换成 `build: .`）：
 
 ```yaml
 services:
   tgb:
-    image: ghcr.io/<owner>/tgb:latest    # 以实际仓库镜像为准
+    image: ghcr.io/dawencaixukun/tgb:latest   # 预构建镜像（amd64 + arm64），pull 即用
     container_name: tgb
     restart: unless-stopped
     ports:
@@ -40,24 +40,31 @@ services:
       - TG_DATA_DIR=/data
       - TG_DOWNLOAD_DIR=/data/downloads
       - RQBIT_HTTP_API=http://rqbit:3030
+      - RQBIT_VERSION=9.1.0
     volumes:
       - /vol1/1000/docker/tgb:/data      # 数据、会话、下载都落这里
     depends_on:
       - rqbit
 
   rqbit:
-    image: ghcr.io/<owner>/tgb-rqbit:latest
+    image: ikatson/rqbit:9.1.0           # 官方镜像（不是 rqbit/rqbit）
     container_name: tgb-rqbit
     restart: unless-stopped
+    command: >
+      --http-api-listen-addr 0.0.0.0:3030
+      server start
+      --persistence-location /data/rqbit-session
+      /data/downloads/tg
     environment:
-      - TZ=Asia/Shanghai
-      - PUID=1000
-      - PGID=1000
+      - RQBIT_HTTP_API_LISTEN_ADDR=0.0.0.0:3030
+      - RQBIT_HTTP_BASIC_AUTH_USERPASS_FILE=/run/secrets/rqbit_auth
     volumes:
       - /vol1/1000/docker/tgb:/data
+      - /vol1/1000/docker/tgb/secrets/.rqbit_auth:/run/secrets/rqbit_auth:ro
+    ports: []
 ```
 
-4. 点「启动」，等待两个容器变成 `运行中`。
+4. 点「启动」，等待两个容器变成 `运行中`（预构建镜像一般几十秒就拉完）。
 
 ## 3. 首次登录
 
