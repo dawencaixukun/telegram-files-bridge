@@ -26,31 +26,39 @@
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
-.local-storage-total { font-size: 15px; font-weight: 600; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.local-storage-total { font-size: 15px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 /* pm-003：整盘占用百分比直接写在已用数字旁边（「已用 39%」） */
-.local-storage-pct { font-size: 13px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.local-storage-sub { margin-top: 6px; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; line-height: 1.55; }
+.local-storage-pct { font-size: 13px; font-weight: 600; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.local-storage-sub { margin-top: 6px; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; line-height: 1.55; }
 
 .local-dist-bar {
   display: flex;
   align-items: stretch;
-  gap: 2px;
-  height: 12px;
+  gap: 3px;
+  height: 14px;
   margin-top: 18px;
   border-radius: 999px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.06);
+  /* 底条提亮：22% 白（深底 ≈ #47494E，2.0:1）/ 22% 墨色（浅底 ≈ #CACCD0，1.6:1），
+     空闲段与分段之间 3px 的缝都露出底条当分割线——旧 6% 几乎和卡片底同色看不见 */
+  background: rgba(255, 255, 255, 0.22);
 }
-[data-theme="light"] .local-dist-bar { background: rgba(15, 23, 42, 0.08); }
-.local-dist-seg { height: 100%; min-width: 2px; border-radius: 999px; transition: width 0.45s var(--ease); }
-/* pm-003：三段按整盘算 —— 待归档（蓝，去光晕）、应用其他（灰）、系统与其它（中性深色）。
-   第三段深色主题 #475569 / 浅色 #94A3B8（Designer 定稿；更暗的旧色与轨道底对比
-   只有 1.6:1，7.5 GB 那段看着像没占用）。某段占比再小也保留 2px 最小宽度。 */
-.local-dist-seg.blue { background: linear-gradient(90deg, #0EA5E9, #38BDF8); }
-.local-dist-seg.gray { background: #64748B; }
-.local-dist-seg.sys { background: #475569; }
-[data-theme="light"] .local-dist-seg.sys { background: #94A3B8; }
-.local-dist-bar.is-empty { background: repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 6px, transparent 6px 12px); }
+[data-theme="light"] .local-dist-bar { background: rgba(15, 23, 42, 0.22); }
+.local-dist-seg { height: 100%; min-width: 4px; border-radius: 999px; transition: width 0.45s var(--ease); }
+/* 对比度修复（owner 实测看不清）：三段类别色统一提亮为高饱和三色 —— 待归档（蓝）、
+   应用其他（紫）、系统与其它（青），深色/浅色各一套，与卡片底色对比均 ≥ 4.5:1
+   （实测：深 #3B82F6 4.9 / #60A5FA 7.1 / #A78BFA 6.7 / #22D3EE 10.0；
+   浅 #1D4ED8 6.7 / #2563EB 5.2 / #7C3AED 5.7 / #0E7490 5.4）。
+   旧灰 #64748B / #475569 在深底上只有 3.8:1 / 2.4:1，几乎糊进背景。
+   某段占比再小也保留 4px 最小宽度，0.1% 的小段肉眼也看得见。 */
+.local-dist-seg.blue { background: linear-gradient(90deg, #3B82F6, #60A5FA); }
+.local-dist-seg.gray { background: #A78BFA; }
+.local-dist-seg.sys { background: #22D3EE; }
+[data-theme="light"] .local-dist-seg.blue { background: linear-gradient(90deg, #1D4ED8, #2563EB); }
+[data-theme="light"] .local-dist-seg.gray { background: #7C3AED; }
+[data-theme="light"] .local-dist-seg.sys { background: #0E7490; }
+.local-dist-bar.is-empty { background: repeating-linear-gradient(135deg, rgba(255,255,255,.16) 0 6px, transparent 6px 12px), rgba(255,255,255,.08); }
+[data-theme="light"] .local-dist-bar.is-empty { background: repeating-linear-gradient(135deg, rgba(15,23,42,.16) 0 6px, transparent 6px 12px), rgba(15,23,42,.08); }
 
 .local-dist-legend {
   display: flex;
@@ -62,16 +70,19 @@
   color: var(--text-2);
 }
 .local-dist-item { display: inline-flex; align-items: center; gap: 8px; }
-.local-dist-item .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.local-dist-item .dot.blue { background: #38BDF8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.65); }
-.local-dist-item .dot.gray { background: #64748B; }
-.local-dist-item .dot.sys { background: #475569; }
-[data-theme="light"] .local-dist-item .dot.sys { background: #94A3B8; }
-/* 占比后缀：图例每项都带百分比（如「其他 115 MB · 0.6%」） */
-.local-dist-item .pct { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.local-dist-item .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+/* 圆点沿用主条的三色（深色/浅色各一套），不再用深蓝/深灰 */
+.local-dist-item .dot.blue { background: #60A5FA; }
+.local-dist-item .dot.gray { background: #A78BFA; }
+.local-dist-item .dot.sys { background: #22D3EE; }
+[data-theme="light"] .local-dist-item .dot.blue { background: #2563EB; }
+[data-theme="light"] .local-dist-item .dot.gray { background: #7C3AED; }
+[data-theme="light"] .local-dist-item .dot.sys { background: #0E7490; }
+/* 占比是数据读数，用正文色（--text-1）而不是最暗一级灰（旧 --text-3 深底仅 3.8:1） */
+.local-dist-item .pct { color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; }
 .local-dist-item .lbl { color: var(--text-2); }
 .local-dist-item b { color: var(--text-1); font-weight: 700; font-variant-numeric: tabular-nums; }
-.local-dist-meta { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.local-dist-meta { margin-left: auto; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 .local-list-card { padding: 20px 24px 18px; }
 .local-list-form { margin: 0; }

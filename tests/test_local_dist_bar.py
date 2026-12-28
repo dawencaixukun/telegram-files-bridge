@@ -7,8 +7,10 @@
 - 数字旁写「已用 39%」，图例每项带占比（「其他 115 MB · 0.6%」）。
 - 某段占比太小保留 2px 最小宽度；悬停 tooltip 显示「115 MB（0.6%）」。
 - 待归档为 0 就不画那一段；磁盘接口取不到时保持降级文案，不显示假数据。
-- 三段配色：待归档 #0EA5E9→#38BDF8 去光晕、应用其他 #64748B、
-  系统与其它 深色 #475569 / 浅色 #94A3B8（不用 #334155）。
+- 三段配色（2026-12-28 对比度修复）：类别色提亮为三色 —— 待归档（蓝）、
+  应用其他（紫）、系统与其它（青），深色/浅色各一套，与卡片底色对比 ≥ 4.5:1；
+  图例圆点 10px；百分比用正文色 --text-1；分段最小宽度 4px；
+  底条提亮（22%）+ 分段间 3px 缝露出底条当分割线。
 """
 import os
 import re
@@ -24,28 +26,83 @@ class LocalDistBarTest(unittest.TestCase):
             self.tpl = fh.read()
 
     def test_three_segments_exist(self):
-        """三段样式齐备：blue / gray / sys，第三段用中性深色。"""
+        """三段样式齐备，类别色已提亮（深色/浅色两套）。"""
         for cls in (".local-dist-seg.blue", ".local-dist-seg.gray",
                     ".local-dist-seg.sys"):
             self.assertIn(cls, self.tpl)
-        # Designer 定稿色：深色 #475569，浅色 #94A3B8（不用 #334155）
-        self.assertRegex(self.tpl, r"\.local-dist-seg\.sys\s*\{\s*background:\s*#475569")
-        self.assertRegex(
-            self.tpl,
-            r'\[data-theme="light"\]\s+\.local-dist-seg\.sys\s*\{\s*background:\s*#94A3B8')
-        # 不用 #334155（它与轨道底对比只有 1.6:1，7.5 GB 那段看着像没占用）；
-        # 只查 CSS 声明，注释里说明为什么不用它不算。
+        # 深色主题三色
+        self.assertRegex(self.tpl, r"\.local-dist-seg\.blue\s*\{\s*background:\s*linear-gradient\(90deg,\s*#3B82F6,\s*#60A5FA\);\s*\}")
+        self.assertRegex(self.tpl, r"\.local-dist-seg\.gray\s*\{\s*background:\s*#A78BFA;\s*\}")
+        self.assertRegex(self.tpl, r"\.local-dist-seg\.sys\s*\{\s*background:\s*#22D3EE;\s*\}")
+        # 浅色主题三色
+        self.assertRegex(self.tpl, r'\[data-theme="light"\]\s+\.local-dist-seg\.blue\s*\{\s*background:\s*linear-gradient\(90deg,\s*#1D4ED8,\s*#2563EB\);\s*\}')
+        self.assertRegex(self.tpl, r'\[data-theme="light"\]\s+\.local-dist-seg\.gray\s*\{\s*background:\s*#7C3AED;\s*\}')
+        self.assertRegex(self.tpl, r'\[data-theme="light"\]\s+\.local-dist-seg\.sys\s*\{\s*background:\s*#0E7490;\s*\}')
+        # 不用 #334155（它与轨道底对比只有 1.6:1）；只查 CSS 声明
         for line in self.tpl.splitlines():
             stripped = line.strip()
             if stripped.startswith("*") or stripped.startswith("/*"):
                 continue
             self.assertNotIn("#334155", stripped)
-        # 待归档段去掉光晕（去光晕是定稿要求）
-        self.assertRegex(
-            self.tpl,
-            r"\.local-dist-seg\.blue\s*\{\s*background:\s*linear-gradient\(90deg,\s*#0EA5E9,\s*#38BDF8\);\s*\}"
-        )
-        self.assertRegex(self.tpl, r"\.local-dist-seg\s*\{[^}]*min-width:\s*2px")
+        # 待归档段不再带回旧深蓝/深灰
+        self.assertNotIn("#0EA5E9, #38BDF8", self.tpl)
+        self.assertIn("min-width: 4px", self.tpl)
+
+    def test_contrast_against_card_background(self):
+        """三色与卡片底色（深 #13161C / 浅 #FFFFFF）对比 ≥ 4.5:1（截图复核口径）。"""
+        def lum(h):
+            h = h.lstrip("#")
+            r, g, b = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            f = lambda c: c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+        def cr(a, b):
+            la, lb = lum(a), lum(b)
+            hi, lo = max(la, lb), min(la, lb)
+            return (hi + 0.05) / (lo + 0.05)
+
+        dark_colors = ["#3B82F6", "#60A5FA", "#A78BFA", "#22D3EE"]
+        light_colors = ["#1D4ED8", "#2563EB", "#7C3AED", "#0E7490"]
+        for c in dark_colors:
+            self.assertGreaterEqual(cr(c, "#13161C"), 4.5, "dark %s" % c)
+        for c in light_colors:
+            self.assertGreaterEqual(cr(c, "#FFFFFF"), 4.5, "light %s" % c)
+        # 百分比正文色 --text-1 与两种卡片底的对比也 ≥ 4.5
+        self.assertGreaterEqual(cr("#F1F5F9", "#13161C"), 4.5)
+        self.assertGreaterEqual(cr("#0F172A", "#FFFFFF"), 4.5)
+
+    def test_track_and_separator_visible(self):
+        """底条提亮到 22%（旧 6% 几乎看不见）+ 分段间 3px 缝露出底条当分割线。"""
+        self.assertRegex(self.tpl, r"\.local-dist-bar \{[^}]*gap:\s*3px")
+        self.assertRegex(self.tpl, r"\.local-dist-bar \{[^}]*background:\s*rgba\(255, 255, 255, 0\.22\)")
+        self.assertRegex(self.tpl, r'\[data-theme="light"\] \.local-dist-bar \{\s*background:\s*rgba\(15, 23, 42, 0\.22\);\s*\}')
+        # 底条与卡片底的对比：深底混色 ≈ #47494E、浅底混色 ≈ #CACCD0，肉眼可分（≥1.5:1）
+        def _mix(fg, a, bg):
+            return tuple(round(a * f + (1 - a) * b) for f, b in zip(fg, bg))
+        def _lum(rgb):
+            f = lambda c: (c / 255) / 12.92 if c / 255 <= 0.04045 else (((c / 255) + 0.055) / 1.055) ** 2.4
+            r, g, b = [f(v) for v in rgb]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        def _cr(a, b):
+            la, lb = _lum(a), _lum(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+        dark_card = (0x13, 0x16, 0x1C)
+        light_card = (255, 255, 255)
+        dark_track = _mix((255, 255, 255), 0.22, dark_card)
+        light_track = _mix((15, 23, 42), 0.22, light_card)
+        self.assertGreaterEqual(_cr(dark_track, dark_card), 1.5)
+        self.assertGreaterEqual(_cr(light_track, light_card), 1.5)
+
+    def test_legend_dot_size_and_pct_body_color(self):
+        """图例圆点 10px；百分比用正文色 --text-1（不再是 --text-3 暗灰）。"""
+        self.assertRegex(self.tpl, r"\.local-dist-item \.dot \{[^}]*width:\s*10px[^}]*height:\s*10px")
+        self.assertRegex(self.tpl, r"\.local-dist-item \.pct \{[^}]*color:\s*var\(--text-1\)")
+        self.assertNotRegex(self.tpl, r"\.local-dist-item \.pct \{[^}]*var\(--text-3\)")
+        # 三个圆点也换亮色（含浅色主题覆盖）
+        for c in ("#60A5FA", "#A78BFA", "#22D3EE"):
+            self.assertIn(c, self.tpl)
+        for c in ("#2563EB", "#7C3AED", "#0E7490"):
+            self.assertIn(c, self.tpl)
 
     def test_legend_has_three_items_with_pct(self):
         """图例三项（待归档 / 应用其他 / 系统与其它）各带占比位。"""
