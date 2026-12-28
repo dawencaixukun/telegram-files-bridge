@@ -95,6 +95,11 @@ class BackendClient:
         """清空接口结果缓存（业务层写操作后调用，替代摸 _cache）。"""
         self._cache.clear()
 
+    def invalidate_bootstrap_status(self) -> None:
+        """让 bootstrap/status 缓存立刻失效：初始化成功后 / 不能再被送去 /init。"""
+        self._bs_cache = None
+        self._bs_cache_expire = 0.0
+
     def clear_cookies(self) -> None:
         """清空后端会话 cookie（改密后会话被吊销时调用）。"""
         self.client.cookies.clear()

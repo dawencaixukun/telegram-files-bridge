@@ -69,13 +69,14 @@ def parse_mountinfo_lines(lines: List[str]) -> List[Dict[str, str]]:
             continue
         if len(parts) < 6 or len(parts) <= sep + 2:
             continue
+        mroot = _unescape(parts[3])
         mount = _unescape(parts[4])
         opts = parts[5]
         fstype = parts[sep + 1]
         source = _unescape(parts[sep + 2])
         super_opts = parts[sep + 3] if len(parts) > sep + 3 else ""
         out.append({"mount": mount, "fsType": fstype, "source": source,
-                    "opts": opts + "," + super_opts})
+                    "root": mroot, "opts": opts + "," + super_opts})
     return out
 
 
@@ -87,7 +88,7 @@ def parse_mounts_lines(lines: List[str]) -> List[Dict[str, str]]:
         if len(parts) < 4:
             continue
         out.append({"mount": _unescape(parts[1]), "fsType": parts[2],
-                    "source": _unescape(parts[0]), "opts": parts[3]})
+                    "source": _unescape(parts[0]), "root": "/", "opts": parts[3]})
     return out
 
 
@@ -111,7 +112,7 @@ def _windows_entries() -> List[Dict[str, str]]:
     for ch in "CDEFGHIJKLMNOPQRSTUVWXYZ":
         root = ch + ":\\"
         if os.path.isdir(root):
-            out.append({"mount": root, "fsType": "ntfs", "source": root, "opts": "rw"})
+            out.append({"mount": root, "fsType": "ntfs", "source": root, "root": "/", "opts": "rw"})
     return out
 
 

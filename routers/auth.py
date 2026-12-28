@@ -161,6 +161,10 @@ async def init_submit(request: Request):
         _save_backend_credentials(username, password)
         _mark_initialized()
         try:
+            BACKEND.invalidate_bootstrap_status()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             set_deployment_mode(dep_mode, nas_dir if dep_mode == "nas" else "")
         except Exception as e:  # noqa: BLE001
             log.warning("写入部署形态失败（按默认 VPS 继续）: %s", e)

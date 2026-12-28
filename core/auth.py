@@ -266,6 +266,13 @@ async def security_headers(request: Request, call_next):
 async def portal_auth_gate(request: Request, call_next):
     """浏览器登录门禁与 CSRF 双提交校验。"""
     path = request.url.path
+    # 未初始化（后端 bootstrap required=True）时，浏览器打开首页或登录页
+    # 直接送去初始化页 /init，不再甩到登录页再让用户找底部小字链接。
+    # 只拦 GET/HEAD 的 "/" 与 "/login" 两条浏览器入口：POST（登录/初始化提交）
+    # 与 /api/ 等接口路径不在此列，照旧走各自门禁，不会拿到 302 HTML。
+    if (request.method in ("GET", "HEAD") and path in ("/", "/login")
+            and await _init_gate_open()):
+        return RedirectResponse(url="/init", status_code=302)
     if _is_public(path):
         return await call_next(request)
     token = request.cookies.get(PORTAL_COOKIE, "") or request.query_params.get("token", "")

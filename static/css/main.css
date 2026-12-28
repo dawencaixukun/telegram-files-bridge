@@ -4066,3 +4066,11 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 .vol-manual-box[hidden] { display: none; }
 .vol-manual-box:not([hidden]) { display: block; }
 .vol-hint { font-size: 11px; color: var(--text-3); margin-top: 6px; line-height: 1.45; }
+
+/* ---------- 初始化页 · 一次性码（designer 16:28 稿）：等宽大字 + 右侧复制 ---------- */
+.initcode-box { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--surface-2, rgba(255,255,255,.06)); border: 1px solid var(--border-strong, rgba(255,255,255,.16));
+  border-radius: 10px; padding: 10px 12px; }
+.initcode-val { font-family: var(--font-mono, monospace); font-size: 21px; font-weight: 700;
+  letter-spacing: .14em; color: var(--text-1, #e6edf3); line-height: 1.2; user-select: all; word-break: break-all; }
+.initcode-copy { flex: none; min-width: 64px; }
