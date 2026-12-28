@@ -1324,7 +1324,7 @@
                   <select class="input" id="vm-model-select" x-model="model" aria-label="已拉取的模型">
                     <template x-for="g in modelGroups" :key="g.name">
                       <optgroup :label="g.name">
-                        <template x-for="m in g.items" :key="m"><option :value="m" x-text="m"></option></template>
+                        <template x-for="m in g.items" :key="m"><option :value="m" :selected="m === model" x-text="m"></option></template>
                       </optgroup>
                     </template>
                   </select>
@@ -1828,17 +1828,24 @@
       },
       get modelGroups() {
         var q = (this.modelQuery || '').trim().toLowerCase();
-        var list = (this.models || []).filter(function (m) {
+        var models = this.models || [];
+        var list = models.filter(function (m) {
           return !q || String(m).toLowerCase().indexOf(q) >= 0;
         });
-        var groups = {}, order = [];
+        var groups = {}, order = [], out = [];
+        var cur = String(this.model || '');
+        // 手填/已存模型不在本次拉取的列表里时单列「当前填写」组：
+        // 绑定 :selected 后下拉才不会误显示成列表第一个模型（有值不覆盖、当前值始终可见）
+        if (cur && models.indexOf(cur) < 0) {
+          out.push({ name: '当前填写', items: [cur] });
+        }
         list.forEach(function (m) {
           var s = String(m), i = s.indexOf('/');
           var g = i > 0 ? s.slice(0, i) : '其他';
           if (!groups[g]) { groups[g] = []; order.push(g); }
           groups[g].push(s);
         });
-        return order.map(function (g) { return { name: g, items: groups[g] }; });
+        return out.concat(order.map(function (g) { return { name: g, items: groups[g] }; }));
       },
       fetchModels: function () {
         var self = this; this.fetching = true; this.error = '';

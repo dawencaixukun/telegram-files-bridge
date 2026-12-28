@@ -359,21 +359,95 @@ class ClassifyGapsTest(unittest.TestCase):
         for n in ("ScreenRecording_20250101-123456.mp4",
                   "Screen Recording 2024-01-01 at 12.30.45.mp4",
                   "屏幕录制 2024-05-01 12.30.45.mp4",
-                  "录屏 3.mp4"):
+                  "录屏 3.mp4",
+                  # 云端真实样本：录屏软件按时间段切出来的分段名（前缀=作者）
+                  "824是小桃呢-00.00.00.000-00.08.18.382-seg1.mp4",
+                  "Joioio_犬九.-00.11.19.570-00.22.41.451-seg2.mp4",
+                  "跳跳羊-00.16.56.688-00.33.56.833-seg2.MOV"):
             self.assertEqual(rs.classify_name(n), "recording", n)
 
     def test_extensionless_tg_file(self):
         self.assertEqual(rs.classify_name("文件 AgADHQYAAl8nyEc"), "tg_file_id")
         self.assertEqual(rs.classify_name("AgADHQYAAl8nyEc"), "tg_file_id")
 
-    def test_dup_suffix_on_messy_base(self):
+    def test_dup_suffix(self):
+        # 乱名 + 后缀：_2 / (1) / - 副本
         self.assertEqual(rs.classify_name("rrzaihanm (1).mp4"), "dup_suffix")
         self.assertEqual(rs.classify_name("rrzaihanm_2.mp4"), "dup_suffix")
+        # 规格名 + 括号编号后缀（下载重名副本）：(1) / （1） 都单独归 dup_suffix
+        self.assertEqual(rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4"), "dup_suffix")
+        self.assertEqual(rs.classify_name("台北娜娜-红色高跟鞋（1）.mp4"), "dup_suffix")
+        self.assertEqual(rs.classify_name("粉嫩酮体让人欲罢不能-粉白围裙洛丽塔裙双马尾白丝高跟分屏 (1).mp4"),
+                         "dup_suffix")
+        # 「 1」「 2」是集数不是副本后缀，不误判
+        self.assertIsNone(rs.classify_name("cuteli-教师紫薇 1.mp4"))
+        self.assertIsNone(rs.classify_name("海提-匈奴服装 2.mp4"))
+
+    def test_underscore_stack(self):
+        # 真实样本（TG 转发的旧备注名）：下划线堆叠、没有「作者-描述」的连字符
+        for n in ("cocopie0218_最新作品_脸逼同框天然巨乳高颜值女神_sosoe_mp4 2.mp4",
+                  "占星猫_cuteli_柴郡cos高跟自慰_来自TG.mp4",
+                  "珊迪_6_30_订阅新作_碧蓝航线_柴郡_白丝_肉棒中出自慰.mp4"):
+            self.assertEqual(rs.classify_name(n), "underscore", n)
+        # 作者名里带下划线、或标题里带一两个下划线的规格名不误判
+        for n in ("Cherry_bear_10-粉发白水手服黑蝴蝶结电竞椅.mp4",
+                  "你的kk-儿子用骚妈的内裤打飞机被抓包_黑丝高跟老师的淫语课外辅导 1.mp4"):
+            self.assertIsNone(rs.classify_name(n), n)
 
     def test_no_false_positive_on_spec_names(self):
-        for n in ("台北娜娜-红色高跟鞋 #白丝.mp4", "台北娜娜-红色高跟鞋 (1).mp4",
-                  "优优1.mp4", "台北娜娜2.mp4", "屏幕录制 教程第3集.mp4"):
+        for n in ("台北娜娜-红色高跟鞋 #白丝.mp4",
+                  "优优1.mp4", "台北娜娜2.mp4", "屏幕录制 教程第3集.mp4",
+                  "你的kk-自慰喷水白浆 最新整合109部合集 8.mp4",
+                  "海提-红金异域长裙舞..mp4", "海提-红金异域长裙舞.3.mp4",
+                  "【姚漫川-黑丝高跟.mp4",
+                  "是小桃呢-黑皮上衣黑丝红底高跟黄沙发水晶棒.mp4.moovfx.mp4"):
             self.assertIsNone(rs.classify_name(n), n)
+
+
+YELLO_SAMPLE = pathlib.Path(__file__).resolve().parent / "fixtures" / "yello_cloud_names_sample.txt"
+# 云端 /onedrive/yello 真实文件名样本（97 条，2026-12-29 取自 vps1 OpenList 树索引）：
+# 13 条四类漏网乱名必须命中；其余是已按「作者-服装场景」规格命名的名字，必须继续跳过。
+YELLO_EXPECT_HITS = {
+    "50.mp4": "numeric",
+    "TG搜 看更多影片_XJ03_899_5_#推特_#Fafeght_#海提_#蘇淺淺_#苏浅浅_#福利姬#自慰.mp4": "source",
+    "文件 AQADYA1rG0Rm2ER": "tg_file_id",
+    "824是小桃呢-00.00.00.000-00.08.18.382-seg1.mp4": "recording",
+    "824是小桃呢-00.08.18.382-00.16.36.763-seg2.mp4": "recording",
+    "Joioio_犬九.-00.11.19.570-00.22.41.451-seg2.mp4": "recording",
+    "犬九-00.16.52.221-00.33.47.838-seg2.mp4": "recording",
+    "跳跳羊-00.00.00.000-00.16.56.688-seg1.MOV": "recording",
+    "跳跳羊-00.16.56.688-00.33.56.833-seg2.MOV": "recording",
+    "小喵-清纯少女露脸自慰自拍 想要爸爸的大肉棒 (1).mp4": "dup_suffix",
+    "粉嫩酮体让人欲罢不能-粉白围裙洛丽塔裙双马尾白丝高跟分屏 (1).mp4": "dup_suffix",
+    "素人-小妹妹自慰私拍 表面清纯私下反差 (1).mp4": "dup_suffix",
+    "FC2-PPV-2546210 wadai_kusa Cosplay电报TG (6).mp4": "dup_suffix",
+}
+
+
+class YelloRealNamesRegressionTest(unittest.TestCase):
+    """真实云端文件名回归（gtask_0b7ec9432c）：漏的要补上，规格名不能误伤。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.names = [ln.strip() for ln in YELLO_SAMPLE.read_text(encoding="utf-8").splitlines()
+                     if ln.strip()]
+
+    def test_fixture_is_real_names(self):
+        self.assertGreaterEqual(len(self.names), 90)
+        for n in YELLO_EXPECT_HITS:
+            self.assertIn(n, self.names)
+        # 规格名占绝大多数：含「作者-描述」连字符
+        self.assertGreater(sum("-" in n for n in self.names), 70)
+
+    def test_missed_names_all_hit_with_expected_category(self):
+        for name, cat in YELLO_EXPECT_HITS.items():
+            self.assertEqual(rs.classify_name(name), cat, name)
+
+    def test_spec_named_names_stay_skipped(self):
+        for name in self.names:
+            if name in YELLO_EXPECT_HITS:
+                continue
+            self.assertIsNone(rs.classify_name(name), name)
 
 
 class ModelsListShapeTest(unittest.TestCase):
@@ -405,6 +479,136 @@ class ModelsListShapeTest(unittest.TestCase):
         self.assertIn("models.length > 8", html)
         self.assertNotIn("<datalist", html)
         self.assertIn("个模型", html)
+        # 已选中的模型在下拉里高亮（否则拉取后下拉会误显示列表第一项）；
+        # 手填/已存但不在列表里的模型单列「当前填写」组；有值时拉取不覆盖。
+        self.assertIn(':selected="m === model"', html)
+        self.assertIn("当前填写", html)
+        self.assertIn("if (!self.model && self.models.length) self.model = self.models[0];", html)
+
+
+
+class ModelsPaginationTest(unittest.TestCase):
+    """兼容 /models 的 has_more 列表分页（OpenAI 风格 last_id/after 游标）。"""
+
+    def _client(self, handler):
+        class FakeResp:
+            def __init__(self, status, payload):
+                self.status_code = status
+                self.text = ""
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def get(self, url, headers=None):
+                status, payload = handler(url)
+                return FakeResp(status, payload)
+
+        return FakeClient
+
+    def _run(self, handler):
+        with mock.patch.object(rs, "_api_key", return_value="k"),              mock.patch.object(rs.httpx, "AsyncClient", self._client(handler)):
+            return asyncio.run(rs.fetch_models("https://gw.example/v1", ""))
+
+    def test_has_more_after_cursor_collects_all_pages(self):
+        urls = []
+
+        def handler(url):
+            urls.append(url)
+            if "after=p2%2Fc" in url:
+                return 200, {"object": "list", "data": [{"id": "p3/d"}],
+                             "has_more": False, "last_id": "p3/d"}
+            if "after=p1%2Fb" in url:
+                return 200, {"object": "list", "data": [{"id": "p2/c"}],
+                             "has_more": True, "last_id": "p2/c"}
+            return 200, {"object": "list", "data": [{"id": "p1/a"}, {"id": "p1/b"}],
+                         "has_more": True, "first_id": "p1/a", "last_id": "p1/b"}
+
+        out = self._run(handler)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["models"], ["p1/a", "p1/b", "p2/c", "p3/d"])
+        self.assertEqual(len(urls), 3)
+        self.assertEqual(urls[0], "https://gw.example/v1/models")
+        self.assertIn("after=p1%2Fb", urls[1])
+        self.assertIn("after=p2%2Fc", urls[2])
+        self.assertEqual(out["message"], "拉到 4 个模型，下拉选择后保存配置")
+
+    def test_has_more_uses_last_item_id_and_dedupes(self):
+        urls = []
+
+        def handler(url):
+            urls.append(url)
+            if "after=" in url:
+                return 200, {"data": [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}],
+                             "has_more": False}
+            return 200, {"data": [{"id": "m1"}, {"id": "m2"}], "has_more": True}
+
+        out = self._run(handler)
+        self.assertEqual(out["models"], ["m1", "m2", "m3"])
+        self.assertIn("after=m2", urls[1])
+
+    def test_has_more_follows_next_link(self):
+        urls = []
+
+        def handler(url):
+            urls.append(url)
+            if "cursor=abc" in url:
+                return 200, {"data": [{"id": "b"}], "has_more": False}
+            return 200, {"data": [{"id": "a"}], "has_more": True,
+                         "next": "https://gw.example/v1/models?cursor=abc"}
+
+        out = self._run(handler)
+        self.assertEqual(out["models"], ["a", "b"])
+        self.assertEqual(urls[1], "https://gw.example/v1/models?cursor=abc")
+
+    def test_page_fallback_when_gateway_ignores_after(self):
+        urls = []
+
+        def handler(url):
+            urls.append(url)
+            if "page=2" in url:
+                return 200, {"data": [{"id": "x2"}], "has_more": False}
+            return 200, {"data": [{"id": "x1"}], "has_more": True, "last_id": "x1"}
+
+        out = self._run(handler)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["models"], ["x1", "x2"])
+        self.assertEqual(len(urls), 3)
+        self.assertIn("after=x1", urls[1])
+        self.assertIn("page=2", urls[2])
+
+    def test_has_more_always_true_does_not_loop_forever(self):
+        calls = []
+
+        def handler(url):
+            calls.append(url)
+            return 200, {"data": [{"id": "loop"}], "has_more": True, "last_id": "loop"}
+
+        out = self._run(handler)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["models"], ["loop"])
+        self.assertLessEqual(len(calls), 4)
+
+    def test_later_page_error_returns_partial_models(self):
+        def handler(url):
+            if "after=" in url:
+                return 500, {"error": {"message": "boom"}}
+            return 200, {"data": [{"id": "m1"}, {"id": "m2"}],
+                         "has_more": True, "last_id": "m2"}
+
+        out = self._run(handler)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["models"], ["m1", "m2"])
 
 
 class RenamePageRenderTest(unittest.TestCase):
