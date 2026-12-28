@@ -276,14 +276,19 @@ async def _startup():
     # 后端 telegram 会话绑定：不绑定则 /telegram/api/* 全 400，缩略图补图失效
     _spawn_bg("bind-telegram", _bind_backend_telegram)
 
-    # 云端目录快照预热：重启后快照为空，不预热则头几页卡片只能回落 TG 取图。
-    # 预热完「已下载好的视频」缩略图就能直接走网盘原生 thumb。
-    _spawn_bg("cloud-thumbs", _prewarm_cloud_thumbs)
+    # 部署形态裁剪（ui-nas-01 §1）：NAS 形态以本地存储为主、云端归档降级为可选，
+    # 不配 OpenList 时云端预热纯属空转 —— 直接跳过这两个后台任务。
+    if deployment_mode() != "nas":
+        # 云端目录快照预热：重启后快照为空，不预热则头几页卡片只能回落 TG 取图。
+        # 预热完「已下载好的视频」缩略图就能直接走网盘原生 thumb。
+        _spawn_bg("cloud-thumbs", _prewarm_cloud_thumbs)
 
-    # pm-006：云端归档页冷路径预热（原始文件快照 + OpenList 递归树索引）。重启后
-    # 第一下点「云端归档」以前要等两秒，就是这两块在请求里现拉；启动即后台拉，
-    # 请求路径不再等待（见 _raw_files_map / _merge_openlist_only_rows）。
-    _spawn_bg("cloud-archive", prewarm_cloud_archive, 0.0)
+        # pm-006：云端归档页冷路径预热（原始文件快照 + OpenList 递归树索引）。重启后
+        # 第一下点「云端归档」以前要等两秒，就是这两块在请求里现拉；启动即后台拉，
+        # 请求路径不再等待（见 _raw_files_map / _merge_openlist_only_rows）。
+        _spawn_bg("cloud-archive", prewarm_cloud_archive, 0.0)
+    else:
+        log.info("部署形态=nas：跳过云端预热（cloud-thumbs / cloud-archive）")
 
     # pm-006：首请求的一次性开销（_cloud_archive_rows 首次 150-250ms、openlist_mounts 首次
     # 90-530ms）不放在 startup 里等（会推迟端口就绪），改由 prewarm_cloud_archive 后台任务
