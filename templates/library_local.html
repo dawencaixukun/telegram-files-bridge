@@ -313,6 +313,73 @@
   </button>
 </div>
 
+{% set _ms = nas_storage() if (nas_storage is defined and nas_storage()) else none %}
+{% if _ms and _ms.configured %}
+<!-- 多盘盘池条（spec-storage-mode §7.3 / ui-nas-01 §4）：仅配置了 TG_DATA_DIRS 时出现，单盘用户无新元素 -->
+<div class="card u-mb5" id="diskPoolBar">
+  {% if _ms.anyFull %}
+  <div class="alert error" id="diskPoolFullBanner" style="margin-bottom:12px;">
+    有磁盘已满：<b>{{ _ms.disks | selectattr('state', 'equalto', 'full') | map(attribute='name') | join('、') }}</b>——该盘已停止接收新文件并提醒，<b>不会自动删除你的任何文件</b>。清理空间后自动恢复。
+  </div>
+  {% endif %}
+  <div class="k-head">数据盘（盘池）
+    <span class="hint" style="font-weight:400;">共 {{ _ms.disks|length }} 块盘 · 合计已用 {{ (_ms.used / 1073741824)|round(1) }} / {{ (_ms.total / 1073741824)|round(1) }} GB（{{ (_ms.usedPct * 100)|round(1) }}%）</span>
+  </div>
+  <div class="disk-pool-grid">
+    {% for d in _ms.disks %}
+    <div class="disk-card" data-path="{{ d.path }}" data-state="{{ d.state }}" title="{{ d.path }}">
+      <div class="dc-head">
+        <span class="dc-name">{{ d.name }}</span>
+        <span class="dc-state dc-{{ d.state }}">{{ '未挂载' if d.state == 'missing' else ('已满·暂停' if d.state == 'full' else ('预警' if d.state == 'warn' else '正常')) }}</span>
+      </div>
+      <div class="dc-path">{{ d.path }}</div>
+      <div class="dc-bar"><i class="{{ 'full' if d.state == 'full' else ('warn' if d.state == 'warn' else 'ok') }}" style="width:{{ [(d.usedPct * 100), 100]|min }}%"></i></div>
+      <div class="dc-foot tnum">已用 {{ (d.usedPct * 100)|round(1) }}% · 剩 {{ (d.free / 1073741824)|round(1) }} GB</div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="dc-choice">
+    <label for="diskChoiceSelect">新文件下载目标：</label>
+    <select id="diskChoiceSelect">
+      <option value="" {% if not last_disk_choice() %}selected{% endif %}>自动（剩余最多）</option>
+      {% for d in _ms.disks if d.exists and d.state != 'missing' %}
+      <option value="{{ d.path }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }}（{{ d.path }}）</option>
+      {% endfor %}
+    </select>
+    <span class="hint" id="diskChoiceHint"></span>
+  </div>
+</div>
+<style>
+.disk-pool-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; margin-top:10px; }
+.disk-card { border:1px solid rgba(255,255,255,.10); border-radius:12px; padding:12px; background:rgba(255,255,255,.03); }
+.dc-head { display:flex; justify-content:space-between; align-items:center; font-weight:600; }
+.dc-state { font-size:12px; font-weight:500; padding:2px 8px; border-radius:99px; }
+.dc-state.dc-ok { color:#22c55e; background:rgba(34,197,94,.12); }
+.dc-state.dc-warn { color:#f59e0b; background:rgba(245,158,11,.12); }
+.dc-state.dc-full { color:#ef4444; background:rgba(239,68,68,.15); }
+.dc-state.dc-missing { color:var(--text-3,#888); background:rgba(255,255,255,.06); }
+.dc-path { font-size:12px; color:var(--text-3,#8a94a6); margin:2px 0 8px; word-break:break-all; }
+.dc-bar { height:6px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; }
+.dc-bar i { display:block; height:100%; border-radius:99px; }
+.dc-bar i.ok { background:#22c55e; } .dc-bar i.warn { background:#f59e0b; } .dc-bar i.full { background:#ef4444; }
+.dc-foot { font-size:12px; color:var(--text-2,#9aa4b2); margin-top:6px; }
+.dc-choice { margin-top:12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+</style>
+<script>
+(function(){
+  var sel = document.getElementById('diskChoiceSelect');
+  if (!sel || !window.fetch) return;
+  sel.addEventListener('change', function(){
+    fetch('/api/storage/disk-choice', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({path: sel.value}) }).then(function(r){return r.json();}).then(function(d){
+        var h = document.getElementById('diskChoiceHint');
+        if (h) h.textContent = d && d.ok ? (sel.value ? '已记住：新文件落到该盘' : '已切回自动（剩余最多）') : ((d&&d.message)||'保存失败');
+    }).catch(function(){});
+  });
+})();
+</script>
+{% endif %}
+
 <!-- 归档异常智能归类与一键批量重试看板 -->
 <div class="card pad-md archive-failure-card local-failure-card" id="archiveFailureCard" x-data="archiveFailurePanel()" x-init="load()" x-show="total > 0" style="display:none;">
   <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">

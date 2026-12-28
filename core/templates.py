@@ -131,6 +131,17 @@ def _tpl_nas_storage():
 templates.env.globals["nas_storage"] = _tpl_nas_storage
 
 
+def _tpl_last_disk_choice() -> str:
+    try:
+        from services import multidisk
+        return multidisk.load_last_choice()
+    except Exception:
+        return ""
+
+
+templates.env.globals["last_disk_choice"] = _tpl_last_disk_choice
+
+
 # ---------------------------------------------------------------------
 # 静态资源版本戳：按文件内容哈希自动生成
 # ---------------------------------------------------------------------
