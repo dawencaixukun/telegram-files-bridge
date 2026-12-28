@@ -7,7 +7,7 @@
 ## 流程
 1. **/init（第一段，已有）**：管理员账号 + 部署形态两张大卡（VPS 服务器版 / NAS 本地版）+ 选 NAS 追问「本地数据目录」。落库：.ui_config.json 的 deployment_mode / nas_data_dir。
 2. **/onboarding（第二段，本页）**：/init 成功、或登录时还没走完引导 → 303 到本页。
-   - ① 确认部署形态：只读展示（NAS 本地版 / VPS 服务器版 + NAS 数据目录），并说明可随时在顶栏 VPS | NAS 切换
+   - ① 确认部署形态：只读展示（NAS 本地版 / VPS 服务器版 + NAS 数据目录），并说明可随时在「设置 → 存储 → 存储模式」切换
    - ② TG 后端（必填）：API ID / API Hash → POST /api/backend/kurigram/credentials（已有保存接口）；按钮「去登录 Telegram 账号 →」跳 /tg-login
    - ③ 网盘归档 OpenList（可选，可跳过）：地址 / 用户名 / 密码 → POST /openlist/login；「跳过，之后在设置里配置」只收起表单、不报错
    - 底部「完成，进入首页」→ POST /onboarding/complete → 写 onboarding_done=true → 跳 /

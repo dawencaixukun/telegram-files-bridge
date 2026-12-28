@@ -1016,7 +1016,7 @@ def nas_data_dir() -> str:
 def set_deployment_mode(mode: str, data_dir: Optional[str] = None) -> str:
     """设置部署形态并原子落盘；非法值抛 ValueError，由路由层转 400。
 
-    data_dir=None 表示「不改动」已记录的 NAS 数据目录（顶栏切换只带 mode 时，
+    data_dir=None 表示「不改动」已记录的 NAS 数据目录（设置页切换只带 mode 时，
     不能把 onboarding 填的 /vol1/docker/tgb 清空）；传空串才表示显式清空。
     """
     m = str(mode or "").strip().lower()

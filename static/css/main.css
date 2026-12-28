@@ -4000,40 +4000,6 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
   -webkit-user-select: none;
 }
 
-/* ---------- 部署形态切换（ui-nas-01 §2）：顶栏 VPS | NAS 分段开关 ---------- */
-.mode-switch {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  gap: 2px;
-}
-.mode-switch button {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: background var(--dur-med) var(--ease), color var(--dur-med) var(--ease);
-}
-.mode-switch button.active {
-  background: var(--brand-grad);
-  color: var(--brand-ink);
-  font-weight: 600;
-}
-.mode-switch button:not(.active):hover { color: var(--text-1); }
-.mode-switch button[disabled] { opacity: .5; cursor: progress; }
-@media (max-width: 720px) {
-  .mode-switch button { padding: 5px 9px; }
-}
-
 /* ---------- 初始化引导 / 设置页：部署形态两张卡（ui-nas-01 §1） ---------- */
 .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .mode-card {

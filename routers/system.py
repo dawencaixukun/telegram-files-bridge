@@ -193,7 +193,7 @@ async def api_deployment_mode_set(request: Request):
     except Exception:
         d = {}
     try:
-        # dataDir 只有显式带在 body 里才改；顶栏切换只发 {mode}，不能清空已记录的数据目录
+        # dataDir 只有显式带在 body 里才改；设置页切换只发 {mode}，不能清空已记录的数据目录
         mode = set_deployment_mode(
             str(d.get("mode") or ""),
             str(d["dataDir"]) if d.get("dataDir") is not None else None)

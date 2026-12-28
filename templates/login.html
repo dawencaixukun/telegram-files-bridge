@@ -62,7 +62,7 @@
       <form id="authForm" method="post" action="{% if variant == 'init' %}/init{% else %}/login{% endif %}" onsubmit="window.__onAuthSubmit(this)">
         {% if variant == 'init' %}
         <div class="field">
-          <label>部署形态 <span class="hint">(第一问 · 决定默认界面与功能开关，之后可在顶栏切换)</span></label>
+          <label>部署形态 <span class="hint">(第一问 · 决定默认界面与功能开关，之后可在 设置 → 存储 里切换)</span></label>
           <div class="mode-cards" id="modeCards" role="radiogroup" aria-label="部署形态">
             <label class="mode-card" data-mode="vps">
               <input type="radio" name="deployment_mode" value="vps" checked>

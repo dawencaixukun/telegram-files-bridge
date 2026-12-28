@@ -125,6 +125,14 @@ class BaseNavRenderTest(unittest.TestCase):
         self.assertIn('<div class="ver">v0.1.0 · NAS</div>', self._render("nas", False))
         self.assertNotIn("Beta", _read("templates/base.html"))
 
+    def test_rendered_topbar_has_no_mode_switch(self):
+        """owner 2026-12-28：顶栏不再出现 VPS|NAS 切换，形态只走 设置→存储。"""
+        for mode in ("vps", "nas"):
+            html = self._render(mode, mode == "vps")
+            self.assertNotIn("mode-switch", html, mode)
+            self.assertNotIn("界面形态切换", html, mode)
+            self.assertNotIn("切换 VPS / NAS 界面", html, mode)
+
     def test_vps_nav_order_and_wording(self):
         html = self._render("vps", True)
         labels = self._nav_labels(html)
@@ -163,10 +171,16 @@ class BaseNavRenderTest(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), "/library/local")
 
-    def test_switch_writes_localstorage_and_csrf(self):
+    def test_topbar_switch_removed_and_mode_switch_lives_in_settings(self):
+        """owner 2026-12-28：去掉顶栏 VPS|NAS 切换，形态只在 设置→存储 里切。"""
         base = _read("templates/base.html")
-        self.assertIn("localStorage.setItem('tg-deployment-mode', mode)", base)
-        self.assertIn("'X-CSRF-Token'", base)
+        self.assertNotIn("modeSwitch", base)
+        self.assertNotIn("mode-switch", base)
+        self.assertNotIn("/api/deployment-mode", base)
+        settings = _read("templates/settings.html")
+        self.assertIn("localStorage.setItem('tg-deployment-mode', mode)", settings)
+        self.assertIn("'X-CSRF-Token'", settings)
+        self.assertIn("/api/deployment-mode", settings)
 
 
 class SharedCssTest(unittest.TestCase):
@@ -179,12 +193,13 @@ class SharedCssTest(unittest.TestCase):
             self.assertNotIn("deployment-mode", css, rel)
             self.assertNotIn("[data-mode", css, rel)
 
-    def test_mode_switch_css_uses_tokens_only(self):
+    def test_mode_cards_css_uses_tokens_only_and_topbar_switch_css_removed(self):
         css = _read("static/css/main.css")
-        start = css.index("/* ---------- 部署形态切换")
+        # owner 2026-12-28：顶栏 VPS|NAS 切换已去掉，样式也一并删除
+        self.assertNotIn(".mode-switch", css)
+        start = css.index("/* ---------- 初始化引导 / 设置页：部署形态两张卡")
         block = css[start:]
         self.assertNotRegex(block[:4000], r"#[0-9a-fA-F]{3,8}\b")
-        self.assertNotIn(".mode-switch", css.split("/* ---------- 部署形态切换")[0])
         # 引用的变量都在 tokens.css 里有定义
         tokens = _read("static/css/tokens.css")
         for var in ("--surface-2", "--border", "--text-2", "--text-1", "--brand-grad",
