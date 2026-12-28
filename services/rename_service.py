@@ -362,10 +362,45 @@ def public_config() -> Dict[str, Any]:
     return cfg
 
 
+def _vision_missing() -> List[str]:
+    """视觉模型配置缺项（中文名）。空列表 = 可跑拟名；key 也校验（拉模型/调模型都要）。"""
+    cfg = load_config()
+    missing = []
+    if not cfg["base_url"].strip():
+        missing.append("Base URL")
+    if not cfg["model"].strip():
+        missing.append("模型")
+    if not _api_key():
+        missing.append("API Key")
+    return missing
+
+
+def _vision_error(missing: List[str]) -> str:
+    return ("未配置视觉模型：缺少 " + " / ".join(missing)
+            + "，请先到设置页保存视觉模型再开始拟名")
+
+
 _items: List[Dict[str, Any]] = []
 _items_loaded = False
 _queue_task: Optional[asyncio.Task] = None
-_queue_state = {"running": False, "paused_disk": False, "current": ""}
+_queue_state = {"running": False, "paused_disk": False, "current": "", "error": ""}
+
+
+def _reset_stale_running() -> int:
+    """进程退出/异常中断留下的 running 已没有队列在跑：重置为 pending 重新排队，
+    同时清掉中断那次留下的旧 error（否则页面一直挂着旧报错）。"""
+    if _queue_state.get("running"):
+        return 0
+    n = 0
+    for r in load_items():
+        if r.get("status") == "running":
+            r["status"] = "pending"
+            r["error"] = ""
+            r["updated"] = int(time.time())
+            n += 1
+    if n:
+        _save_items()
+    return n
 
 
 def load_items() -> List[Dict[str, Any]]:
@@ -376,6 +411,7 @@ def load_items() -> List[Dict[str, Any]]:
         _items = [r for r in raw if isinstance(r, dict)] if isinstance(raw, list) else []
         for r in _items:  # 旧清单无 source 字段，一律云端
             r["source"] = _norm_source(r.get("source"))
+        _reset_stale_running()
     return _items
 
 
@@ -491,13 +527,17 @@ def _merge_scan(source: str, found: List[Dict[str, Any]],
     items = []
     for f in found:
         prev = old.get((source, f["path"]), {})
+        prev_status = prev.get("status") or "pending"
+        prev_error = prev.get("error") or ""
+        if prev_status == "running" and not _queue_state.get("running"):
+            prev_status, prev_error = "pending", ""  # 残留 running 不算状态
         items.append({"id": _item_id(f["path"], source), "source": source,
                       "path": f["path"], "name": f["name"],
                       "size": int(f.get("size") or 0),
                       "category": f["category"],
-                      "status": prev.get("status") or "pending",
+                      "status": prev_status,
                       "suggested": prev.get("suggested") or "",
-                      "error": prev.get("error") or "",
+                      "error": prev_error,
                       "updated": prev.get("updated") or 0})
     _items = [r for r in load_items() if r.get("source") != source] + items
     _save_items()
@@ -872,9 +912,10 @@ async def fetch_models(base_url: str = "",
 
 
 async def call_model(images: List[bytes], old_name: str) -> str:
+    missing = _vision_missing()
+    if missing:
+        raise RuntimeError(_vision_error(missing))
     cfg = load_config()
-    if not cfg["base_url"] or not cfg["model"]:
-        raise RuntimeError("未配置视觉模型（base_url/model）")
     prompt = cfg["custom_prompt"].strip() or DEFAULT_PROMPT
     b64 = [base64.b64encode(b).decode() for b in images]
     headers = {"Content-Type": "application/json"}
@@ -918,8 +959,12 @@ def _taken_names(items: List[Dict[str, Any]], item: Dict[str, Any]) -> set:
 
 async def _process_one(item: Dict[str, Any]) -> None:
     item["status"] = "running"
+    item["error"] = ""  # 重新拟名前先清旧报错，失败会写新的
     _save_items()
     try:
+        missing = _vision_missing()  # 抽帧前先校验配置，别白抽帧
+        if missing:
+            raise RuntimeError(_vision_error(missing))
         images = await asyncio.wait_for(
             extract_montage(item["path"], item.get("source") or "cloud"),
             timeout=180)
@@ -943,10 +988,15 @@ async def _process_one(item: Dict[str, Any]) -> None:
 
 async def _queue_run() -> None:
     _queue_state["running"] = True
+    _queue_state["error"] = ""
     try:
         for item in list(load_items()):
             if item["status"] not in ("pending", "failed"):
                 continue
+            missing = _vision_missing()  # 中途配置被清空：整队停下给明确提示，不逐条打错误
+            if missing:
+                _queue_state["error"] = _vision_error(missing)
+                break
             while _disk_paused():  # 磁盘水位暂停，恢复自动继续
                 _queue_state["paused_disk"] = True
                 await asyncio.sleep(30)
@@ -962,6 +1012,10 @@ def start_queue() -> Dict[str, Any]:
     global _queue_task
     if _queue_task and not _queue_task.done():
         return {"ok": True, "message": "拟名队列已在运行"}
+    missing = _vision_missing()
+    if missing:
+        return {"ok": False, "message": _vision_error(missing)}
+    _reset_stale_running()  # 上次残留的 running 归位 pending 才会被队列跑到
     _queue_task = asyncio.create_task(_queue_run())
     return {"ok": True, "message": "拟名队列已启动（并发 1）"}
 

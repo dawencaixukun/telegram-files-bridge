@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """乱码命名测试：判定/提示词/解析/防重名/确认改名台账同步（mock）。"""
 import asyncio
+import json
 import os
 import pathlib
 import sys
@@ -855,3 +856,182 @@ class RenameResultPageTest(unittest.TestCase):
         self.assertIn("tr.rn-row.conflict", html)
         self.assertIn("position: sticky", html)
         self.assertIn("rn-sel-summary", html)
+class QueueStateTest(unittest.TestCase):
+    """残留 running 重置 / 旧 error 清空 / 未配置视觉模型时不逐条打错误。"""
+
+    def setUp(self):
+        self._old = (rs._items, rs._items_loaded, rs._queue_task,
+                     dict(rs._queue_state))
+        rs._items, rs._items_loaded = [], True
+        rs._queue_task = None
+        rs._queue_state.update(running=False, paused_disk=False, current="", error="")
+        self._td = tempfile.TemporaryDirectory()
+        self.td = self._td.name
+        self._patches = [
+            mock.patch.object(rs.paths, "state",
+                              lambda n="": os.path.join(self.td, "state", n)),
+            mock.patch.object(rs.paths, "secrets",
+                              lambda n="": os.path.join(self.td, "secrets", n)),
+        ]
+        for p in self._patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        self._td.cleanup()
+        rs._items, rs._items_loaded, rs._queue_task, st = self._old
+        rs._queue_state.clear()
+        rs._queue_state.update(st)
+
+    def _item(self, **kw):
+        d = {"id": "i1", "source": "cloud", "path": "/onedrive/yello/50.mp4",
+             "name": "50.mp4", "size": 1, "category": "hash",
+             "status": "running", "suggested": "", "error": "", "updated": 0}
+        d.update(kw)
+        return d
+
+    def _write_items(self, items):
+        os.makedirs(os.path.join(self.td, "state"), exist_ok=True)
+        with open(os.path.join(self.td, "state", ".rename_items.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump(items, f, ensure_ascii=False)
+
+    def _disk_items(self):
+        with open(os.path.join(self.td, "state", ".rename_items.json"),
+                  encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_load_items_resets_stale_running_and_clears_old_error(self):
+        self._write_items([self._item(status="running",
+                                      error="未配置视觉模型（base_url/model）")])
+        rs._items_loaded = False
+        items = rs.load_items()
+        self.assertEqual(items[0]["status"], "pending")
+        self.assertEqual(items[0]["error"], "")
+        disk = self._disk_items()  # 落盘也归位，避免下次启动又变回 running
+        self.assertEqual(disk[0]["status"], "pending")
+        self.assertEqual(disk[0]["error"], "")
+
+    def test_start_queue_unconfigured_returns_clear_message(self):
+        self._write_items([
+            self._item(status="pending"),
+            self._item(id="i2", path="/onedrive/yello/51.mp4", name="51.mp4",
+                       status="failed", error="旧错")])
+        rs._items_loaded = False
+
+        async def go():
+            return rs.start_queue()
+        out = asyncio.run(go())
+        self.assertFalse(out["ok"])
+        self.assertIn("未配置视觉模型", out["message"])
+        self.assertIn("Base URL", out["message"])
+        self.assertIn("模型", out["message"])
+        self.assertIn("API Key", out["message"])
+        self.assertIsNone(rs._queue_task)  # 没起队列
+        items = rs.load_items()  # 也没给每条打错误
+        self.assertEqual([r["status"] for r in items], ["pending", "failed"])
+        self.assertEqual(items[1]["error"], "旧错")
+
+    def test_queue_run_processes_reset_running_and_clears_old_error(self):
+        rs.save_config("https://gw.example/v1", "m1", "", "", "k")
+        self._write_items([self._item(
+            status="running", error="未配置视觉模型（base_url/model）", updated=100)])
+        rs._items_loaded = False
+
+        async def fake_extract(path, source):
+            return [b"img"]
+
+        async def fake_call(images, old_name):
+            return "作者-服装场景"
+
+        async def go():
+            with mock.patch.object(rs, "extract_montage", fake_extract), \
+                 mock.patch.object(rs, "call_model", fake_call), \
+                 mock.patch.object(rs, "_disk_paused", return_value=False), \
+                 mock.patch("asyncio.sleep", new=mock.AsyncMock()):
+                out = rs.start_queue()
+                await rs._queue_task
+                return out
+        out = asyncio.run(go())
+        self.assertTrue(out["ok"])
+        it = rs.load_items()[0]
+        self.assertEqual(it["status"], "suggested")
+        self.assertEqual(it["error"], "")
+        self.assertTrue(it["suggested"])
+
+    def test_process_one_clears_old_error_on_success(self):
+        rs.save_config("https://gw.example/v1", "m1", "", "", "k")
+        it = self._item(status="failed", error="未配置视觉模型（base_url/model）")
+        rs._items = [it]
+
+        async def fake_extract(path, source):
+            return [b"img"]
+
+        async def fake_call(images, old_name):
+            return "作者-服装场景"
+
+        with mock.patch.object(rs, "extract_montage", fake_extract), \
+             mock.patch.object(rs, "call_model", fake_call):
+            asyncio.run(rs._process_one(it))
+        self.assertEqual(it["status"], "suggested")
+        self.assertEqual(it["error"], "")
+
+    def test_process_one_clears_old_error_before_new_failure(self):
+        rs.save_config("https://gw.example/v1", "m1", "", "", "k")
+        it = self._item(status="failed", error="旧配置报错")
+        rs._items = [it]
+
+        async def fake_extract(path, source):
+            return [b"img"]
+
+        async def fake_call(images, old_name):
+            raise RuntimeError("模型返回 500")
+
+        with mock.patch.object(rs, "extract_montage", fake_extract), \
+             mock.patch.object(rs, "call_model", fake_call):
+            asyncio.run(rs._process_one(it))
+        self.assertEqual(it["status"], "failed")
+        self.assertEqual(it["error"], "模型返回 500")
+
+    def test_process_one_unconfigured_skips_extract(self):
+        it = self._item(status="pending")
+        rs._items = [it]
+        calls = []
+
+        async def fake_extract(path, source):
+            calls.append(path)
+            return [b"img"]
+
+        with mock.patch.object(rs, "extract_montage", fake_extract):
+            asyncio.run(rs._process_one(it))
+        self.assertEqual(calls, [])  # 没配模型不白抽帧
+        self.assertEqual(it["status"], "failed")
+        self.assertIn("未配置视觉模型", it["error"])
+        self.assertIn("Base URL", it["error"])
+
+    def test_queue_run_unconfigured_does_not_mark_items_failed(self):
+        self._write_items([self._item(status="pending")])
+        rs._items_loaded = False
+        asyncio.run(rs._queue_run())
+        self.assertEqual(rs.load_items()[0]["status"], "pending")
+        qs = rs.queue_status()
+        self.assertFalse(qs["running"])
+        self.assertIn("未配置视觉模型", qs["error"])
+
+    def test_call_model_unconfigured_lists_missing(self):
+        with self.assertRaises(RuntimeError) as cm:
+            asyncio.run(rs.call_model([b"x"], "a.mp4"))
+        self.assertIn("未配置视觉模型", str(cm.exception))
+        self.assertIn("Base URL", str(cm.exception))
+        self.assertIn("API Key", str(cm.exception))
+
+    def test_merge_scan_stale_running_becomes_pending(self):
+        rs._items = [self._item(status="running", error="旧错")]
+        n = rs._merge_scan("cloud", [{"path": "/onedrive/yello/50.mp4",
+                                      "name": "50.mp4", "size": 1,
+                                      "category": "hash"}], 0)
+        self.assertEqual(n, 1)
+        self.assertEqual(rs._items[0]["status"], "pending")
+        self.assertEqual(rs._items[0]["error"], "")
+
