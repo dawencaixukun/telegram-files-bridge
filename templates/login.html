@@ -85,7 +85,7 @@
         <div class="field" id="nasDirField" style="display:none;"
              data-default-mount="{{ _def_mount }}" data-path="{{ _def_dir }}" data-near-pct="{{ _near_pct }}">
           <label>数据盘与文件夹 <span class="hint">(选一块已挂载的盘，再选或新建存放数据的文件夹)</span></label>
-          <div class="disk-cards" id="diskCards" role="radiogroup" aria-label="数据盘">
+          <div class="disk-cards{% if _vols|length > 1 %} multi{% endif %}" id="diskCards" role="radiogroup" aria-label="数据盘">
             {% for v in _vols %}
             {% set _vlabel = v.hostPath or v.mount %}
             <button type="button" class="disk-card{% if v.mount == _def_mount %} selected{% endif %}{% if v.nearFull %} near-full{% endif %}"
@@ -94,6 +94,7 @@
                     data-free="{{ v.freeText }}" data-total="{{ v.totalText }}" data-pct="{{ v.usedPctText }}"
                     data-writable="{{ '1' if v.writable else '0' }}" data-nearfull="{{ '1' if v.nearFull else '0' }}"
                     {% if not v.writable %}disabled aria-disabled="true"{% endif %}>
+              <span class="disk-card-check" aria-hidden="true">✓</span>
               <span class="disk-card-head">
                 <span class="disk-card-name">{{ _vlabel }}</span>
                 <span class="disk-card-tags">
@@ -106,7 +107,7 @@
               <span class="disk-card-cap">可用 {{ v.freeText }} / 共 {{ v.totalText }} · 已用 {{ v.usedPctText }}</span>
             </button>
             {% endfor %}
-            {% if not _vols %}<div class="disk-empty">还没有挂载物理盘：请先在 compose 里把数据盘挂进容器（例如 <code>- /vol1:/vol1</code>），重启后会出现在这里。当前按单盘现状继续。</div>{% endif %}
+            {% if not _vols %}<div class="disk-empty">没有检测到已挂载的数据盘，请检查 compose 的 volumes（例如 <code>- /vol1:/vol1</code>）；也可在下面「手动填写路径」里直接填。</div>{% endif %}
           </div>
           <input type="hidden" id="nas_data_dir" name="nas_data_dir" value="{{ _def_dir }}">
           <div class="dir-browser" id="dirBrowser" data-mount="{{ _def_mount }}" data-path="{{ _def_dir }}" aria-label="选择数据文件夹">
@@ -116,7 +117,7 @@
               <div class="dir-crumbs" id="dirCrumbs" aria-label="当前文件夹路径"></div>
             </div>
             <div class="dir-list" id="dirList" role="listbox" aria-label="子文件夹">
-              {% if _vols %}<div class="dir-empty">正在读取文件夹…</div>{% else %}<div class="dir-empty">还没有挂载物理盘，无法选择文件夹</div>{% endif %}
+              {% if _vols %}<div class="dir-empty">正在读取文件夹…</div>{% else %}<div class="dir-empty">没有检测到已挂载的数据盘</div>{% endif %}
             </div>
             <div class="dir-actions">
               <button type="button" class="btn sm ghost dir-new-toggle" id="dirNewToggle" {% if not _vols %}disabled{% endif %}>＋ 新建文件夹</button>
@@ -129,7 +130,7 @@
             <div class="dir-new-err" id="dirNewErr" hidden role="alert"></div>
           </div>
           <div class="vol-hint" id="nasDirHint">选一个文件夹，或新建一个。</div>
-          <details class="vol-advanced" id="nasDirAdvanced">
+          <details class="vol-advanced" id="nasDirAdvanced"{% if not _vols %} open{% endif %}>
             <summary>手动填写路径（高级，排错用）</summary>
             <input class="input" id="nasDirManualInput" value="{{ _def_dir }}" placeholder="/vol1/tgbdata" spellcheck="false" autocomplete="off" aria-label="手动填写路径">
           </details>
@@ -290,7 +291,7 @@
       }
       function updateHint() {
         if (!hint) return;
-        if (!state.hasVol) { hint.textContent = '还没有挂载物理盘：请先在 compose 里挂一块盘（例如 - /vol1:/vol1）。'; return; }
+        if (!state.hasVol) { hint.textContent = '没有检测到已挂载的数据盘，请检查 compose 的 volumes'; return; }
         if (!state.mount || !state.displayPath) { hint.textContent = '选一个文件夹，或新建一个。'; return; }
         if (!state.canWrite) { hint.textContent = '这个文件夹不可写，请换一个或返回上一级'; return; }
         hint.textContent = state.isRoot
@@ -514,6 +515,10 @@
         });
       }
 
+      function openAdvancedFallback() {
+        var adv = document.getElementById('nasDirAdvanced');
+        if (adv) adv.open = true;
+      }
       function renderCards(vols, defaultMount, defaultPick) {
         var html = '';
         vols.forEach(function (v) {
@@ -529,6 +534,7 @@
             ' data-free="' + esc(freeText) + '" data-total="' + esc(totalText) + '" data-pct="' + esc(pctText) + '"' +
             ' data-writable="' + (v.writable ? '1' : '0') + '" data-nearfull="' + (v.nearFull ? '1' : '0') + '"' +
             (v.writable ? '' : ' disabled aria-disabled="true"') + '>' +
+            '<span class="disk-card-check" aria-hidden="true">✓</span>' +
             '<span class="disk-card-head"><span class="disk-card-name">' + esc(label) + '</span>' +
             '<span class="disk-card-tags">' +
             (v.nearFull ? '<span class="vol-tag warn">快满了</span>' : '') +
@@ -540,8 +546,9 @@
             '</button>';
         });
         if (!vols.length) {
-          html = '<div class="disk-empty">还没有挂载物理盘：请先在 compose 里把数据盘挂进容器（例如 <code>- /vol1:/vol1</code>），重启后会出现在这里。当前按单盘现状继续。</div>';
+          html = '<div class="disk-empty">没有检测到已挂载的数据盘，请检查 compose 的 volumes（例如 <code>- /vol1:/vol1</code>）；也可在下面「手动填写路径」里直接填。</div>';
         }
+        cards.className = 'disk-cards' + (vols.length > 1 ? ' multi' : '');
         cards.innerHTML = html;
       }
 
@@ -557,6 +564,7 @@
       } else if (!cards.querySelector('.disk-card')) {
         state.hasVol = false;
         updateHint();
+        openAdvancedFallback();
       }
       if (window.fetch) {
         fetch('/init/volumes', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
@@ -575,8 +583,9 @@
             } else if (state.mount) {
               paintCards();
             } else {
-              list.innerHTML = '<div class="dir-empty">还没有挂载物理盘，无法选择文件夹</div>';
+              list.innerHTML = '<div class="dir-empty">没有检测到已挂载的数据盘</div>';
               updateHint();
+              openAdvancedFallback();
             }
           })
           .catch(function () {});

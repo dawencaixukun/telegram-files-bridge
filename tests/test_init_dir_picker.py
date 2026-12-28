@@ -396,7 +396,7 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         empty = {"volumes": [], "defaultMount": "", "defaultDir": "/vol1/docker/tgb",
                  "nearFullPct": 0.85, "probedAt": 0}
         html = self._render(probe=empty)
-        self.assertIn("还没有挂载物理盘", html)
+        self.assertIn("没有检测到已挂载的数据盘", html)
         self.assertIn('name="nas_data_dir" value="/vol1/docker/tgb"', html)
 
     def test_hover_gated_to_fine_pointer(self):
@@ -414,6 +414,40 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         css = open(css_path, encoding="utf-8").read()
         self.assertIn("-webkit-tap-highlight-color: transparent", css)
         self.assertIn("touch-action: manipulation", css)
+
+    def test_multi_disk_cards_and_empty_fallback(self):
+        """多盘：.disk-cards 加 multi（一行换行 + 选中✓）；无盘：提示语 + 手动填写自动展开。"""
+        two = {
+            "volumes": [
+                {"mount": "/vol1", "hostPath": "/vol1", "writable": True, "recommended": True,
+                 "usedPct": 0.5, "free": 1000, "total": 2000, "freeText": "1.0 TB", "totalText": "2.0 TB",
+                 "usedPctText": "50%", "nearFull": False, "suggestedDir": "/vol1/docker/tgb"},
+                {"mount": "/vol2", "hostPath": "/vol2", "writable": True, "recommended": False,
+                 "usedPct": 0.2, "free": 3000, "total": 4000, "freeText": "3.0 TB", "totalText": "4.0 TB",
+                 "usedPctText": "20%", "nearFull": False, "suggestedDir": "/vol2/docker/tgb"},
+            ],
+            "defaultMount": "/vol1", "defaultDir": "/vol1/docker/tgb", "defaultPick": "/vol1",
+            "nearFullPct": 0.85, "probedAt": 0,
+        }
+        html = self._render(probe=two)
+        self.assertIn('class="disk-cards multi"', html)
+        self.assertEqual(html.count('data-mount="/vol2"'), 1)
+        self.assertGreaterEqual(html.count('data-mount="/vol1"'), 2)
+        self.assertIn('data-mount="/vol2"', html)
+        empty = {"volumes": [], "defaultMount": "", "defaultDir": "/vol1/docker/tgb",
+                 "nearFullPct": 0.85, "probedAt": 0}
+        html_empty = self._render(probe=empty)
+        self.assertIn("没有检测到已挂载的数据盘，请检查 compose 的 volumes", html_empty)
+        self.assertIn('id="nasDirAdvanced" open>', html_empty)
+        # 单盘时不加 multi，保持宽卡片
+        single = self._render()
+        self.assertIn('class="disk-cards"', single)
+        self.assertNotIn('class="disk-cards multi"', single)
+        css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
+        css = open(css_path, encoding="utf-8").read()
+        self.assertIn(".disk-cards.multi .disk-card", css)
+        self.assertIn(".disk-card-check", css)
+        self.assertIn('<span class="disk-card-check" aria-hidden="true">✓</span>', html)
 
     def test_otp_shown_only_once(self):
         """一次性码只在上面那块显示一次；表单值走隐藏域，不再出现第二个输入框（designer 23:49）。"""

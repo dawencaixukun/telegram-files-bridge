@@ -280,7 +280,7 @@ class InitTemplateVolumesTest(unittest.TestCase):
         empty = {"volumes": [], "defaultMount": "", "defaultDir": "/vol1/docker/tgb",
                  "nearFullPct": 0.85, "probedAt": 0}
         html = self._render(probe=empty)
-        self.assertIn("还没有挂载物理盘", html)
+        self.assertIn("没有检测到已挂载的数据盘", html)
         self.assertIn('value="/vol1/docker/tgb"', html)
         self.assertIn('name="nas_data_dir"', html)
         self.assertIn('id="dirBrowser"', html)
