@@ -165,7 +165,8 @@ PUBLIC_PREFIXES = ("/static/", "/m/")
 # /favicon.ico 必须公开：浏览器（含 RSS 阅读器、链接预览抓取）会不问页面
 # 直接探根路径，命中登录门禁就成了 302 → 标签页显示成默认地球图标。
 # /init/volumes：初始化页存储卷探测（路由内再校验初始化是否仍开放，完成后 403）
-PUBLIC_PATHS = {"/login", "/init", "/init/volumes", "/health", "/favicon.ico"}
+# /init/dirs、/init/dirs/mkdir：初始化页数据文件夹选择器（列目录 / 新建文件夹，同样在路由内校验门禁）
+PUBLIC_PATHS = {"/login", "/init", "/init/volumes", "/init/dirs", "/init/dirs/mkdir", "/health", "/favicon.ico"}
 
 def _ws_url() -> str:
     base = TG_API_URL

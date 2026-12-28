@@ -236,10 +236,17 @@ class InitTemplateVolumesTest(unittest.TestCase):
     def test_init_page_lists_volumes_with_capacity_bars(self):
         html = self._render()
         self.assertIn('name="nas_data_dir"', html)
-        self.assertIn('value="/vol1/docker/tgb"', html)        # 默认值直接带出
-        self.assertIn('id="volMenu"', html)
+        self.assertIn('value="/vol1/docker/tgb"', html)        # 无 defaultPick 时回退旧默认值
+        self.assertIn('id="diskCards"', html)
         for m in ("/vol1", "/vol2", "/vol3"):
             self.assertIn('data-mount="{}"'.format(m), html)
+        # spec §10.4：选盘 = 卡片列表（不是下拉），每张卡有盘名/容量条/容量文案/标签
+        self.assertIn('class="disk-card selected"', html)            # /vol1 默认选中
+        self.assertIn('class="disk-card near-full"', html)            # /vol2 快满（琥珀条 + 快满了标签）
+        self.assertIn('class="disk-card"', html)
+        self.assertIn('class="disk-card near-full"', html)
+        self.assertNotIn("volMenu", html)
+        self.assertNotIn("vol-picker", html)
         self.assertIn("可用 2.0 TB / 共 4.0 TB", html)
         self.assertIn("可用 320.0 GB / 共 4.0 TB", html)
         # 占比条：已用 50% → 宽度 50.0%；快满的 /vol2 走黄色 warn
@@ -249,24 +256,31 @@ class InitTemplateVolumesTest(unittest.TestCase):
         self.assertIn("只读", html)
         self.assertIn("推荐", html)
         self.assertIn("/init/volumes", html)                    # 前端用探测接口刷新
-        # designer 口径：选中项 ✓、当前生效路径一行小字、手动输入默认收起
-        self.assertIn('class="vol-opt-check"', html)
+        # 选文件夹 = 目录浏览器：面包屑 + 子文件夹列表 + 「用这个文件夹」「新建文件夹」
         self.assertIn('id="nasDirPath"', html)
-        self.assertIn('id="nasDirManualBox" hidden', html)
-        self.assertIn('id="nasDirManualToggle"', html)
+        self.assertIn('id="dirBrowser"', html)
+        self.assertIn('id="dirCrumbs"', html)
+        self.assertIn('id="dirList"', html)
+        self.assertIn('id="dirUseBtn"', html)
+        self.assertIn('id="dirNewToggle"', html)
+        self.assertIn('id="dirNewName"', html)
+        self.assertIn('value="tgb"', html)                      # 新建文件夹默认建议 tgb（可改）
+        self.assertNotIn("nasDirManualToggle", html)            # 不是手动输入：手填只收在折叠的高级入口里
+        self.assertIn('<details class="vol-advanced" id="nasDirAdvanced">', html)
         # 样式在 static/css/main.css（不在页面内联）
         import os
         css = open(os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css"), encoding="utf-8").read()
-        for sel in (".vol-trigger", ".vol-menu", ".vol-opt", ".vol-bar", ".vol-tag"):
+        for sel in (".disk-card", ".disk-card.selected", ".vol-bar", ".vol-tag", ".dir-browser", ".dir-item", ".dir-actions"):
             self.assertIn(sel, css)
 
-    def test_init_page_empty_probe_still_has_manual_input(self):
+    def test_init_page_empty_probe_still_has_default_dir(self):
         empty = {"volumes": [], "defaultMount": "", "defaultDir": "/vol1/docker/tgb",
                  "nearFullPct": 0.85, "probedAt": 0}
         html = self._render(probe=empty)
-        self.assertIn("未探测到可用卷", html)
+        self.assertIn("还没有挂载物理盘", html)
         self.assertIn('value="/vol1/docker/tgb"', html)
         self.assertIn('name="nas_data_dir"', html)
+        self.assertIn('id="dirBrowser"', html)
 
     def test_host_path_label_for_data_mount(self):
         # fnOS compose: 容器内 /data 映射宿主 /vol1/docker/tgb（TGB_HOST_DATA_DIR）
@@ -274,15 +288,14 @@ class InitTemplateVolumesTest(unittest.TestCase):
         v["hostPath"] = "/vol1/docker/tgb"
         v["suggestedDir"] = "/vol1/docker/tgb"
         probe = {"volumes": [v], "defaultMount": "/data", "defaultDir": "/vol1/docker/tgb",
-                 "nearFullPct": 0.85, "probedAt": 0}
+                 "defaultPick": "/vol1/docker/tgb", "nearFullPct": 0.85, "probedAt": 0}
         html = self._render(probe=probe)
         self.assertIn('value="/vol1/docker/tgb"', html)
         self.assertIn('data-mount="/data"', html)
         self.assertIn('data-label="/vol1/docker/tgb"', html)
-        self.assertIn('data-dir="/vol1/docker/tgb"', html)
-        self.assertIn("容器内 /data", html)
-        self.assertIn('<span class="vol-trigger-name" id="volTriggerName">/vol1/docker/tgb</span>', html)
+        self.assertIn('<span class="disk-card-name">/vol1/docker/tgb</span>', html)
         self.assertIn('<code class="vol-current-path" id="nasDirPath">/vol1/docker/tgb</code>', html)
+        self.assertIn('id="dirBrowser" data-mount="/data" data-path="/vol1/docker/tgb"', html)
 
     def test_login_variant_has_no_volume_picker(self):
         html = self._render(variant="login")
@@ -376,20 +389,36 @@ class VolumeForDirAndOnboardingTest(unittest.TestCase):
 
 
 class DisplayProbeTest(unittest.TestCase):
-    """展示口径：有真实卷时隐藏 overlay 根盘；全是临时盘时保留。"""
+    """展示口径（spec §10.6）：容器临时盘彻底出局；defaultPick = 默认卷的默认定位。"""
 
-    def test_hides_ephemeral_when_real_exists(self):
+    def test_drops_ephemeral_when_real_exists(self):
         data = {"volumes": [
-            {"mount": "/data", "ephemeral": False},
-            {"mount": "/", "ephemeral": True},
-        ], "defaultMount": "/data"}
-        out = V.display_probe(data)
+            {"mount": "/data", "ephemeral": False, "writable": True},
+            {"mount": "/", "ephemeral": True, "writable": True},
+        ], "defaultMount": "/data", "defaultDir": "/vol1/docker/tgb"}
+        with mock.patch.object(V, "default_dir_for_volume", return_value="/data"):
+            out = V.display_probe(data)
         self.assertEqual([v["mount"] for v in out["volumes"]], ["/data"])
+        self.assertEqual(out["defaultMount"], "/data")
+        self.assertEqual(out["defaultPick"], "/data")
 
-    def test_keeps_ephemeral_when_no_real(self):
-        data = {"volumes": [{"mount": "/", "ephemeral": True}]}
+    def test_drops_ephemeral_even_when_alone(self):
+        data = {"volumes": [{"mount": "/", "ephemeral": True, "writable": True}],
+                "defaultMount": "/", "defaultDir": "/docker/tgb"}
         out = V.display_probe(data)
-        self.assertEqual([v["mount"] for v in out["volumes"]], ["/"])
+        self.assertEqual(out["volumes"], [])
+        self.assertEqual(out["defaultMount"], "")
+        self.assertEqual(out["defaultPick"], "/docker/tgb")
+
+    def test_default_mount_falls_back_when_hidden_default(self):
+        data = {"volumes": [
+            {"mount": "/", "ephemeral": True, "writable": True},
+            {"mount": "/vol1", "ephemeral": False, "writable": True},
+        ], "defaultMount": "/", "defaultDir": "/docker/tgb"}
+        with mock.patch.object(V, "default_dir_for_volume", return_value="/vol1"):
+            out = V.display_probe(data)
+        self.assertEqual(out["defaultMount"], "/vol1")
+        self.assertEqual(out["defaultPick"], "/vol1")
 
 
 class StaticAssetVersionTest(unittest.TestCase):

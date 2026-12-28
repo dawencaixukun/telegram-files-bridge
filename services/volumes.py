@@ -11,12 +11,15 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 import stat as _stat
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+log = logging.getLogger(__name__)
 
 _SKIP_FSTYPES = {
     "proc", "sysfs", "cgroup", "cgroup2", "devpts", "devtmpfs", "tmpfs", "ramfs",
@@ -240,6 +243,11 @@ def _build_volume(mount: str, fstype: str, opts: str, near_pct: float) -> Dict[s
             host_path = host_data_dir()
     except Exception:
         host_path = ""
+    if not host_path:
+        try:
+            host_path = _host_dir_maps().get(_norm_path(mount), "")
+        except Exception:
+            host_path = ""
     return {
         "mount": mount,
         "hostPath": host_path,
@@ -340,13 +348,384 @@ def volume_for_dir(path: str, probed: Optional[Dict[str, Any]] = None) -> Option
 
 
 def display_probe(data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """展示口径（designer 16:38 / PM 确认）：容器里有真实数据卷时，隐藏容器临时盘
-    （overlay 根盘），避免看起来像多了个没用的选项 / 空的卷列表；全是临时盘时原样返回。"""
+    """展示口径（spec §10.6，owner 17:01/17:04）：容器临时盘（overlay 根盘 / tmpfs 等）彻底出局，
+    不靠前端置灰 —— 后端就不返回。一块物理卷都没挂 → volumes 为空，页面提示「还没有挂载物理盘」，
+    并回退现状单盘（defaultPick = 旧默认目录）。
+    另附 defaultPick：默认卷的默认定位（上次用过的数据目录还在就用它，否则停在盘根；spec §10.4.3）。"""
     if data is None:
         data = probe_volumes()
     vols = data.get("volumes") or []
     real = [v for v in vols if not v.get("ephemeral")]
-    if real and len(real) != len(vols):
+    if len(real) != len(vols):
         data = dict(data)
         data["volumes"] = real
+    vols = data.get("volumes") or []
+    data = dict(data)
+    if not vols:
+        data["defaultMount"] = ""
+        data["defaultPick"] = str(data.get("defaultDir") or _LEGACY_DEFAULT_DIR)
+        return data
+    mounts = {str(v.get("mount") or "") for v in vols}
+    dm = str(data.get("defaultMount") or "")
+    if dm not in mounts:
+        wr = [v for v in vols if v.get("writable")] or vols
+        dm = str(wr[0].get("mount") or "")
+        data["defaultMount"] = dm
+    dv = next((v for v in vols if str(v.get("mount") or "") == dm), vols[0])
+    try:
+        data["defaultPick"] = display_path(dv, default_dir_for_volume(dv, data))
+    except Exception:  # noqa: BLE001
+        data["defaultPick"] = str(data.get("defaultDir") or dm)
     return data
+
+
+# ---------------------------------------------------------------------
+# 初始化页 · 数据文件夹选择器（owner 17:01：数据目录自选文件夹，不写死 <卷>/docker/tgb）
+# 容器只能看到挂载进来的目录：卷根 = 探测到的 mount；展示路径 = 宿主路径
+# （有 hostPath 时把 mount 前缀换成 hostPath，例如 /data → /vol1/docker/tgb）。
+# 所有读写都限制在该卷的真实路径（realpath）之内：拒绝 .. 穿越、拒绝软链逃逸、
+# 拒绝容器临时盘（display_probe 已隐藏 overlay 根盘）。
+# ---------------------------------------------------------------------
+_DIR_LIST_LIMIT = 300
+_DIR_NAME_MAX = 100
+
+
+def _norm_path(p: Any) -> str:
+    """规范化路径：反斜杠→/、折叠重复/与 .、消解 ..、去尾部/（根除外）；相对路径返回空串。"""
+    s = str(p or "").strip().replace(chr(92), "/")
+    if not s:
+        return ""
+    prefix = ""
+    mm = re.match(r"^([A-Za-z]:)(.*)$", s)
+    if mm:
+        prefix, s = mm.group(1), mm.group(2)
+    if not s.startswith("/"):
+        return ""
+    parts: List[str] = []
+    for seg in s.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    if prefix:
+        return prefix + "/" + "/".join(parts)
+    return "/" + "/".join(parts)
+
+
+def find_volume(mount: str, data: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """按容器挂载点找卷（只认展示口径里存在的卷，临时盘不参与）。"""
+    if data is None:
+        data = display_probe()
+    want = _norm_path(mount)
+    for v in data.get("volumes") or []:
+        if str(v.get("mount") or "") == str(mount or "") or (_norm_path(v.get("mount")) == want and want):
+            return v
+    return None
+
+
+def display_path(vol: Dict[str, Any], cpath: str) -> str:
+    """容器路径 → 给用户看的路径（有 hostPath 时替换卷前缀）。"""
+    mount = _norm_path(vol.get("mount"))
+    host = _norm_path(vol.get("hostPath"))
+    c = _norm_path(cpath)
+    if not c:
+        return ""
+    if not host or host == mount:
+        return c
+    if c == mount:
+        return host
+    base = mount.rstrip("/") + "/"
+    if base == "/":
+        return host.rstrip("/") + c
+    if c.startswith(base):
+        return host.rstrip("/") + "/" + c[len(base):]
+    return c
+
+
+def container_path(vol: Dict[str, Any], p: str) -> str:
+    """展示路径/容器路径 → 容器内路径；不在该卷内返回空串。"""
+    mount = _norm_path(vol.get("mount"))
+    host = _norm_path(vol.get("hostPath"))
+    c = _norm_path(p)
+    if not c or not mount:
+        return ""
+    base = mount.rstrip("/") + "/"
+    if c == mount or base == "/" or c.startswith(base):
+        return c
+    if host and host != mount and (c == host or c.startswith(host.rstrip("/") + "/")):
+        rest = c[len(host):]
+        return mount.rstrip("/") + rest if mount != "/" else (rest or "/")
+    return ""
+
+
+def _real_under(path: str, root_real: str) -> bool:
+    """realpath(path) 是否在 root_real（含自身）之内（软链逃逸检查）。"""
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        return False
+    root = (root_real or "").rstrip(os.sep) or os.sep
+    if root == os.sep:
+        return rp.startswith(os.sep)
+    return rp == root or rp.startswith(root + os.sep)
+
+
+def _parent_within(child: str, root: str) -> str:
+    """child 在 root 之内的上一级；到了 root 返回 root（不越过卷根）。"""
+    c = child.rstrip("/")
+    p = os.path.dirname(c).replace(chr(92), "/").rstrip("/")
+    pn = _norm_path(p)
+    if not pn or pn == _norm_path(child) or len(pn) < len(root):
+        return root
+    if pn == root or pn.startswith(root.rstrip("/") + "/") or root == "/":
+        return pn
+    return root
+
+
+def _host_dir_maps() -> Dict[str, str]:
+    """TGB_HOST_DATA_DIRS="宿主:容器,宿主:容器" → {容器路径: 宿主路径}（spec §10.3）。
+    盘挂到容器内别处（如 /disks/vol1:/vol1）时，界面仍显示宿主路径。"""
+    out: Dict[str, str] = {}
+    raw = str(os.environ.get("TGB_HOST_DATA_DIRS") or "")
+    for pair in raw.split(","):
+        pair = pair.strip()
+        if not pair or ":" not in pair:
+            continue
+        host, cont = pair.split(":", 1)
+        h, c = _norm_path(host), _norm_path(cont)
+        if h and c and c not in out:
+            out[c] = h
+    return out
+
+
+def _saved_data_dir() -> str:
+    """上次在用的数据目录（.ui_config.json 的 nas_data_dir），仅供默认定位，失败返回空串。"""
+    try:
+        from core.state import nas_data_dir as _d
+        return str(_d() or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _has_tgb_data(path: str) -> bool:
+    """目录看起来已经存过 tgb 数据（有 state / downloads / secrets 任一）。"""
+    for sub in ("state", "downloads", "secrets"):
+        try:
+            if os.path.isdir(os.path.join(path, sub)):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def default_dir_for_volume(vol: Dict[str, Any], data: Optional[Dict[str, Any]] = None) -> str:
+    """卷的默认定位（spec §10.4.3）：上次用过的数据目录还在 → 用它；
+    盘上旧默认 <卷>/docker/tgb 里已有 tgb 数据 → 用它；都没有 → 停在盘根。返回容器内路径。"""
+    mount_n = _norm_path(vol.get("mount")) or "/"
+    root_real = os.path.realpath(str(vol.get("mount") or ""))
+    saved = _saved_data_dir()
+    c = container_path(vol, saved) if saved else ""
+    if c and os.path.isdir(c) and _real_under(c, root_real):
+        return _norm_path(c) or mount_n
+    legacy = (mount_n.rstrip("/") + "/docker/tgb") if mount_n != "/" else "/docker/tgb"
+    if os.path.isdir(legacy) and _real_under(legacy, root_real) and _has_tgb_data(legacy):
+        return legacy
+    return mount_n
+
+
+def browse_dir(mount: str, path: str = "", data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """列出某卷内某个文件夹下的子文件夹（目录浏览器数据源）。
+
+    path 省略 → 默认定位（default_dir_for_volume：上次用过的目录 → 有 tgb 数据的 docker/tgb → 盘根）。
+    path 不在该卷内 / 不存在 / 真实路径（realpath）逃出卷根 → ok=False（路由层回 400）。
+    每个子文件夹带 writable；当前文件夹带 canWrite（不可写时前端禁用「用这个文件夹」「新建文件夹」）。
+    """
+    if data is None:
+        data = display_probe()
+    vol = find_volume(mount, data)
+    if not vol:
+        return {"ok": False, "message": "没有找到这个存储盘，请重新选择"}
+    if not vol.get("writable"):
+        return {"ok": False, "message": "这个盘是只读的，不能存数据"}
+    mount_raw = str(vol.get("mount") or "")
+    mount_n = _norm_path(mount_raw)
+    if not mount_n:
+        return {"ok": False, "message": "存储盘路径无效"}
+    root_real = os.path.realpath(mount_raw)
+
+    raw = str(path or "").strip()
+    if raw:
+        cur = container_path(vol, raw)
+        if not cur:
+            return {"ok": False, "message": "所选文件夹不在这个盘里"}
+        cur = _norm_path(cur)
+    else:
+        cur = default_dir_for_volume(vol, data)
+    if not os.path.isdir(cur) or not _real_under(cur, root_real):
+        return {"ok": False, "message": "文件夹不存在或不可访问（可能已被删除，或盘没挂上）"}
+
+    dirs: List[Dict[str, Any]] = []
+    truncated = False
+    try:
+        with os.scandir(cur) as it:
+            entries = sorted(it, key=lambda e: (e.name.startswith("."), e.name.lower()))
+    except OSError:
+        entries = []
+    for e in entries:
+        try:
+            if not e.is_dir(follow_symlinks=True):
+                continue
+        except OSError:
+            continue
+        if not _real_under(e.path, root_real):
+            continue   # 软链指到盘外，不列
+        try:
+            w = bool(os.access(e.path, os.W_OK))
+        except OSError:
+            w = False
+        dirs.append({
+            "name": e.name,
+            "path": _norm_path(e.path),
+            "displayPath": display_path(vol, e.path),
+            "writable": w,
+        })
+        if len(dirs) >= _DIR_LIST_LIMIT:
+            truncated = True
+            break
+
+    is_root = (cur == mount_n)
+    parent = "" if is_root else _parent_within(cur, mount_n)
+    try:
+        can_write = bool(os.access(cur, os.W_OK))
+    except OSError:
+        can_write = False
+    return {
+        "ok": True,
+        "mount": mount_n,
+        "volumeLabel": display_path(vol, mount_n),
+        "path": cur,
+        "displayPath": display_path(vol, cur),
+        "parent": parent,
+        "parentDisplay": display_path(vol, parent) if parent else "",
+        "isRoot": is_root,
+        "dirs": dirs,
+        "truncated": truncated,
+        "writable": bool(vol.get("writable")),
+        "canWrite": can_write,
+        "nearFull": bool(vol.get("nearFull")),
+        "usedPctText": str(vol.get("usedPctText") or ""),
+    }
+
+
+def validate_dir_name(name: Any) -> Tuple[str, str]:
+    """新建文件夹名合法性 → (清理后的名字, 错误文案；空串表示合法)。"""
+    s = str(name or "").strip()
+    if not s:
+        return "", "请输入文件夹名"
+    if len(s) > _DIR_NAME_MAX:
+        return "", "文件夹名最长 {} 个字符".format(_DIR_NAME_MAX)
+    if s in (".", ".."):
+        return "", "文件夹名不能是 . 或 .."
+    if s.startswith("."):
+        return "", "文件夹名不能以 . 开头"
+    if "/" in s or chr(92) in s or chr(0) in s:
+        return "", "文件夹名不能包含 / 或 " + chr(92)
+    if any(ord(ch) < 32 for ch in s):
+        return "", "文件夹名不能包含控制字符"
+    return s, ""
+
+
+def create_subdir(mount: str, parent: str, name: Any,
+                  data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """在卷内某文件夹下新建子文件夹（只允许卷内真实路径；同名文件夹已存在则直接选中它）。"""
+    if data is None:
+        data = display_probe()
+    vol = find_volume(mount, data)
+    if not vol:
+        return {"ok": False, "message": "没有找到这个存储盘，请重新选择"}
+    if not vol.get("writable"):
+        return {"ok": False, "message": "这个盘是只读的，不能存数据"}
+    mount_raw = str(vol.get("mount") or "")
+    mount_n = _norm_path(mount_raw)
+    root_real = os.path.realpath(mount_raw)
+    raw_parent = str(parent or "").strip()
+    cparent = container_path(vol, raw_parent) if raw_parent else mount_n
+    if not cparent:
+        return {"ok": False, "message": "所选文件夹不在这个卷里"}
+    cparent = _norm_path(cparent) or mount_n
+    if not os.path.isdir(cparent) or not _real_under(cparent, root_real):
+        return {"ok": False, "message": "上级文件夹不存在，请刷新后重试"}
+    if not os.access(cparent, os.W_OK):
+        return {"ok": False, "message": "上级文件夹没有写入权限"}
+
+    clean, err = validate_dir_name(name)
+    if err:
+        return {"ok": False, "message": err}
+
+    target = (cparent.rstrip("/") + "/" + clean) if cparent != "/" else "/" + clean
+    target_n = _norm_path(target)
+    base = mount_n.rstrip("/") + "/"
+    if not (target_n == mount_n or base == "/" or target_n.startswith(base)):
+        return {"ok": False, "message": "文件夹名无效"}
+
+    if os.path.lexists(target):
+        if os.path.isdir(target) and _real_under(target, root_real):
+            return {"ok": True, "created": False, "mount": mount_n,
+                    "path": target_n, "displayPath": display_path(vol, target_n),
+                    "message": "同名文件夹已存在，已为你选中"}
+        return {"ok": False, "message": "同名文件或链接已存在，换个名字吧"}
+
+    try:
+        os.mkdir(target, 0o755)
+    except FileExistsError:
+        if os.path.isdir(target) and _real_under(target, root_real):
+            return {"ok": True, "created": False, "mount": mount_n,
+                    "path": target_n, "displayPath": display_path(vol, target_n),
+                    "message": "同名文件夹已存在，已为你选中"}
+        return {"ok": False, "message": "同名文件或链接已存在，换个名字吧"}
+    except PermissionError:
+        return {"ok": False, "message": "创建文件夹失败：没有写入权限"}
+    except OSError as e:
+        return {"ok": False, "message": "创建文件夹失败：" + (e.strerror or str(e))}
+    log.info("初始化页新建数据文件夹: %s", target_n)
+    return {"ok": True, "created": True, "mount": mount_n,
+            "path": target_n, "displayPath": display_path(vol, target_n),
+            "message": "已新建并选中"}
+
+
+def prepare_data_dir(chosen: str) -> str:
+    """/init 提交时整理数据目录：
+    · 空值 → 探测到的默认目录（<卷>/docker/tgb）；
+    · 落在已探测可写卷内 → 规范成展示路径，目录尚不存在时顺手建出来（best effort）；
+    · 其余（老部署/外部传入）原样保留，不报错。
+    """
+    chosen = str(chosen or "").strip().replace(chr(92), "/")
+    try:
+        data = display_probe()
+    except Exception:  # noqa: BLE001
+        return chosen
+    if not chosen:
+        return str(data.get("defaultDir") or _LEGACY_DEFAULT_DIR)
+    for v in data.get("volumes") or []:
+        if not v.get("writable"):
+            continue
+        c = container_path(v, chosen)
+        if not c:
+            continue
+        cn = _norm_path(c)
+        if not cn:
+            continue
+        try:
+            root_real = os.path.realpath(str(v.get("mount") or ""))
+            if os.path.isdir(cn):
+                if not _real_under(cn, root_real):
+                    return chosen
+            elif _real_under(os.path.dirname(cn) or "/", root_real):
+                os.makedirs(cn, mode=0o755, exist_ok=True)
+        except OSError as e:
+            log.warning("创建数据目录失败 %s: %s", cn, e)
+        return display_path(v, cn)
+    return chosen
