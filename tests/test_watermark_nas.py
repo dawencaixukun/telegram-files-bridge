@@ -22,5 +22,30 @@ class WatermarkNasModeTest(unittest.TestCase):
         self.assertFalse(called["cleaned"])
 
 
+    def test_all_disks_full_pauses_only_when_all_full(self):
+        from services import watermark_service as ws
+        pool_one_full = {"disks": [
+            {"exists": True, "state": "full", "usedPct": 0.95},
+            {"exists": True, "state": "ok", "usedPct": 0.30}]}
+        pool_all_full = {"disks": [
+            {"exists": True, "state": "full", "usedPct": 0.95},
+            {"exists": True, "state": "full", "usedPct": 0.90}]}
+        with mock.patch.object(ws, "_nas_disk_pool_summary", return_value=pool_one_full):
+            over, _, _ = ws._is_disk_high_watermark_exceeded()
+        self.assertFalse(over)  # 一块满一块好 → 不整体暂停
+        with mock.patch.object(ws, "_nas_disk_pool_summary", return_value=pool_all_full):
+            over, _, _ = ws._is_disk_high_watermark_exceeded()
+        self.assertTrue(over)   # 全部盘满 → 整体暂停
+
+    def test_low_watermark_wakes_when_any_disk_recovers(self):
+        from services import watermark_service as ws
+        pool = {"disks": [
+            {"exists": True, "state": "full", "usedPct": 0.95},
+            {"exists": True, "state": "ok", "usedPct": 0.30}]}
+        with mock.patch.object(ws, "_nas_disk_pool_summary", return_value=pool):
+            low, _, _ = ws._is_disk_low_watermark_reached()
+        self.assertTrue(low)
+
+
 if __name__ == "__main__":
     unittest.main()

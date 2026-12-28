@@ -39,16 +39,52 @@ def _get_disk_usage_percent() -> float:
         return 0.0
 
 
+def _nas_disk_pool_summary() -> Optional[Dict[str, Any]]:
+    """NAS 多盘模式（配置了 TG_DATA_DIRS）下的盘池摘要；不适用返回 None。"""
+    try:
+        from core.state import deployment_mode
+        if deployment_mode() != "nas":
+            return None
+        from services import multidisk
+        if not multidisk.disk_configured():
+            return None
+        return multidisk.disk_summary()
+    except Exception:
+        return None
+
+
 def _is_disk_high_watermark_exceeded() -> Tuple[bool, float, float]:
-    """检查磁盘使用率是否超过高水位熔断阈值（默认 85%）。返回 (是否超限, 当前百分比, 阈值)"""
+    """检查磁盘使用率是否超过高水位熔断阈值（默认 85%）。返回 (是否超限, 当前百分比, 阈值)
+
+    NAS 多盘（§7.6.2）：单块盘满只退该盘的选盘候选，**全部数据盘都满**才整体判超限。
+    """
     high = float(_ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0) or 85.0)
+    pool = _nas_disk_pool_summary()
+    if pool is not None:
+        live = [d for d in pool.get("disks", []) if d.get("exists")]
+        if not live:
+            return False, 0.0, high
+        all_full = all(d.get("state") == "full" for d in live)
+        cur = max(float(d.get("usedPct") or 0.0) for d in live) * 100.0
+        return all_full, cur, high
     cur = _get_disk_usage_percent()
     return (cur >= high), cur, high
 
 
 def _is_disk_low_watermark_reached() -> Tuple[bool, float, float]:
-    """检查磁盘使用率是否回落至低水位唤醒阈值（默认 75%）。返回 (是否回落, 当前百分比, 阈值)"""
+    """检查磁盘使用率是否回落至低水位唤醒阈值（默认 75%）。返回 (是否回落, 当前百分比, 阈值)
+
+    NAS 多盘：任一块盘回落到黄档以下（state 非 full/warn）即可唤醒（§7.6.2）。
+    """
     low = float(_ARCHIVE_CONFIG.get("diskLowWatermarkPercent", 75.0) or 75.0)
+    pool = _nas_disk_pool_summary()
+    if pool is not None:
+        live = [d for d in pool.get("disks", []) if d.get("exists")]
+        if not live:
+            return False, 0.0, low
+        recovered = any(d.get("state") in ("ok",) for d in live)
+        cur = min(float(d.get("usedPct") or 0.0) for d in live) * 100.0
+        return recovered, cur, low
     cur = _get_disk_usage_percent()
     return (cur < low), cur, low
 
