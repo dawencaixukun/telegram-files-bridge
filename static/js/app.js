@@ -1226,6 +1226,46 @@ window.__csrfToken = csrfToken;
     }
   };
 
+  window.__bulkMoveLocal = function () {
+    var sel = document.getElementById('moveDstSelect');
+    var dst = sel ? sel.value : '';
+    if (!dst) { window.__toast('请先选择目标盘（搬到另一块盘…）', 'error'); return; }
+    var checked = document.querySelectorAll('.local-check:checked');
+    var seen = {}, uids = [];
+    Array.prototype.forEach.call(checked, function (c) {
+      var uid = c.getAttribute('data-unique-id');
+      if (uid && !seen[uid]) { seen[uid] = true; uids.push(uid); }
+    });
+    if (!uids.length) { window.__toast('请先勾选要搬迁的文件', 'error'); return; }
+    // 行内「搬迁中」标记（§7.5.6）：迁移期间该行置灰并禁止再勾选
+    Array.prototype.forEach.call(checked, function (c) {
+      var row = c.closest('tr') || c.closest('.thumb');
+      if (row) { row.classList.add('is-migrating'); row.style.opacity = '0.55'; }
+      c.disabled = true;
+    });
+    if (window.__toast) window.__toast('开始搬迁 ' + uids.length + ' 个文件…', 'info');
+    fetch('/api/storage/migrate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uids: uids, dstRoot: dst }) })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) { window.__toast((d && d.message) || '搬迁启动失败', 'error'); return; }
+        var timer = setInterval(function () {
+          fetch('/api/storage/migrate/status', { cache: 'no-store' }).then(function (r) { return r.json(); })
+            .then(function (st) {
+              if (st.running) {
+                window.__toast('搬迁中… ' + (st.done || 0) + '/' + (st.total || 0) + ' ' + (st.current || ''), 'info');
+                return;
+              }
+              clearInterval(timer);
+              var ok = (st.results || []).filter(function (x) { return x.ok; }).length;
+              var bad = (st.results || []).filter(function (x) { return !x.ok; });
+              window.__toast('搬迁完成：成功 ' + ok + ' 个' + (bad.length ? '，失败 ' + bad.length + ' 个' + (bad[0].error ? '（' + bad[0].error + '）' : '') : ''), bad.length ? 'error' : 'ok');
+              setTimeout(function () { location.reload(); }, 800);
+            }).catch(function () { clearInterval(timer); });
+        }, 1000);
+      }).catch(function () { window.__toast('网络错误', 'error'); });
+  };
+
   window.__bulkArchiveLocal = function () {
     var checked = document.querySelectorAll('.local-check:checked');
     if (!checked.length) {

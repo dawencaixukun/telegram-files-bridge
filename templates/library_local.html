@@ -311,6 +311,16 @@
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-upload"/></svg>
     归档选中项
   </button>
+  {% set _ms0 = nas_storage() if (nas_storage is defined and nas_storage()) else none %}
+  {% if _ms0 and _ms0.configured and (_ms0.disks|selectattr('exists')|list|length) > 1 %}
+  <select id="moveDstSelect" class="input sm" style="max-width:220px;" title="搬到哪块盘">
+    <option value="">搬到另一块盘…</option>
+    {% for d in _ms0.disks if d.exists and d.state != 'missing' %}
+    <option value="{{ d.path }}">{{ d.name }}（剩 {{ (d.free / 1073741824)|round(1) }} GB）</option>
+    {% endfor %}
+  </select>
+  <button type="button" class="btn" onclick="window.__bulkMoveLocal()" title="把选中的文件搬到另一块盘（复制→校验→改台账→删源，失败回滚）">搬到另一块盘</button>
+  {% endif %}
 </div>
 
 {% set _ms = nas_storage() if (nas_storage is defined and nas_storage()) else none %}
