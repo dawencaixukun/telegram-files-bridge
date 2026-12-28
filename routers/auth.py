@@ -196,6 +196,19 @@ async def init_submit(request: Request):
     # 后端用户名规则：[a-z0-9][a-z0-9._-]{2,63}
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,63}", username):
         return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": "用户名需 3-64 位小写字母/数字/._- 开头为字母或数字"})
+    # NAS 形态：先把界面选的数据文件夹校验/探针做完再创建管理员（spec §10.5 保存即生效）；
+    # 不可写就当场拒绝，不留一个「初始化成功但数据目录用不了」的半成品。
+    nas_dir_final = ""
+    if dep_mode == "nas":
+        try:
+            from services.volumes import prepare_data_dir, check_data_dir
+            nas_dir_final = prepare_data_dir(nas_dir)
+            _cn, _err = check_data_dir(nas_dir_final)
+        except Exception as e:  # noqa: BLE001
+            log.warning("数据目录校验异常（按原值继续）: %s", e)
+            _err, nas_dir_final = "", (nas_dir_final or nas_dir)
+        if _err:
+            return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": _err})
     try:
         await BACKEND.auth_bootstrap(otp, username, password)
         # 初始化成功 = 管理员已创建；bridge 记住该凭据用于会话过期自愈，
@@ -207,18 +220,19 @@ async def init_submit(request: Request):
             BACKEND.invalidate_bootstrap_status()
         except Exception:  # noqa: BLE001
             pass
-        dir_to_store = nas_dir if dep_mode == "nas" else ""
-        if dep_mode == "nas":
-            # 空值兜底默认目录（<卷>/docker/tgb）；卷内目录规范成展示路径并在缺失时建出来
-            try:
-                from services.volumes import prepare_data_dir
-                dir_to_store = prepare_data_dir(nas_dir)
-            except Exception as e:  # noqa: BLE001
-                log.warning("整理数据目录失败（按原值保存）: %s", e)
+        dir_to_store = nas_dir_final if dep_mode == "nas" else ""
         try:
             set_deployment_mode(dep_mode, dir_to_store)
         except Exception as e:  # noqa: BLE001
             log.warning("写入部署形态失败（按默认 VPS 继续）: %s", e)
+        if dep_mode == "nas" and dir_to_store:
+            # 界面选的盘根落 .ui_config.json data_dirs（spec §10.5：优先级高于 TG_DATA_DIRS）
+            try:
+                from services.volumes import volume_of_display
+                _vol = volume_of_display(dir_to_store) or {}
+                set_data_dirs([{"volume": str(_vol.get("mount") or ""), "path": dir_to_store}])
+            except Exception as e:  # noqa: BLE001
+                log.warning("保存界面选定的数据盘根失败: %s", e)
         _clear_login_failures(ip)
         # 初始化第一段完成 → 进引导页第二段：TG 后端凭据 + 网盘（可跳过）
         resp = RedirectResponse(url="/onboarding", status_code=303)

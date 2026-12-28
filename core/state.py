@@ -929,7 +929,8 @@ def _notify_config_save() -> None:
 # 5b. 界面偏好（安静模式/遮蔽）：存服务端，跨设备、清缓存后仍生效
 # ---------------------------------------------------------------------
 _UI_CONFIG_FILE = paths.state(".ui_config.json")
-_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False, "deployment_mode": "vps", "nas_data_dir": "", "onboarding_done": False}
+_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False, "deployment_mode": "vps", "nas_data_dir": "",
+                               "data_dirs": [], "onboarding_done": False}
 
 
 # NAS 卷路径形态：/vol1、/vol2、/volume1、/volumeUSB1 这类挂载点（spec-storage-mode §2.6）
@@ -964,6 +965,7 @@ def _ui_config_load() -> None:
             _UI_CONFIG["quiet_mask"] = False
             _UI_CONFIG["deployment_mode"] = detect_deployment_mode()
             _UI_CONFIG["nas_data_dir"] = ""
+            _UI_CONFIG["data_dirs"] = []
             _UI_CONFIG["onboarding_done"] = False
             return
         d = load_json(_UI_CONFIG_FILE)
@@ -975,6 +977,8 @@ def _ui_config_load() -> None:
         mode = d.get("deployment_mode")
         _UI_CONFIG["deployment_mode"] = mode if mode in ("vps", "nas") else detect_deployment_mode()
         _UI_CONFIG["nas_data_dir"] = str(d.get("nas_data_dir") or "")
+        # 界面选定的数据盘根（spec §10.5 最高优先级）：[{volume, path}]，path 为宿主机真实路径
+        _UI_CONFIG["data_dirs"] = _norm_data_dirs(d.get("data_dirs"))
         # 首次初始化引导（TG 后端 / 网盘配置）是否走完：缺省 False（老配置下次登录会补走一次）
         _UI_CONFIG["onboarding_done"] = bool(d.get("onboarding_done"))
         if ok:
@@ -983,7 +987,23 @@ def _ui_config_load() -> None:
         log.warning("读取 .ui_config.json 异常，按未遮蔽处理: %s", e)
         _UI_CONFIG["quiet_mask"] = False
         _UI_CONFIG["deployment_mode"] = "vps"
+        _UI_CONFIG["data_dirs"] = []
         _UI_CONFIG["onboarding_done"] = False
+
+
+def _norm_data_dirs(raw: Any) -> List[Dict[str, str]]:
+    """把 data_dirs 规范成 [{volume, path}]（只留 path 非空项，不抛）。"""
+    out: List[Dict[str, str]] = []
+    if not isinstance(raw, list):
+        return out
+    for it in raw:
+        if not isinstance(it, dict):
+            continue
+        path = str(it.get("path") or "").strip()
+        if not path:
+            continue
+        out.append({"volume": str(it.get("volume") or "").strip(), "path": path})
+    return out
 
 
 def _ui_config_save() -> None:
@@ -992,6 +1012,7 @@ def _ui_config_save() -> None:
             "quiet_mask": bool(_UI_CONFIG.get("quiet_mask")),
             "deployment_mode": str(_UI_CONFIG.get("deployment_mode") or "vps"),
             "nas_data_dir": str(_UI_CONFIG.get("nas_data_dir") or ""),
+            "data_dirs": _norm_data_dirs(_UI_CONFIG.get("data_dirs")),
             "onboarding_done": bool(_UI_CONFIG.get("onboarding_done")),
         }, indent=2)
     except Exception as e:  # noqa: BLE001
@@ -1011,6 +1032,20 @@ def deployment_mode() -> str:
 def nas_data_dir() -> str:
     """NAS 形态下的本地数据目录（宿主侧路径，仅展示用）。"""
     return str(_UI_CONFIG.get("nas_data_dir") or "")
+
+
+def ui_data_dirs() -> List[Dict[str, str]]:
+    """界面/初始化选定的数据盘根（宿主路径），spec §10.5 优先级最高；无则返回空列表。"""
+    return _norm_data_dirs(_UI_CONFIG.get("data_dirs"))
+
+
+def set_data_dirs(items: Any) -> List[Dict[str, str]]:
+    """保存界面选定的数据盘根并落盘（保存即生效，不用重启）；非法项一律丢弃。"""
+    cleaned = _norm_data_dirs(items)
+    _UI_CONFIG["data_dirs"] = cleaned
+    _ui_config_save()
+    log.info("数据盘根已保存（界面选择）: %s", [x.get("path") for x in cleaned])
+    return cleaned
 
 
 def set_deployment_mode(mode: str, data_dir: Optional[str] = None) -> str:

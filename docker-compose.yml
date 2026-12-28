@@ -47,6 +47,14 @@ services:
       #   群晖 /volume1/docker/tgb:/data
       #   飞牛 /vol1/docker/tgb:/data
       - ${TGB_DATA_HOST:-./tgb-data}:/data
+      # 物理盘（spec §10.3）：「/init 选盘 → 选文件夹」能选的盘就是这么挂进来的。
+      # 一块盘一行，必须挂整块盘的根目录（只挂子目录上不去，选不了别的文件夹）。
+      # 容器内路径与宿主路径一致时界面直接显示宿主路径，无需映射；
+      # 若挂到别处（如 /disks/vol1:/vol1），在 environment 加
+      #   - TGB_HOST_DATA_DIRS=/vol1:/disks/vol1   （宿主:容器，逗号分隔）
+      # 群晖把 /vol1 换成 /volume1；第二块盘照抄一行（# - /vol2:/vol2）。
+      - /vol1:/vol1
+      # - /vol2:/vol2
     ports:
       - "${TGB_PORT:-8000}:8000"
     depends_on:

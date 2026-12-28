@@ -269,6 +269,12 @@ def _build_volume(mount: str, fstype: str, opts: str, near_pct: float) -> Dict[s
     }
 
 
+def _mount_rank(mount: str) -> Tuple[int, int]:
+    """同文件系统合并取舍：盘根挂载（/vol1、/volume1…）排在前，其次路径越短越优先。"""
+    m = str(mount or "")
+    return (0 if _NAS_VOL_RE.match(m) else 1, len(m))
+
+
 def probe_volumes(entries: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
     """探测容器可见挂载卷并给出默认选择（/init 渲染与 /init/volumes 共用）。"""
     near_pct = _near_full_pct()
@@ -288,8 +294,9 @@ def probe_volumes(entries: Optional[List[Dict[str, str]]] = None) -> Dict[str, A
             continue
         prev = seen_dev.get(dev)
         if prev is not None:
-            # 同一文件系统只算一条：保留最短（最外层）的挂载点
-            if len(mount) < len(prev["mount"]):
+            # 同一文件系统只算一条（spec §10.3）：整盘挂载（/vol1、/volume1）优先于
+            # 子树 bind mount（如 /data = /vol1/docker/tgb），其次保留最短（最外层）的挂载点
+            if _mount_rank(mount) < _mount_rank(prev["mount"]):
                 nv = _build_volume(mount, fstype, e.get("opts", ""), near_pct)
                 prev.update(nv)
             continue
@@ -729,3 +736,75 @@ def prepare_data_dir(chosen: str) -> str:
             log.warning("创建数据目录失败 %s: %s", cn, e)
         return display_path(v, cn)
     return chosen
+
+
+# ---------------------------------------------------------------------
+# §10.5 界面选盘生效：展示路径 ↔ 容器路径、写入探针
+# ---------------------------------------------------------------------
+def volume_of_display(p: str, data: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """展示路径（宿主路径）→ 命中的卷；不在任何挂载卷内返回 None。"""
+    if not str(p or "").strip():
+        return None
+    if data is None:
+        data = display_probe()
+    for v in data.get("volumes") or []:
+        if container_path(v, str(p)):
+            return v
+    return None
+
+
+def container_for_display(p: str, data: Optional[Dict[str, Any]] = None) -> str:
+    """展示路径 → 容器内真实路径（用于落盘）；不在已挂载卷内时原样返回该路径。"""
+    c = str(p or "").strip().replace(chr(92), "/")
+    if not c:
+        return ""
+    vol = volume_of_display(c, data)
+    if vol is not None:
+        got = container_path(vol, c)
+        if got:
+            return _norm_path(got)
+    return _norm_path(c)
+
+
+def check_data_dir(p: str, data: Optional[Dict[str, Any]] = None) -> Tuple[str, str]:
+    """界面选的文件夹能不能当数据根（spec §10.5 保存即生效）。
+
+    返回 (容器内落盘路径, 错误文案)；错误文案非空表示拒绝保存，原因要给人看。
+    落在外部的老路径（不在任何已挂载卷内）原样放行，保持老部署行为不变。
+    """
+    raw = str(p or "").strip().replace(chr(92), "/")
+    if not raw:
+        return "", "请先选择一个文件夹"
+    if data is None:
+        try:
+            data = display_probe()
+        except Exception:  # noqa: BLE001
+            data = {"volumes": []}
+    vol = volume_of_display(raw, data)
+    if vol is None:
+        return _norm_path(raw), ""
+    if not vol.get("writable"):
+        return "", "这块盘是只读的，换一块盘或换一个文件夹"
+    cn = _norm_path(container_path(vol, raw))
+    if not cn:
+        return "", "所选文件夹不在已挂载的盘里，请重新选择"
+    root_real = os.path.realpath(str(vol.get("mount") or ""))
+    try:
+        if os.path.isdir(cn):
+            if not _real_under(cn, root_real):
+                return "", "所选文件夹指向盘外（软链接越界），请换一个文件夹"
+        elif _real_under(os.path.dirname(cn) or "/", root_real):
+            os.makedirs(cn, mode=0o755, exist_ok=True)
+        else:
+            return "", "所选文件夹不在已挂载的盘里，请重新选择"
+        probe = os.path.join(cn, ".tgb_write_test")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        try:
+            os.remove(probe)
+        except OSError:
+            pass
+    except OSError as e:
+        log.warning("数据目录写入探针失败 %s: %s", cn, e)
+        return "", "所选文件夹不可写（没有写入权限），换一个文件夹或新建一个"
+    return cn, ""

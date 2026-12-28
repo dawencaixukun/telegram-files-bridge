@@ -58,12 +58,52 @@ def _margin_bytes() -> int:
 # ---------------------------------------------------------------------------
 # 盘识别（§7.2）
 # ---------------------------------------------------------------------------
-def _raw_roots() -> List[str]:
+def _ui_roots() -> List[str]:
+    """界面/初始化选定的数据盘根（spec §10.5 最高优先级）→ 容器内落盘路径。"""
+    try:
+        from core.state import ui_data_dirs
+        items = ui_data_dirs()
+    except Exception:  # noqa: BLE001
+        return []
+    if not items:
+        return []
+    try:
+        from services.volumes import container_for_display
+    except Exception:  # noqa: BLE001
+        container_for_display = None  # type: ignore
+    out: List[str] = []
+    for it in items:
+        p = str(it.get("path") or "").strip()
+        if not p:
+            continue
+        c = p
+        if container_for_display is not None:
+            try:
+                c = container_for_display(p) or p
+            except Exception:  # noqa: BLE001
+                c = p
+        c = os.path.normpath(c)
+        if c not in out:
+            out.append(c)
+    return out
+
+
+def local_data_roots() -> List[str]:
+    """数据盘根的唯一直读入口（spec §10.5），优先级：
+    ① 界面/初始化选的盘根（.ui_config.json data_dirs）→ ② 环境变量 TG_DATA_DIRS
+    → ③ 单盘现状 TG_DATA_DIR（/data）。返回容器内落盘路径。"""
+    ui = _ui_roots()
+    if ui:
+        return ui
     raw = os.environ.get("TG_DATA_DIRS", "").strip()
     roots = [os.path.normpath(p.strip()) for p in raw.split(",") if p.strip()] if raw else []
-    if not roots:
-        roots = [os.path.normpath(os.environ.get("TG_DATA_DIR", "/root/tg-files/app-data"))]
-    return roots
+    if roots:
+        return roots
+    return [os.path.normpath(os.environ.get("TG_DATA_DIR", "/root/tg-files/app-data"))]
+
+
+def _raw_roots() -> List[str]:
+    return local_data_roots()
 
 
 def _dev_of(path: str) -> Optional[int]:
@@ -202,7 +242,9 @@ def disk_list() -> List[Dict[str, Any]]:
 
 
 def disk_configured() -> bool:
-    """是否显式配置了多盘（TG_DATA_DIRS 非空）。"""
+    """是否显式配置了多盘：界面选了数据盘根（spec §10.5）或 TG_DATA_DIRS 非空。"""
+    if _ui_roots():
+        return True
     return bool(os.environ.get("TG_DATA_DIRS", "").strip())
 
 
