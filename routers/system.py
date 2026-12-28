@@ -179,6 +179,115 @@ async def api_storage_migrate_status():
     return {"ok": True, **migrate_jobs.status()}
 
 
+# ---------------------------------------------------------------------
+# §10.4.7 设置 → 存储：更改数据目录（登录后可用，复用 /init 同一套探测/浏览）
+# 与 /init/* 的匿名接口分开：这些走正常登录门禁 + CSRF 双提交。
+# ---------------------------------------------------------------------
+def _current_data_root() -> str:
+    """当前生效的数据盘根（展示路径）：界面选择优先，否则 nas_data_dir / 空。"""
+    try:
+        from core.state import ui_data_dirs
+        items = ui_data_dirs()
+        if items:
+            return str(items[0].get("path") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        return str(state.nas_data_dir() or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+@router.get("/api/storage/volumes")
+async def api_storage_volumes():
+    """存储设置：盘卡片数据源（display_probe 口径：只列已挂载物理盘，fold /data）。"""
+    try:
+        from services.volumes import display_probe
+        data = display_probe()
+    except Exception as e:  # noqa: BLE001
+        log.warning("探测存储卷失败: %s", e)
+        return JSONResponse({"ok": False, "message": "探测存储卷失败", "volumes": []},
+                            status_code=200, headers={"Cache-Control": "no-store"})
+    cur = _current_data_root()
+    out = {"ok": True, **data, "current": cur}
+    if cur:
+        out["defaultPick"] = cur
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/storage/dirs")
+async def api_storage_dirs(mount: str = "", path: str = ""):
+    """存储设置：列某块盘内某个文件夹的子文件夹（卷内 realpath 限制）。"""
+    try:
+        from services.volumes import browse_dir
+        data = browse_dir(mount, path)
+    except Exception as e:  # noqa: BLE001
+        log.warning("浏览存储卷目录失败: %s", e)
+        return JSONResponse({"ok": False, "message": "读取文件夹失败，请重试"}, status_code=200,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(data, status_code=200 if data.get("ok") else 400,
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/storage/dirs/mkdir")
+async def api_storage_dirs_mkdir(request: Request):
+    """存储设置：在所选盘当前文件夹下新建子文件夹。"""
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "请求格式不对"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求格式不对"}, status_code=400)
+    try:
+        from services.volumes import create_subdir
+        data = create_subdir(str(body.get("mount") or ""), str(body.get("parent") or ""),
+                             str(body.get("name") or ""))
+    except Exception as e:  # noqa: BLE001
+        log.warning("新建文件夹失败: %s", e)
+        return JSONResponse({"ok": False, "message": "新建文件夹失败，请重试"}, status_code=200,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(data, status_code=200 if data.get("ok") else 400,
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/storage/data-dir")
+async def api_storage_data_dir(request: Request):
+    """存储设置：保存所选数据目录（写 .ui_config.json data_dirs，保存即生效）。
+
+    body: {"path": "/vol1/tgbdata"}；path 为空 = 清掉界面选择，回退 TG_DATA_DIRS/单盘现状。
+    """
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "message": "请求格式不对"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "请求格式不对"}, status_code=400)
+    path = str(body.get("path") or "").strip()
+    if not path:
+        set_data_dirs([])
+        return JSONResponse({"ok": True, "path": "", "cleared": True, "message": "已清除界面选择，回退环境变量/单盘现状"},
+                            headers={"Cache-Control": "no-store"})
+    try:
+        from services.volumes import check_data_dir, volume_of_display
+        _cn, err = check_data_dir(path)
+    except Exception as e:  # noqa: BLE001
+        log.warning("校验数据目录失败: %s", e)
+        return JSONResponse({"ok": False, "message": "校验数据目录失败，请重试"}, status_code=200)
+    if err:
+        return JSONResponse({"ok": False, "message": err}, status_code=400)
+    try:
+        vol = volume_of_display(path) or {}
+    except Exception:  # noqa: BLE001
+        vol = {}
+    try:
+        set_data_dirs([{"volume": str(vol.get("mount") or ""), "path": path}])
+    except Exception as e:  # noqa: BLE001
+        log.warning("保存数据目录失败: %s", e)
+        return JSONResponse({"ok": False, "message": "保存失败，请重试"}, status_code=200)
+    return JSONResponse({"ok": True, "path": path, "message": "已保存，新下载将落到 " + path},
+                        headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/deployment-mode")
 async def api_deployment_mode_get():
     """当前部署形态（vps/nas）与 NAS 数据目录。"""

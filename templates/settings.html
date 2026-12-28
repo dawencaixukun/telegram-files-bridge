@@ -591,6 +591,57 @@
           </div>
         </div>
 
+        <!-- 数据目录（spec §10.4.7）：复用 /init 的盘卡片 + 文件夹浏览器；保存即生效，不用重启/重建 -->
+        <div class="card" id="dataDirCard">
+          <div class="set-card-head">
+            <span class="icon-orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-hdd"/></svg></span>
+            <div class="st-text">
+              <div class="st-title">数据目录</div>
+              <div class="st-sub">新下载落到「数据目录/downloads/tg」；改了立即生效（不用重启、不用重建容器），旧文件留在原处照常可见</div>
+            </div>
+            <div class="st-aside">
+              <span class="pill archived"><span class="p-dot"></span><span id="dataDirPill">{{ nas_data_dir() or '默认' }}</span></span>
+            </div>
+          </div>
+          <div class="set-list">
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">当前数据目录</div>
+                <div class="sr-desc" id="dataDirDesc">{{ nas_data_dir() or '未选择（沿用环境变量 / 单盘现状）' }}</div>
+              </div>
+              <div class="sr-control" style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn sm primary" id="dataDirChangeBtn" type="button">更改数据目录</button>
+                <button class="btn sm ghost" id="dataDirResetBtn" type="button" title="清除界面选择，回退到环境变量/单盘现状">恢复默认</button>
+              </div>
+            </div>
+          </div>
+          <div id="dataDirPicker" hidden style="padding:0 16px 16px;">
+            <div class="disk-cards" id="sdCards" role="radiogroup" aria-label="数据盘"></div>
+            <div class="dir-browser" id="sdBrowser">
+              <div class="dir-warn" id="sdWarn" hidden></div>
+              <div class="dir-nav">
+                <button type="button" class="dir-up" id="sdUp" title="返回上一级文件夹" aria-label="返回上一级文件夹" disabled>↑</button>
+                <div class="dir-crumbs" id="sdCrumbs" aria-label="当前文件夹路径"></div>
+              </div>
+              <div class="dir-list" id="sdList" role="listbox" aria-label="子文件夹"></div>
+              <div class="dir-actions">
+                <button type="button" class="btn sm ghost dir-new-toggle" id="sdNewToggle">＋ 新建文件夹</button>
+              </div>
+              <div class="dir-new-form" id="sdNewForm" hidden>
+                <input class="input" id="sdNewName" value="tgb" placeholder="新文件夹名" maxlength="100" autocomplete="off" spellcheck="false" aria-label="新文件夹名">
+                <button type="button" class="btn sm primary" id="sdNewCreate">创建</button>
+                <button type="button" class="btn sm ghost" id="sdNewCancel">取消</button>
+              </div>
+              <div class="dir-new-err" id="sdNewErr" hidden role="alert"></div>
+            </div>
+            <div class="vol-hint" id="sdHint">选一个文件夹，或新建一个。</div>
+            <div style="margin-top:8px;display:flex;gap:8px;">
+              <button type="button" class="btn sm primary" id="sdSaveBtn" disabled>保存并生效</button>
+              <button type="button" class="btn sm ghost" id="sdCancelBtn">收起</button>
+            </div>
+          </div>
+        </div>
+
         <!-- OpenList 云端存储 -->
         <div class="card" x-data="openlistCard()" x-init="load()">
           <div class="set-card-head">
@@ -1780,5 +1831,245 @@
       }
     };
   }
+
+    /* 数据目录（spec §10.4.7）：复用 /init 的盘卡片 + 文件夹浏览器（浏览即选中），保存写 data_dirs 立即生效 */
+    (function () {
+      var btn = document.getElementById('dataDirChangeBtn');
+      if (!btn) return;
+      var picker = document.getElementById('dataDirPicker');
+      var cards = document.getElementById('sdCards');
+      var crumbs = document.getElementById('sdCrumbs');
+      var list = document.getElementById('sdList');
+      var upBtn = document.getElementById('sdUp');
+      var warnEl = document.getElementById('sdWarn');
+      var hint = document.getElementById('sdHint');
+      var saveBtn = document.getElementById('sdSaveBtn');
+      var cancelBtn = document.getElementById('sdCancelBtn');
+      var newToggle = document.getElementById('sdNewToggle');
+      var newForm = document.getElementById('sdNewForm');
+      var newName = document.getElementById('sdNewName');
+      var newCreate = document.getElementById('sdNewCreate');
+      var newCancel = document.getElementById('sdNewCancel');
+      var newErr = document.getElementById('sdNewErr');
+      var desc = document.getElementById('dataDirDesc');
+      var pill = document.getElementById('dataDirPill');
+      var resetBtn = document.getElementById('dataDirResetBtn');
+      var st = { mount: '', label: '', path: '', displayPath: '', parent: '', isRoot: true,
+                 canWrite: false, nearFull: false, usedPctText: '', hasVol: false, reqSeq: 0, busy: false };
+      function csrf() { return window.__csrfToken ? window.__csrfToken() : ''; }
+      function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+      function fmtBytes(n) { n = Number(n) || 0; var u = ['B','KB','MB','GB','TB','PB'], i = 0;
+        while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+        return i === 0 ? Math.round(n) + ' B' : n.toFixed(1) + ' ' + u[i]; }
+      function fmtPct(p) { return Math.round((Number(p) || 0) * 100) + '%'; }
+      var FOLDER_SVG = '<svg class="dir-item-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+      function setWarn(m) { if (!warnEl) return; warnEl.textContent = m || ''; warnEl.hidden = !m; }
+      function updateHint() {
+        if (!hint) return;
+        if (!st.hasVol) { hint.textContent = '没有检测到已挂载的数据盘，请检查 compose 的 volumes'; return; }
+        if (!st.mount || !st.displayPath) { hint.textContent = '选一个文件夹，或新建一个。'; return; }
+        if (!st.canWrite) { hint.textContent = '这个文件夹不可写，请换一个或返回上一级'; return; }
+        hint.textContent = st.isRoot ? ('将保存到 ' + st.displayPath + '（盘根）· 建议新建一个子文件夹')
+                                     : ('将保存到 ' + st.displayPath);
+      }
+      function refresh() {
+        if (newToggle) newToggle.disabled = !st.mount || !st.canWrite || !st.hasVol;
+        if (upBtn) upBtn.disabled = !st.parent;
+        if (saveBtn) saveBtn.disabled = !(st.mount && st.canWrite && st.displayPath) || st.busy;
+      }
+      function paintWarn() {
+        if (!st.hasVol || !st.mount) { setWarn(''); return; }
+        if (!st.canWrite && st.path) { setWarn('这个文件夹不可写，请换一个或返回上一级'); return; }
+        if (st.nearFull) { setWarn('这块盘快满了（已用 ' + (st.usedPctText || '') + '），建议先清理空间或换一块盘。'); return; }
+        setWarn('');
+      }
+      function renderCrumbs() {
+        if (!crumbs) return;
+        crumbs.innerHTML = '';
+        if (!st.mount) return;
+        var label = st.label || st.mount;
+        var mn = String(st.mount).replace(/\/+$/, '');
+        var root = document.createElement('button');
+        root.type = 'button';
+        root.className = 'dir-crumb' + (st.isRoot ? ' current' : '');
+        root.textContent = label;
+        if (st.isRoot) root.disabled = true;
+        else root.addEventListener('click', function () { gotoDir(st.mount); });
+        crumbs.appendChild(root);
+        var cur = String(st.path || ''), rest = '';
+        if (cur !== st.mount) {
+          if (mn === '') rest = cur;
+          else if (cur.indexOf(mn + '/') === 0) rest = cur.slice(mn.length + 1);
+        }
+        if (!rest) return;
+        var acc = mn;
+        rest.split('/').filter(Boolean).forEach(function (seg) {
+          acc += '/' + seg;
+          var sep = document.createElement('span'); sep.className = 'dir-crumb-sep'; sep.textContent = '›';
+          crumbs.appendChild(sep);
+          var b = document.createElement('button'); b.type = 'button';
+          var isCur = acc === cur, p = acc;
+          b.className = 'dir-crumb' + (isCur ? ' current' : '');
+          b.textContent = seg;
+          if (isCur) b.disabled = true;
+          else b.addEventListener('click', function () { gotoDir(p); });
+          crumbs.appendChild(b);
+        });
+      }
+      function renderList(data) {
+        list.innerHTML = '';
+        var dirs = data.dirs || [];
+        if (!dirs.length) {
+          var e = document.createElement('div'); e.className = 'dir-empty';
+          e.textContent = '这个文件夹里还没有子文件夹'; list.appendChild(e); return;
+        }
+        dirs.forEach(function (d) {
+          var b = document.createElement('button'); b.type = 'button';
+          var w = d.writable !== false;
+          b.className = 'dir-item' + (w ? '' : ' no-write');
+          b.setAttribute('role', 'option');
+          b.innerHTML = FOLDER_SVG + '<span class="dir-item-name">' + esc(d.name) + '</span>' +
+            (w ? '' : '<span class="dir-item-tag">无写入权限</span>') +
+            '<span class="dir-item-go" aria-hidden="true">›</span>';
+          if (w) b.addEventListener('click', function () { gotoDir(d.path); });
+          else b.disabled = true;
+          list.appendChild(b);
+        });
+      }
+      function closeNewForm() {
+        if (!newForm) return; newForm.hidden = true;
+        if (newToggle) newToggle.hidden = false;
+        if (newErr) { newErr.hidden = true; newErr.textContent = ''; }
+      }
+      function gotoDir(path) {
+        if (!st.mount) return;
+        var seq = ++st.reqSeq;
+        fetch('/api/storage/dirs?mount=' + encodeURIComponent(st.mount) + '&path=' + encodeURIComponent(path || ''),
+              { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            if (seq !== st.reqSeq) return;
+            if (!d || !d.ok) {
+              list.innerHTML = '<div class="dir-empty">' + esc((d && d.message) || '读取文件夹失败') + '</div>';
+              setWarn((d && d.message) || '读取文件夹失败，请重试');
+              st.path = ''; st.displayPath = ''; st.canWrite = false; st.parent = '';
+              refresh(); return;
+            }
+            st.path = d.path || ''; st.displayPath = d.displayPath || ''; st.parent = d.parent || '';
+            st.isRoot = !!d.isRoot; st.canWrite = d.canWrite !== false;
+            st.nearFull = !!d.nearFull; st.usedPctText = d.usedPctText || '';
+            renderCrumbs(); renderList(d); paintWarn(); updateHint(); refresh();
+          }).catch(function () {
+            if (seq !== st.reqSeq) return;
+            list.innerHTML = '<div class="dir-empty">读取文件夹失败，请检查网络后重试</div>';
+          });
+      }
+      function paintCards() {
+        Array.prototype.slice.call(cards.querySelectorAll('.disk-card')).forEach(function (c) {
+          var on = !!st.mount && c.getAttribute('data-mount') === st.mount;
+          c.classList.toggle('selected', on);
+          c.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+      }
+      function renderCards(vols) {
+        var html = '';
+        vols.forEach(function (v) {
+          var pct = Math.max(0, Math.min(100, (Number(v.usedPct) || 0) * 100));
+          var freeText = v.freeText || fmtBytes(v.free), totalText = v.totalText || fmtBytes(v.total);
+          var pctText = v.usedPctText || fmtPct(v.usedPct), label = v.hostPath || v.mount;
+          html += '<button type="button" class="disk-card' + (v.nearFull ? ' near-full' : '') + '"' +
+            ' role="radio" aria-checked="false" data-mount="' + esc(v.mount) + '" data-label="' + esc(label) + '"' +
+            (v.writable ? '' : ' disabled aria-disabled="true"') + '>' +
+            '<span class="disk-card-check" aria-hidden="true">\u2713</span>' +
+            '<span class="disk-card-head"><span class="disk-card-name">' + esc(label) + '</span>' +
+            '<span class="disk-card-tags">' + (v.nearFull ? '<span class="vol-tag warn">\u5feb\u6ee1\u4e86</span>' : '') +
+            (v.writable ? '' : '<span class="vol-tag bad">\u53ea\u8bfb</span>') + '</span></span>' +
+            '<span class="vol-bar' + (v.nearFull ? ' warn' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></span>' +
+            '<span class="disk-card-cap">\u53ef\u7528 ' + esc(freeText) + ' / \u5171 ' + esc(totalText) + ' \u00b7 \u5df2\u7528 ' + esc(pctText) + '</span>' +
+            '</button>';
+        });
+        if (!vols.length) html = '<div class="disk-empty">\u6ca1\u6709\u68c0\u6d4b\u5230\u5df2\u6302\u8f7d\u7684\u6570\u636e\u76d8\uff0c\u8bf7\u68c0\u67e5 compose \u7684 volumes</div>';
+        cards.innerHTML = html;
+      }
+      function loadVolumes() {
+        fetch('/api/storage/volumes', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            if (!d || !d.ok) { setWarn((d && d.message) || '探测存储盘失败'); return; }
+            var vols = d.volumes || [];
+            st.hasVol = vols.length > 0;
+            cards.className = 'disk-cards' + (vols.length > 1 ? ' multi' : '');
+            renderCards(vols);
+            if (vols.length) {
+              var m = d.defaultMount || vols[0].mount;
+              st.mount = m;
+              var c = cards.querySelector('.disk-card.selected') || cards.querySelector('.disk-card:not([disabled])');
+              st.label = c ? (c.getAttribute('data-label') || m) : m;
+              paintCards();
+              gotoDir(d.current || d.defaultPick || '');
+            } else { updateHint(); }
+            refresh();
+          }).catch(function () { setWarn('探测存储盘失败，请检查网络后重试'); });
+      }
+      cards.addEventListener('click', function (e) {
+        var c = e.target && e.target.closest ? e.target.closest('.disk-card') : null;
+        if (!c || c.disabled) return;
+        st.mount = c.getAttribute('data-mount') || '';
+        st.label = c.getAttribute('data-label') || st.mount;
+        st.path = ''; st.displayPath = ''; st.parent = ''; st.canWrite = false;
+        paintCards(); closeNewForm(); gotoDir('');
+      });
+      if (upBtn) upBtn.addEventListener('click', function () { if (st.parent) gotoDir(st.parent); });
+      if (newToggle) newToggle.addEventListener('click', function () {
+        if (!newForm || !st.mount || !st.canWrite) return;
+        newForm.hidden = false; newToggle.hidden = true;
+        if (newErr) { newErr.hidden = true; newErr.textContent = ''; }
+        if (newName) { newName.value = 'tgb'; newName.focus(); try { newName.select(); } catch (e) {} }
+      });
+      if (newCancel) newCancel.addEventListener('click', closeNewForm);
+      function newError(m) { if (!newErr) return; newErr.textContent = m || ''; newErr.hidden = !m; }
+      function submitNewDir() {
+        if (!newName || !st.mount) return;
+        var name = (newName.value || '').trim();
+        if (!name) { newError('请输入文件夹名'); newName.focus(); return; }
+        if (newCreate) newCreate.disabled = true;
+        fetch('/api/storage/dirs/mkdir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': csrf() },
+          body: JSON.stringify({ mount: st.mount, parent: st.path || '', name: name })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (newCreate) newCreate.disabled = false;
+          if (!d || !d.ok) { newError((d && d.message) || '新建文件夹失败'); return; }
+          closeNewForm(); gotoDir(d.path || st.path || '');
+        }).catch(function () { if (newCreate) newCreate.disabled = false; newError('新建文件夹失败，请检查网络后重试'); });
+      }
+      if (newCreate) newCreate.addEventListener('click', submitNewDir);
+      if (newName) newName.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); submitNewDir(); }
+        if (e.key === 'Escape') { e.preventDefault(); closeNewForm(); }
+      });
+      function save(path) {
+        st.busy = true; refresh();
+        fetch('/api/storage/data-dir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
+          body: JSON.stringify({ path: path || '' })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          st.busy = false; refresh();
+          if (!d || !d.ok) { setWarn((d && d.message) || '保存失败'); return; }
+          if (desc) desc.textContent = d.path || '未选择（沿用环境变量 / 单盘现状）';
+          if (pill) pill.textContent = d.path || '默认';
+          try { if (window.__toast) window.__toast('数据目录已生效', 'success', d.message || ''); } catch (e) {}
+          if (picker) picker.hidden = true;
+        }).catch(function () { st.busy = false; refresh(); setWarn('保存失败，请检查网络后重试'); });
+      }
+      btn.addEventListener('click', function () {
+        if (!picker) return;
+        picker.hidden = !picker.hidden;
+        if (!picker.hidden) loadVolumes();
+      });
+      if (saveBtn) saveBtn.addEventListener('click', function () { if (!saveBtn.disabled) save(st.displayPath); });
+      if (cancelBtn) cancelBtn.addEventListener('click', function () { if (picker) picker.hidden = true; });
+      if (resetBtn) resetBtn.addEventListener('click', function () { save(''); });
+    })();
 </script>
 {% endblock %}
