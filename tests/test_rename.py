@@ -1188,10 +1188,11 @@ class NameSpecApiTest(unittest.TestCase):
         by = {s["name"]: s["match"] for s in out["samples"]}
         self.assertEqual(len(by), 3)
         self.assertTrue(by["优优-白丝 cos.mp4"])
-        # 命中先各取 1 条再按原顺序补足：优优-白丝(命中) + 优优1(不命中) + 50(不命中)
-        self.assertFalse(by["优优1.mp4"])
-        self.assertFalse(by["50.mp4"])
-        self.assertNotIn("台北娜娜-红色高跟鞋.mp4", by)
+        # 按原顺序取 3 条：优优-白丝(命中) + 优优1(不命中) + 50(不命中)
+        self.assertEqual([(s["name"], s["match"]) for s in out["samples"]],
+                         [("优优-白丝 cos.mp4", True),
+                          ("优优1.mp4", False),
+                          ("50.mp4", False)])
         # 两种结果都展示
         self.assertIn(True, by.values())
         self.assertIn(False, by.values())
@@ -1203,19 +1204,37 @@ class NameSpecApiTest(unittest.TestCase):
         self.assertEqual(len(by0), 3)
         self.assertTrue(by0["优优1.mp4"])
         self.assertFalse(by0["50.mp4"])
-        # 真实 {作者}-{描述} 模板：先各取 1 条命中/不命中，再交替补足命中 →
-        # 3 条里两种状态都在
+        # 真实 {作者}-{描述} 模板：前 3 条里两种状态都有，按原顺序
         out2 = self._preview("{作者}-{描述}")
         self.assertEqual([(s["name"], s["match"]) for s in out2["samples"]],
                          [("优优-白丝 cos.mp4", True),
                           ("优优1.mp4", False),
-                          ("台北娜娜-红色高跟鞋.mp4", True)])
-        # 空模板走的也是同一条判定：优优-白丝/优优1/台北娜娜 都是正常名（match=True），50 是乱码
+                          ("50.mp4", False)])
+        # 全是同一种结果时，用另一种结果的 1 条替换最后一条：
+        # 前 3 条全命中（优优-白丝/台北娜娜/优优1），后面还有 50 不命中
+        rs._items = [
+            {"id": "a", "name": "优优-白丝.mp4"},
+            {"id": "b", "name": "台北娜娜-红色高跟鞋.mp4"},
+            {"id": "c", "name": "樱桃-白丝.mp4"},
+            {"id": "d", "name": "50.mp4"},
+            {"id": "e", "name": "26.mp4"},
+        ]
+        rs._items_loaded = True
+        out2b = self._preview("{作者}-{描述}")
+        self.assertEqual([(s["name"], s["match"]) for s in out2b["samples"]],
+                         [("优优-白丝.mp4", True),
+                          ("台北娜娜-红色高跟鞋.mp4", True),
+                          ("50.mp4", False)])
+        # 空模板走的也是同一条判定（内置规则）：前 3 条都是正常名，第 4 条 50.mp4
+        # 是乱码 → 用 50 替换最后一条，两种结果都展示
         out4 = self._preview("")
         self.assertEqual([(s["name"], s["match"]) for s in out4["samples"]],
-                         [("优优-白丝 cos.mp4", True),
-                          ("50.mp4", False),
-                          ("优优1.mp4", True)])
+                         [("优优-白丝.mp4", True),
+                          ("台北娜娜-红色高跟鞋.mp4", True),
+                          ("50.mp4", False)])
+        self.assertFalse(out4["active"])
+        # 优优1 不在前 3 条里，但同样按内置规则跳过
+        self.assertIsNone(rs.classify_name("优优1.mp4", ""))
 
     def test_preview_without_skipped_file_tolerated(self):
         rs._items = [{"id": "a", "name": "优优-白丝.mp4"}]

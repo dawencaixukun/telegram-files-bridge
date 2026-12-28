@@ -1422,23 +1422,21 @@ def spec_preview(template: str, samples: Optional[List[str]] = None) -> Dict[str
 
 
 def _pick_samples(rows: List[Dict[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:
-    """去重取 limit 条示例；若既有命中又有不命中，先各取 1 条再按原顺序补足。"""
-    hits = [r for r in rows if r["match"]]
-    miss = [r for r in rows if not r["match"]]
-    picked: List[Dict[str, Any]] = []
-    if hits and miss:  # 两种结果都展示，方便一眼对比
-        picked = hits[:1] + miss[:1]
-    # 补足：命中池不命中池交替各补一条，尽量让两种状态都出现在 3 条里
-    extras = []
-    for i in range(max(len(hits), len(miss))):
-        for pool in (hits, miss):
-            if i < len(pool) and pool[i] not in picked:
-                extras.append(pool[i])
-    for r in extras:
-        if len(picked) >= limit:
-            break
-        picked.append(r)
-    return picked[:limit]
+    """去重取 limit 条示例：按原顺序取前 limit 条；若它们里既有命中又有不命中
+    就直接用（两种结果都展示，方便一眼对比）；全是同一种结果而清单里另一种存在，
+    则用另一种结果的 1 条替换最后一条。"""
+    picked = rows[:limit]
+    if len(picked) < 2:
+        return picked
+    has_match = any(r["match"] for r in picked)
+    has_miss = any(not r["match"] for r in picked)
+    if has_match and has_miss:
+        return picked
+    other = next((r for r in rows[limit:]
+                  if r["match"] != picked[0]["match"]), None)
+    if other is not None:
+        picked[-1] = other
+    return picked
 
 
 def recent_scan_names() -> List[str]:
