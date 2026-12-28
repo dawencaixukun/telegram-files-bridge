@@ -67,6 +67,22 @@ class SsrfFakeIpTest(unittest.TestCase):
         self.assertIn("223.5.5.5", reason)
         self.assertIn("SSRF", reason)
 
+    def test_mixed_fake_and_private_system_resolution_blocked(self):
+        # 系统解析同时给出 fake-IP 与真实私网地址：不能因为 DoH 说公网就放行
+        with mock.patch.object(ms.socket, "getaddrinfo",
+                               return_value=_addrinfo("198.18.2.8", "192.168.1.5")), \
+             mock.patch.object(ms, "_doh_resolve", return_value=(["104.21.4.37"], [])) as m:
+            ok, reason = ms.is_ssrf_safe_url("https://rebind.example.com/x.m3u8")
+        self.assertFalse(ok)
+        self.assertIn("192.168.1.5", reason)
+        self.assertEqual(m.call_count, 0)
+
+    def test_fake_ip_literal_blocked_without_doh(self):
+        with mock.patch.object(ms, "_doh_resolve", side_effect=AssertionError("DoH must not be called")):
+            ok, reason = ms.is_ssrf_safe_url("http://198.18.2.8/x.m3u8")
+        self.assertFalse(ok)
+        self.assertIn("SSRF 护栏拦截", reason)
+
     def test_allow_local_env_bypasses_guard(self):
         with mock.patch.dict(os.environ, {"EXT_M3U8_ALLOW_LOCAL": "1"}):
             ok, _ = ms.is_ssrf_safe_url("http://127.0.0.1/x.m3u8")

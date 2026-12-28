@@ -217,7 +217,8 @@ def is_ssrf_safe_url(url: str) -> Tuple[bool, str]:
 
     try:
         ip = ipaddress.ip_address(hostname)
-        if _is_blocked_ip(ip):
+        # 字面量 fake-IP（198.18.0.0/15）直接拦：没有域名可回查真实 IP，不能放行。
+        if _is_blocked_ip(ip) or _is_fake_ip(ip):
             return False, f"目标地址被 SSRF 护栏拦截（禁止访问私网/环回/保留地址：{hostname}）"
         return True, ""
     except ValueError:
@@ -244,6 +245,13 @@ def is_ssrf_safe_url(url: str) -> Tuple[bool, str]:
         return False, "域名解析失败（未获得有效 IP）"
 
     fake_ips = [str(ip) for ip in resolved if _is_fake_ip(ip)]
+    # 非 fake-IP 的系统解析结果一律按真实地址校验：即使同时混入 fake-IP，
+    # 只要还有真实的私网/环回地址就立即拦截，避免「fake + 内网」混合应答
+    # 借 DoH 复核结果把内网地址一起放过去。
+    real_blocked = [str(ip) for ip in resolved if not _is_fake_ip(ip) and _is_blocked_ip(ip)]
+    if real_blocked:
+        log.warning("SSRF 拦截: %s → %s", hostname, real_blocked)
+        return False, f"目标地址被 SSRF 护栏拦截（禁止访问私网/环回/保留地址：{hostname} → {', '.join(real_blocked)}）"
     if fake_ips:
         doh_ips, doh_errors = _doh_resolve(hostname)
         doh_parsed: List[Any] = []
