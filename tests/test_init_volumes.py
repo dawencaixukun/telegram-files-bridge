@@ -390,3 +390,25 @@ class DisplayProbeTest(unittest.TestCase):
         data = {"volumes": [{"mount": "/", "ephemeral": True}]}
         out = V.display_probe(data)
         self.assertEqual([v["mount"] for v in out["volumes"]], ["/"])
+
+
+class StaticAssetVersionTest(unittest.TestCase):
+    """designer 16:58 ①：/init、/login、/onboarding 的 CSS/JS 要带内容哈希版本号。
+    静态资源 Cache-Control: public, max-age=86400 —— URL 不带 ?v= 时浏览器一天内
+    不会回源，改了 main.css（如 .vol-picker/.initcode-*）用户仍看到旧样式。
+    """
+
+    def test_init_login_onboarding_assets_versioned(self):
+        import re
+        from core.templates import templates
+        htmls = [
+            templates.env.get_template("login.html").render(
+                request=None, variant="init", error="", initialized=False),
+            templates.env.get_template("login.html").render(
+                request=None, variant="login", error="", initialized=True),
+            templates.env.get_template("onboarding.html").render(request=None),
+        ]
+        for html in htmls:
+            for asset in ("css/tokens.css", "css/main.css", "css/skin.css", "js/app.js"):
+                self.assertRegex(html, r'/static/%s\?v=[0-9a-f]{10}' % re.escape(asset))
+            self.assertNotRegex(html, r'/static/css/main\.css"')

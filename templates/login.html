@@ -21,13 +21,13 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/main.css">
-  <link rel="stylesheet" href="/static/css/skin.css">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ _v.tokens_css }}">
+  <link rel="stylesheet" href="/static/css/main.css?v={{ _v.main_css }}">
+  <link rel="stylesheet" href="/static/css/skin.css?v={{ _v.skin_css }}">
   <!-- 预加载主面板核心静态资源，在用户输入账号密码期间提前缓存至本地，登录后直开（0 延迟） -->
   <link rel="prefetch" href="/static/js/vendor/htmx.min.js?v=20260902j">
   <link rel="prefetch" href="/static/js/vendor/alpinejs.min.js?v=20260902j">
-  <link rel="prefetch" href="/static/js/app.js?v=20260910_v4">
+  <link rel="prefetch" href="/static/js/app.js?v={{ _v.app_js }}">
 </head>
 
 <body data-page="auth">
@@ -187,7 +187,7 @@
   </div>
 
   <div class="toast-stack" id="toastStack"></div>
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/app.js?v={{ _v.app_js }}"></script>
   <script>
     (function () {
       var cards = document.getElementById('modeCards');

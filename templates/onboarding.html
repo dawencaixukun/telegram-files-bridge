@@ -21,9 +21,9 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/main.css">
-  <link rel="stylesheet" href="/static/css/skin.css">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ _v.tokens_css }}">
+  <link rel="stylesheet" href="/static/css/main.css?v={{ _v.main_css }}">
+  <link rel="stylesheet" href="/static/css/skin.css?v={{ _v.skin_css }}">
   <style>
     .ob-card { width: 100%; max-width: 680px; }
     .ob-step { border: 1px solid var(--border); border-radius: var(--radius-card); padding: 14px 16px; margin-bottom: 14px; background: var(--surface-2); }
@@ -151,7 +151,7 @@
   </div>
 
   <div class="toast-stack" id="toastStack"></div>
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/app.js?v={{ _v.app_js }}"></script>
   <script>
     (function () {
       var CSRF = window.__csrfToken || function () { return ''; };
