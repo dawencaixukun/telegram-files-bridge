@@ -18,6 +18,7 @@ import shutil
 import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import httpx
 
@@ -39,7 +40,20 @@ DEFAULT_PROMPT = (
 _REFUSAL_HINTS = ("无法处理", "不能处理", "无法完成", "抱歉", "i can't", "i cannot",
                   "unable to", "refuse", "content policy", "不适合")
 _SOURCE_HINTS = ("tg搜", "电报搜", "资源来源", "luolcy", "loibus", "sifangktv",
-                 "fljcangku", "糖心vlog", "性爱乐园", "snd99x", "@", "http")
+                 "fljcangku", "糖心vlog", "性爱乐园", "snd99x", "@", "http",
+                 "看更多影片", "更多影片", "看更多", "点击下载", "点击查看", "免费观看")
+_SOURCE_FILLER_RE = re.compile(
+    r"(tg搜|电报搜|资源来源|全网优质|丝袜资源|看更多影片|更多影片|看更多|"
+    r"点击下载|点击查看|免费观看|最新地址|永久地址)")
+# 录屏/截图分段名：ScreenRecording_20250101-123456、屏幕录制 2024-05-01 12.30.45、录屏 3
+_RECORDING_RE = re.compile(
+    r"^(?:screen[\s_-]?record(?:ing)?|screen[\s_-]?capture|屏幕录制|屏幕录像|录屏|"
+    r"replay|record(?:ing)?)"
+    r"(?:[\s_-]*(?:at|am|pm)?[\s_-]*\d{1,4}(?:[-_.:]\d{1,4})*)*$", re.I)
+# 重复下载后缀：(1)、（2）、- 副本、copy 2、_3、-3
+_DUP_SUFFIX_RE = re.compile(
+    r"^(.*?)(?:\s*[\(（]\d+[\)）]|[\s_-]*(?:副本|copy)(?:\s*\d+)?|[\s_-]+\d{1,3})$",
+    re.I)
 _DATE_RE = re.compile(r"^(\d{1,2}月\d{1,2}日|\d{4}[-_]\d{1,2}[-_]\d{1,2}|"
                       r"\d{1,2}[-_.]\d{1,2})([\s(（].*)?$")
 _REMARKED_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z]{2,12}[\s_-]?\d{1,3}$")
@@ -66,7 +80,8 @@ _GENERIC_RE = re.compile(
 # （如「推特 #一口白桃七 #白丝 #骑乘..._2」）或空无一物即乱码；
 # 作者-描述式实质标题带标签后缀（如「台北娜娜-红色高跟鞋 #白丝」）不误判。
 _HASHTAG_RE = re.compile(r"[#＃][^\s#＃]+")
-_HASHTAG_FILLER = ("推特", "twitter", "微博", "抖音", "小红书", "telegram",
+_HASHTAG_FILLER = ("看更多影片", "更多影片", "看更多", "点击查看", "点击下载", "免费观看",
+                   "最新地址", "永久地址", "推特", "twitter", "微博", "抖音", "小红书", "telegram",
                    "onlyfans", "视频", "影片", "录像", "文件", "资源",
                    "搬运", "转载", "分享", "合集", "tg", "x", "of")
 _RARE_BIGRAMS = ("rz", "zr", "nm", "qx", "xq", "xj", "jx", "zj", "jz",
@@ -145,17 +160,20 @@ def _classify_hashtag(s: str) -> Optional[str]:
 def classify_name(name: str) -> Optional[str]:
     """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。"""
     stem, ext = posixpath.splitext(str(name or ""))
-    if ext.lower() not in VIDEO_EXTS:
+    # 无扩展名的 TG 文件（如「文件 AgADHQYAAl8nyEc」）也要能识别；其它扩展名照旧跳过
+    if ext and ext.lower() not in VIDEO_EXTS:
         return None
     s = stem.strip()
     if not s:
         return "empty"
     low = s.lower()
     if any(h in low for h in _SOURCE_HINTS) and not re.search(
-            r"[\u4e00-\u9fff]{4,}", re.sub(r"(tg搜|电报搜|资源来源|全网优质|丝袜资源)", "", s)):
+            r"[\u4e00-\u9fff]{4,}", _SOURCE_FILLER_RE.sub("", s)):
         # 来源站默认名；带实质中文标题的（如噗噗那批）不算
         if not re.search(r"[\u4e00-\u9fff]{2,}[-—].{2,}", s):
             return "source"
+    if _RECORDING_RE.match(s):
+        return "recording"
     if _DATE_RE.match(s):
         return "date_only"
     if _TG_FILE_ID_RE.match(s):
@@ -183,6 +201,9 @@ def classify_name(name: str) -> Optional[str]:
         return "random"
     if "%" in s or "�" in s:
         return "mojibake"
+    dup = _DUP_SUFFIX_RE.match(s)
+    if dup and dup.group(1).strip() and classify_name(dup.group(1).strip() + (ext or ".mp4")) is not None:
+        return "dup_suffix"  # 乱名 + 重复下载后缀，如 xxx (1) / xxx_2 / xxx - 副本
     return None
 
 
@@ -632,11 +653,49 @@ def parse_models(data: Any) -> List[str]:
     return sorted(ids)
 
 
+# 单次拉取最多翻的页数：防上游 has_more 恒为 true 时死循环
+_MODELS_MAX_PAGES = 50
+
+
+def _models_page_meta(data: Any) -> Tuple[bool, str, str]:
+    """解析 /models 列表分页元信息 → (has_more, after 游标, next 链接)。
+
+    OpenAI 列表分页：{"data": [...], "has_more": true, "last_id": "xxx"}，
+    下一页带 ?after=<last_id>；也兼容直接给 "next" 完整链接的网关。
+    """
+    if not isinstance(data, dict) or not data.get("has_more"):
+        return False, "", ""
+    nxt = data.get("next")
+    nxt = nxt if isinstance(nxt, str) and nxt.startswith(("http://", "https://")) else ""
+    last_id = data.get("last_id")
+    if not last_id:
+        rows = None
+        for key in ("data", "models", "result", "items", "list"):
+            if isinstance(data.get(key), list):
+                rows = data[key]
+                break
+        if rows:
+            tail = rows[-1]
+            if isinstance(tail, dict):
+                last_id = (tail.get("id") or tail.get("model")
+                           or tail.get("name") or "")
+            else:
+                last_id = tail
+    return True, str(last_id or "").strip(), nxt
+
+
+def _with_query(url: str, key: str, value: str) -> str:
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}{key}={quote(str(value), safe='')}"
+
+
 async def fetch_models(base_url: str = "",
                        api_key: Optional[str] = None) -> Dict[str, Any]:
     """服务端代调 GET {base_url}/models 拉模型列表；key 不回显。
 
     base_url/api_key 留空时用已存配置/secrets 的 key。
+    响应带 has_more 时按列表分页继续翻页（after=last_id / next 链接 /
+    page=N 兜底），把全部模型拉全；翻页中途出错就返回已拿到的部分。
     """
     cfg = load_config()
     url = _models_url(base_url or cfg["base_url"])
@@ -647,32 +706,74 @@ async def fetch_models(base_url: str = "",
     headers = {"Accept": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get(url, headers=headers)
-    except httpx.HTTPError as e:
-        return {"ok": False, "models": [],
-                "message": f"拉取模型失败：连不上 {url}（{type(e).__name__}）"}
-    if resp.status_code != 200:
-        detail = ""
-        try:
-            err = resp.json()
-            detail = str((err.get("error") or {}).get("message")
-                         or err.get("message") or "")[:160]
-        except Exception:
-            detail = resp.text.strip()[:160]
-        return {"ok": False, "models": [],
-                "message": f"拉取模型失败：HTTP {resp.status_code}"
-                           + (f" {detail}" if detail else "")
-                           + "（检查 base_url 与 api_key）"}
-    try:
-        models = parse_models(resp.json())
-    except Exception:
-        return {"ok": False, "models": [],
-                "message": "拉取模型失败：响应不是 JSON 模型列表"}
-    if not models:
+
+    ids: List[str] = []
+    seen = set()
+    pages = 0
+    target = url
+    mode = "after"   # has_more 翻页方式：after 游标 → page 兜底 → next 链接
+    page_no = 1
+    async with httpx.AsyncClient(timeout=30) as client:
+        while pages < _MODELS_MAX_PAGES:
+            pages += 1
+            try:
+                resp = await client.get(target, headers=headers)
+            except httpx.HTTPError as e:
+                if pages == 1:
+                    return {"ok": False, "models": [],
+                            "message": f"拉取模型失败：连不上 {url}（{type(e).__name__}）"}
+                log.warning("rename: /models 第 %d 页请求失败（%s），返回已拿到的 %d 个模型",
+                            pages, type(e).__name__, len(ids))
+                break
+            if resp.status_code != 200:
+                if pages == 1:
+                    detail = ""
+                    try:
+                        err = resp.json()
+                        detail = str((err.get("error") or {}).get("message")
+                                     or err.get("message") or "")[:160]
+                    except Exception:
+                        detail = resp.text.strip()[:160]
+                    return {"ok": False, "models": [],
+                            "message": f"拉取模型失败：HTTP {resp.status_code}"
+                                       + (f" {detail}" if detail else "")
+                                       + "（检查 base_url 与 api_key）"}
+                log.warning("rename: /models 第 %d 页返回 HTTP %d，返回已拿到的 %d 个模型",
+                            pages, resp.status_code, len(ids))
+                break
+            try:
+                data = resp.json()
+                page_ids = parse_models(data)
+            except Exception:
+                if pages == 1:
+                    return {"ok": False, "models": [],
+                            "message": "拉取模型失败：响应不是 JSON 模型列表"}
+                break
+            new_ids = [m for m in page_ids if m not in seen]
+            seen.update(new_ids)
+            ids.extend(new_ids)
+            has_more, last_id, nxt = _models_page_meta(data)
+            if not has_more:
+                break
+            if nxt:
+                mode = "next"
+                target = nxt
+            elif mode == "after" and last_id and new_ids:
+                target = _with_query(url, "after", last_id)
+            elif mode == "after":
+                # 网关不认 after（本页没拿到新模型）或没给游标：改 page=N 兜底
+                mode = "page"
+                page_no = 2
+                target = _with_query(url, "page", str(page_no))
+            elif mode == "page" and new_ids:
+                page_no += 1
+                target = _with_query(url, "page", str(page_no))
+            else:
+                break  # 翻页不再有新模型（或 next 页无进展），停
+    if not ids:
         return {"ok": False, "models": [],
                 "message": "拉取模型失败：接口返回空模型列表"}
+    models = sorted(ids)
     return {"ok": True, "models": models,
             "message": f"拉到 {len(models)} 个模型，下拉选择后保存配置"}
 

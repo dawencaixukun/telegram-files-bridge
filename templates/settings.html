@@ -98,6 +98,8 @@
   .settings-wrap .rn-model-pick { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   .settings-wrap .rn-model-pick .input { flex: 1; min-width: 0; }
   .settings-wrap .rn-model-pick .hint { flex: none; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .settings-wrap .rn-model-pick { flex-wrap: wrap; }
+  .settings-wrap .rn-model-search { flex: 1 1 100%; }
   .settings-wrap .rn-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; padding: 11px 14px; border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 12px; color: var(--err); font-size: 12.5px; background: var(--err-bg); }
   .settings-wrap .rn-error .icon { width: 17px; height: 17px; flex: none; }
   .settings-wrap .rn-error span { flex: 1; min-width: 200px; }
@@ -1317,8 +1319,14 @@
                   <button class="btn sm rn-fetch" type="button" :disabled="fetching" @click="fetchModels()" x-text="fetching ? '拉取中…' : '拉取模型'">拉取模型</button>
                 </div>
                 <div class="rn-model-pick" x-show="models.length" x-cloak>
+                  <input class="input rn-model-search" id="vm-model-search" x-show="models.length > 8"
+                         x-model="modelQuery" placeholder="搜索模型…" autocomplete="off" aria-label="搜索模型">
                   <select class="input" id="vm-model-select" x-model="model" aria-label="已拉取的模型">
-                    <template x-for="m in models" :key="m"><option :value="m" x-text="m"></option></template>
+                    <template x-for="g in modelGroups" :key="g.name">
+                      <optgroup :label="g.name">
+                        <template x-for="m in g.items" :key="m"><option :value="m" x-text="m"></option></template>
+                      </optgroup>
+                    </template>
                   </select>
                   <span class="hint" x-text="'共 ' + models.length + ' 个模型'"></span>
                 </div>
@@ -1328,6 +1336,7 @@
           <div class="rn-error" x-show="error" x-cloak>
             <svg class="icon"><use href="#ic-alert"/></svg>
             <span x-text="error"></span>
+            <button class="btn xs" type="button" :disabled="fetching" @click="fetchModels()">重试</button>
             <button class="btn xs rn-example" type="button" @click="fillExample()">填入示例地址</button>
           </div>
           <button class="rn-prompt-row" type="button" @click="promptOpen = !promptOpen">
@@ -1798,7 +1807,7 @@
 
   function visionModelCard() {
     return {
-      baseUrl: '', apiKey: '', model: '', models: [], hasKey: false,
+      baseUrl: '', apiKey: '', model: '', models: [], hasKey: false, modelQuery: '',
       customPrompt: '', defaultPrompt: '', showKey: false,
       promptOpen: false, fetching: false, saving: false, error: '',
       post: function (url, body) {
@@ -1817,8 +1826,23 @@
             self.hasKey = !!c.has_key;
           }).catch(function () {});
       },
+      get modelGroups() {
+        var q = (this.modelQuery || '').trim().toLowerCase();
+        var list = (this.models || []).filter(function (m) {
+          return !q || String(m).toLowerCase().indexOf(q) >= 0;
+        });
+        var groups = {}, order = [];
+        list.forEach(function (m) {
+          var s = String(m), i = s.indexOf('/');
+          var g = i > 0 ? s.slice(0, i) : '其他';
+          if (!groups[g]) { groups[g] = []; order.push(g); }
+          groups[g].push(s);
+        });
+        return order.map(function (g) { return { name: g, items: groups[g] }; });
+      },
       fetchModels: function () {
         var self = this; this.fetching = true; this.error = '';
+        // 失败不清空当前已填的 model（designer：保留当前值，旁边给「重试」）
         this.post('/api/rename/models', { base_url: this.baseUrl, api_key: this.apiKey })
           .then(function (d) { self.fetching = false;
             if (!d || !d.ok) { self.error = '拉取模型失败：' + ((d && d.message) || '未知错误'); return; }

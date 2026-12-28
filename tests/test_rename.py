@@ -346,6 +346,36 @@ class FetchModelsTest(unittest.TestCase):
         self.assertIn("base_url", out["message"])
 
 
+class ClassifyGapsTest(unittest.TestCase):
+    """乱名扫描补漏（gtask_0b7ec9432c）：来源站堆标签 / 录屏分段 / 无扩展名 TG / 重复后缀。"""
+
+    def test_source_site_stacked_tags(self):
+        for n in ("TG搜 看更多影片 #白丝 #丝袜 #反差_2.mp4",
+                  "TG搜 看更多影片#标签.mp4",
+                  "TG搜 看更多影片… #标签 #标签2.mp4"):
+            self.assertIsNotNone(rs.classify_name(n), n)
+
+    def test_recording_segment_names(self):
+        for n in ("ScreenRecording_20250101-123456.mp4",
+                  "Screen Recording 2024-01-01 at 12.30.45.mp4",
+                  "屏幕录制 2024-05-01 12.30.45.mp4",
+                  "录屏 3.mp4"):
+            self.assertEqual(rs.classify_name(n), "recording", n)
+
+    def test_extensionless_tg_file(self):
+        self.assertEqual(rs.classify_name("文件 AgADHQYAAl8nyEc"), "tg_file_id")
+        self.assertEqual(rs.classify_name("AgADHQYAAl8nyEc"), "tg_file_id")
+
+    def test_dup_suffix_on_messy_base(self):
+        self.assertEqual(rs.classify_name("rrzaihanm (1).mp4"), "dup_suffix")
+        self.assertEqual(rs.classify_name("rrzaihanm_2.mp4"), "dup_suffix")
+
+    def test_no_false_positive_on_spec_names(self):
+        for n in ("台北娜娜-红色高跟鞋 #白丝.mp4", "台北娜娜-红色高跟鞋 (1).mp4",
+                  "优优1.mp4", "台北娜娜2.mp4", "屏幕录制 教程第3集.mp4"):
+            self.assertIsNone(rs.classify_name(n), n)
+
+
 class ModelsListShapeTest(unittest.TestCase):
     """各家网关 /models 形状不一：不能因为字段名不对就只回 0/1 个（owner 03:09 反馈）。"""
 
@@ -369,7 +399,10 @@ class ModelsListShapeTest(unittest.TestCase):
                     encoding="utf-8").read()
         # 模型全量下拉：用原生 <select> 列全部已拉取模型（datalist 在输入框有值时会被浏览器按前缀过滤成 1 个）
         self.assertIn('id="vm-model-select"', html)
-        self.assertIn("x-for=\"m in models\"", html)
+        self.assertIn("x-for=\"g in modelGroups\"", html)
+        self.assertIn("x-for=\"m in g.items\"", html)
+        self.assertIn("搜索模型", html)
+        self.assertIn("models.length > 8", html)
         self.assertNotIn("<datalist", html)
         self.assertIn("个模型", html)
 
