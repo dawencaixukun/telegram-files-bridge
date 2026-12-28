@@ -184,7 +184,10 @@ async def api_deployment_mode_set(request: Request):
     except Exception:
         d = {}
     try:
-        mode = set_deployment_mode(str(d.get("mode") or ""), str(d.get("dataDir") or ""))
+        # dataDir 只有显式带在 body 里才改；顶栏切换只发 {mode}，不能清空已记录的数据目录
+        mode = set_deployment_mode(
+            str(d.get("mode") or ""),
+            str(d["dataDir"]) if d.get("dataDir") is not None else None)
     except ValueError as e:
         return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
     return {"ok": True, "mode": mode, "nasDataDir": nas_data_dir()}

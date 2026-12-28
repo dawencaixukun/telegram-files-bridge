@@ -1013,13 +1013,18 @@ def nas_data_dir() -> str:
     return str(_UI_CONFIG.get("nas_data_dir") or "")
 
 
-def set_deployment_mode(mode: str, data_dir: str = "") -> str:
-    """设置部署形态并原子落盘；非法值抛 ValueError，由路由层转 400。"""
+def set_deployment_mode(mode: str, data_dir: Optional[str] = None) -> str:
+    """设置部署形态并原子落盘；非法值抛 ValueError，由路由层转 400。
+
+    data_dir=None 表示「不改动」已记录的 NAS 数据目录（顶栏切换只带 mode 时，
+    不能把 onboarding 填的 /vol1/docker/tgb 清空）；传空串才表示显式清空。
+    """
     m = str(mode or "").strip().lower()
     if m not in ("vps", "nas"):
         raise ValueError("deployment_mode 仅支持 vps / nas")
     _UI_CONFIG["deployment_mode"] = m
-    _UI_CONFIG["nas_data_dir"] = str(data_dir or "").strip()
+    if data_dir is not None:
+        _UI_CONFIG["nas_data_dir"] = str(data_dir).strip()
     _ui_config_save()
     log.info("部署形态已切换为 %s（数据目录: %r）", m, _UI_CONFIG["nas_data_dir"])
     return m

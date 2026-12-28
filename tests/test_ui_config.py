@@ -181,3 +181,30 @@ class DeploymentModeTest(unittest.TestCase):
         state._UI_CONFIG["deployment_mode"] = "nas"
         state._ui_config_load()
         self.assertEqual(state.deployment_mode(), "vps")
+
+
+class DeploymentModeKeepDirTest(unittest.TestCase):
+    """顶栏切换只带 mode 时不能把 nas_data_dir 清空（evaluator 2026-12-28 复验发现）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tgb-depkeep-")
+        self._orig_file = state._UI_CONFIG_FILE
+        self._orig_cfg = dict(state._UI_CONFIG)
+        state._UI_CONFIG_FILE = os.path.join(self.tmp, ".ui_config.json")
+        state._UI_CONFIG.update({"deployment_mode": "nas", "nas_data_dir": "/vol1/docker/tgb"})
+
+    def tearDown(self):
+        state._UI_CONFIG_FILE = self._orig_file
+        state._UI_CONFIG.clear()
+        state._UI_CONFIG.update(self._orig_cfg)
+
+    def test_mode_switch_without_datadir_keeps_nas_dir(self):
+        state.set_deployment_mode("vps")
+        self.assertEqual(state.deployment_mode(), "vps")
+        self.assertEqual(state.nas_data_dir(), "/vol1/docker/tgb")
+        state.set_deployment_mode("nas")
+        self.assertEqual(state.nas_data_dir(), "/vol1/docker/tgb")
+
+    def test_explicit_empty_clears(self):
+        state.set_deployment_mode("nas", "")
+        self.assertEqual(state.nas_data_dir(), "")
