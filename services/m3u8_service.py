@@ -19,6 +19,7 @@ import socket
 import threading
 import time
 import urllib.parse
+import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -115,6 +116,26 @@ def verify_ext_token(provided_token: str) -> bool:
 # ---------------------------------------------------------------------
 # 2. SSRF 护栏与限流
 # ---------------------------------------------------------------------
+# 代理 TUN + fake-ip（Clash/mihomo 等）会把所有域名解析成 RFC 2544 基准段
+# 198.18.0.0/15 内的假地址，系统解析结果不能代表目标真实地址：此时改用
+# 公共 DNS over HTTPS（按 IP 直连，不依赖本机 DNS）复核真实 A/AAAA 后再判定。
+# /15 已同时覆盖 198.18.0.0/16 与 198.19.0.0/16。
+_FAKE_IP_NETS = (ipaddress.ip_network("198.18.0.0/15"),)
+_DOH_ENDPOINTS = (
+    "https://223.5.5.5/resolve?name={name}&type={rtype}",   # AliDNS
+    "https://1.1.1.1/dns-query?name={name}&type={rtype}",   # Cloudflare
+    "https://8.8.8.8/resolve?name={name}&type={rtype}",     # Google
+)
+_DOH_TIMEOUT = 4.0
+# 整轮复核的总耗时上限：没网/被墙时不让每个端点都吃满 _DOH_TIMEOUT
+# （3 端点 × 2 记录类型 × 4s = 24s 会把提交接口拖死）。
+_DOH_TOTAL_BUDGET = 8.0
+
+
+def _is_fake_ip(ip: Any) -> bool:
+    return any(ip in net for net in _FAKE_IP_NETS)
+
+
 def _is_blocked_ip(ip: Any) -> bool:
     return (
         ip.is_loopback
@@ -126,8 +147,60 @@ def _is_blocked_ip(ip: Any) -> bool:
     )
 
 
+def _doh_resolve(hostname: str) -> Tuple[List[str], List[str]]:
+    """用公共 DoH 解析真实 A/AAAA 记录。返回 (IP 列表, 错误明细列表)。
+
+    逐个端点尝试，某个端点拿到任一记录即返回；全部失败返回 ([], errors)。
+    整轮复核受 _DOH_TOTAL_BUDGET 约束，预算耗尽即返回（调用方按 fail-closed 拦截）。
+    """
+    errors: List[str] = []
+    qname = urllib.parse.quote(hostname, safe="")
+    deadline = time.monotonic() + _DOH_TOTAL_BUDGET
+    for tmpl in _DOH_ENDPOINTS:
+        host_label = urllib.parse.urlparse(tmpl).hostname or tmpl
+        if deadline - time.monotonic() <= 0:
+            errors.append(f"{host_label}: 公共 DNS 复核总耗时超过 {_DOH_TOTAL_BUDGET:.0f}s，已放弃")
+            return [], errors
+        ips: List[str] = []
+        answered = False
+        for rtype in ("A", "AAAA"):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                errors.append(f"{host_label} {rtype}: 公共 DNS 复核总耗时超过 {_DOH_TOTAL_BUDGET:.0f}s，已放弃")
+                return ([], errors) if not ips else (ips, errors)
+            url = tmpl.format(name=qname, rtype=rtype)
+            try:
+                req = urllib.request.Request(
+                    url,
+                    headers={"accept": "application/dns-json", "user-agent": "tgb-ssrf-check/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=min(_DOH_TIMEOUT, remaining)) as resp:
+                    data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+                answered = True
+                for ans in data.get("Answer") or []:
+                    if ans.get("type") in (1, 28) and ans.get("data"):
+                        cand = str(ans["data"]).strip()
+                        try:
+                            ipaddress.ip_address(cand)
+                        except ValueError:
+                            continue
+                        if cand not in ips:
+                            ips.append(cand)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{host_label} {rtype}: {e}")
+        if ips:
+            return ips, errors
+        if answered:
+            errors.append(f"{host_label}: 无 A/AAAA 记录")
+    return [], errors
+
+
 def is_ssrf_safe_url(url: str) -> Tuple[bool, str]:
-    """SSRF 护栏：解析目标域名后拒绝私网/环回/链路本地/保留地址，仅允许 http(s)。"""
+    """SSRF 护栏：解析目标域名后拒绝私网/环回/链路本地/保留地址，仅允许 http(s)。
+
+    若系统解析结果为代理 fake-IP（198.18.0.0/15），改用公共 DoH 复核真实 IP 再判定；
+    复核失败则按拦截处理（fail-closed），并在原因里带上可诊断明细。
+    """
     if os.environ.get("EXT_M3U8_ALLOW_LOCAL"):
         return True, ""
     try:
@@ -145,21 +218,57 @@ def is_ssrf_safe_url(url: str) -> Tuple[bool, str]:
     try:
         ip = ipaddress.ip_address(hostname)
         if _is_blocked_ip(ip):
-            return False, "目标地址被 SSRF 护栏拦截（禁止访问私网/环回/保留地址）"
+            return False, f"目标地址被 SSRF 护栏拦截（禁止访问私网/环回/保留地址：{hostname}）"
+        return True, ""
     except ValueError:
+        pass
+
+    try:
+        addr_infos = socket.getaddrinfo(hostname, None)
+    except socket.gaierror as e:
+        return False, f"域名解析失败: {e}"
+    except Exception as e:
+        return False, f"域名解析异常: {e}"
+    if not addr_infos:
+        return False, "域名解析失败（未获得有效 IP）"
+
+    resolved: List[Any] = []
+    for addr in addr_infos:
         try:
-            addr_infos = socket.getaddrinfo(hostname, None)
-            if not addr_infos:
-                return False, "域名解析失败（未获得有效 IP）"
-            for addr in addr_infos:
-                ip_str = addr[4][0]
-                ip = ipaddress.ip_address(ip_str)
-                if _is_blocked_ip(ip):
-                    return False, "目标地址被 SSRF 护栏拦截（禁止访问私网/环回/保留地址）"
-        except socket.gaierror as e:
-            return False, f"域名解析失败: {e}"
-        except Exception as e:
-            return False, f"域名解析异常: {e}"
+            ip = ipaddress.ip_address(str(addr[4][0]).split("%", 1)[0])
+        except (ValueError, IndexError):
+            continue
+        if ip not in resolved:
+            resolved.append(ip)
+    if not resolved:
+        return False, "域名解析失败（未获得有效 IP）"
+
+    fake_ips = [str(ip) for ip in resolved if _is_fake_ip(ip)]
+    if fake_ips:
+        doh_ips, doh_errors = _doh_resolve(hostname)
+        doh_parsed: List[Any] = []
+        for s in doh_ips:
+            try:
+                doh_parsed.append(ipaddress.ip_address(s))
+            except ValueError:
+                continue
+        if not doh_parsed:
+            detail = "；".join(doh_errors[:4]) or "公共 DNS 无返回"
+            log.warning("SSRF 复核失败: %s 系统解析=%s（fake-IP），DoH 无结果: %s", hostname, resolved, detail)
+            return False, (
+                f"目标地址疑似代理 fake-IP（{hostname} → {', '.join(fake_ips)}），"
+                f"公共 DNS 复核未取得真实 IP（{detail}），已按 SSRF 护栏拦截"
+            )
+        resolved = doh_parsed
+
+    blocked = [str(ip) for ip in resolved if _is_blocked_ip(ip)]
+    if blocked:
+        via = f"（代理 fake-IP {', '.join(fake_ips)} → 真实 IP）" if fake_ips else ""
+        log.warning("SSRF 拦截: %s → %s%s", hostname, blocked, via)
+        return False, f"目标地址被 SSRF 护栏拦截（禁止访问私网/环回/保留地址：{hostname} → {', '.join(blocked)}）"
+
+    if fake_ips:
+        log.info("SSRF 放行: %s 系统解析为 fake-IP %s，公共 DNS 复核为 %s", hostname, fake_ips, [str(i) for i in resolved])
     return True, ""
 
 
