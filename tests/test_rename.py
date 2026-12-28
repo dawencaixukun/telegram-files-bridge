@@ -482,7 +482,8 @@ class ModelsListShapeTest(unittest.TestCase):
         # 已选中的模型在下拉里高亮（否则拉取后下拉会误显示列表第一项）；
         # 手填/已存但不在列表里的模型单列「当前填写」组；有值时拉取不覆盖。
         self.assertIn(':selected="m === model"', html)
-        self.assertIn("当前填写", html)
+        self.assertIn("当前填写（不在列表里）", html)
+        self.assertIn("当前选中", html)
         self.assertIn("if (!self.model && self.models.length) self.model = self.models[0];", html)
 
 

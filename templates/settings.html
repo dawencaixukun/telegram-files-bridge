@@ -1834,10 +1834,13 @@
         });
         var groups = {}, order = [], out = [];
         var cur = String(this.model || '');
-        // 手填/已存模型不在本次拉取的列表里时单列「当前填写」组：
-        // 绑定 :selected 后下拉才不会误显示成列表第一个模型（有值不覆盖、当前值始终可见）
+        // 当前值不在可见列表里时单列一组并保留选中，避免下拉误显示成列表第一个模型：
+        // ① 手填/已存模型根本不在本次拉取结果里 →「当前填写（不在列表里）」
+        // ② 在拉取结果里但被搜索词过滤掉 →「当前选中」（designer：过滤时也要保留当前项）
         if (cur && models.indexOf(cur) < 0) {
-          out.push({ name: '当前填写', items: [cur] });
+          out.push({ name: '当前填写（不在列表里）', items: [cur] });
+        } else if (cur && list.indexOf(cur) < 0) {
+          out.push({ name: '当前选中', items: [cur] });
         }
         list.forEach(function (m) {
           var s = String(m), i = s.indexOf('/');
