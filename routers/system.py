@@ -138,9 +138,13 @@ async def api_storage_disk_choice(request: Request):
         d = await request.json()
     except Exception:
         d = {}
-    path = str(d.get("path") or "")
-    if not path:
-        return JSONResponse({"ok": False, "message": "缺少 path"}, status_code=400)
+    path = str(d.get("path") or "").strip()
+    if path:
+        # §7.7：只接受 disk_roots() 里的路径；空串 = 选「自动」→ 清空预选
+        norm = os.path.normpath(path)
+        if norm not in [os.path.normpath(r) for r in multidisk.disk_roots()]:
+            return JSONResponse({"ok": False, "message": "目标盘不在已配置的数据盘内"}, status_code=400)
+        path = norm
     multidisk.save_last_choice(path)
     return {"ok": True, "path": path}
 
@@ -153,12 +157,17 @@ async def api_storage_migrate(request: Request):
         d = await request.json()
     except Exception:
         d = {}
-    src = str(d.get("src") or "")
-    dst_root = str(d.get("dstRoot") or "")
-    if not src or not dst_root:
-        return JSONResponse({"ok": False, "message": "缺少 src / dstRoot"}, status_code=400)
-    res = multidisk.migrate_file(src, dst_root)
-    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    # §7.7：只收 uids + dstRoot；绝对路径一律拒绝（防任意文件移动）。
+    uids = d.get("uids")
+    dst_root = str(d.get("dstRoot") or "").strip()
+    if "src" in d or "srcPath" in d:
+        return JSONResponse({"ok": False, "message": "不允许直接传源路径，请传 uids"}, status_code=400)
+    if not isinstance(uids, list) or not uids or not dst_root:
+        return JSONResponse({"ok": False, "message": "缺少 uids / dstRoot"}, status_code=400)
+    norm = os.path.normpath(dst_root)
+    if norm not in [os.path.normpath(r) for r in multidisk.disk_roots()]:
+        return JSONResponse({"ok": False, "message": "目标盘不在已配置的数据盘内"}, status_code=400)
+    return JSONResponse({"ok": False, "message": "跨盘迁移随多盘管理一起上线（台账 localPath 更新接入中）"}, status_code=501)
 
 
 @router.get("/api/deployment-mode")
