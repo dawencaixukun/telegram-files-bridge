@@ -241,8 +241,16 @@ def _set_portal_cookie(resp, max_age: int = PORTAL_TTL) -> None:
     )
 
 
+# 初始化/登录/引导页是一次性状态页面：浏览器缓存了旧 HTML 会拿着旧静态资源
+# 版本号和旧默认目录渲染（owner 旧截图就是这么来的）—— 一律 no-store。
+_NO_STORE_PAGES = ("/init", "/login", "/onboarding")
+
+
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
+    p = request.url.path
+    if p in _NO_STORE_PAGES or p.startswith(("/init/", "/onboarding/")):
+        resp.headers["Cache-Control"] = "no-store"
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
