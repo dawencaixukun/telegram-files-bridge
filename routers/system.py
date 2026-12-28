@@ -123,6 +123,44 @@ async def api_logs_txt():
                     headers={"Content-Disposition": f'attachment; filename="bridge-logs-{stamp}.txt"'})
 
 
+@router.get("/api/storage/disks")
+async def api_storage_disks():
+    """多盘容量（合计 + 逐盘，验收 12a）。"""
+    from services import multidisk
+    return {"ok": True, **multidisk.disk_summary(), "lastChoice": multidisk.load_last_choice()}
+
+
+@router.post("/api/storage/disk-choice")
+async def api_storage_disk_choice(request: Request):
+    """手动指定落盘盘（记住上次选择，验收 12b）。body: {"path": "/vol1/..."}"""
+    from services import multidisk
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    path = str(d.get("path") or "")
+    if not path:
+        return JSONResponse({"ok": False, "message": "缺少 path"}, status_code=400)
+    multidisk.save_last_choice(path)
+    return {"ok": True, "path": path}
+
+
+@router.post("/api/storage/migrate")
+async def api_storage_migrate(request: Request):
+    """跨盘迁移单个文件（复制→校验→删源，失败回滚，验收 12c）。"""
+    from services import multidisk
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    src = str(d.get("src") or "")
+    dst_root = str(d.get("dstRoot") or "")
+    if not src or not dst_root:
+        return JSONResponse({"ok": False, "message": "缺少 src / dstRoot"}, status_code=400)
+    res = multidisk.migrate_file(src, dst_root)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
 @router.get("/api/deployment-mode")
 async def api_deployment_mode_get():
     """当前部署形态（vps/nas）与 NAS 数据目录。"""

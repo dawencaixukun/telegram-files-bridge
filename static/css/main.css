@@ -4033,3 +4033,21 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
 @media (max-width: 720px) {
   .mode-switch button { padding: 5px 9px; }
 }
+
+/* ---------- 初始化引导：部署形态两张卡（ui-nas-01 §1） ---------- */
+.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode-card {
+  position: relative; display: flex; flex-direction: column; gap: 4px;
+  padding: 12px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  background: var(--surface-2, rgba(255,255,255,.04));
+  transition: border-color .15s ease, background .15s ease;
+}
+.mode-card input { position: absolute; opacity: 0; pointer-events: none; }
+.mode-card.selected {
+  border-color: var(--primary, #4f8cff);
+  background: color-mix(in srgb, var(--primary, #4f8cff) 12%, transparent);
+}
+.mode-card .mc-title { font-weight: 600; font-size: 14px; }
+.mode-card .mc-sub { font-size: 12px; color: var(--text-2, #9aa4b2); line-height: 1.4; }
+@media (max-width: 480px) { .mode-cards { grid-template-columns: 1fr; } }

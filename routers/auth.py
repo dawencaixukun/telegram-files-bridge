@@ -79,6 +79,11 @@ async def init_submit(request: Request):
         return RedirectResponse(url="/login", status_code=303)
     form = await request.form()
     otp = str(form.get("otp", "")).strip()
+    # 引导第一问：部署形态（VPS/NAS），初始化成功后落库（ui-nas-01 §1）
+    dep_mode = str(form.get("deployment_mode", "vps")).strip().lower()
+    if dep_mode not in ("vps", "nas"):
+        dep_mode = "vps"
+    nas_dir = str(form.get("nas_data_dir", "")).strip()
     username = str(form.get("username", "")).strip().lower()
     password = str(form.get("password", ""))
     password2 = str(form.get("password2", ""))
@@ -98,6 +103,10 @@ async def init_submit(request: Request):
         BACKEND.set_credentials(username, password)
         _save_backend_credentials(username, password)
         _mark_initialized()
+        try:
+            set_deployment_mode(dep_mode, nas_dir if dep_mode == "nas" else "")
+        except Exception as e:  # noqa: BLE001
+            log.warning("写入部署形态失败（按默认 VPS 继续）: %s", e)
         _clear_login_failures(ip)
         resp = RedirectResponse(url="/", status_code=303)
         _set_portal_cookie(resp)

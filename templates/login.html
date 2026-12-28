@@ -62,6 +62,25 @@
       <form id="authForm" method="post" action="{% if variant == 'init' %}/init{% else %}/login{% endif %}" onsubmit="window.__onAuthSubmit(this)">
         {% if variant == 'init' %}
         <div class="field">
+          <label>部署形态 <span class="hint">(第一问 · 决定默认界面与功能开关，之后可在顶栏切换)</span></label>
+          <div class="mode-cards" id="modeCards" role="radiogroup" aria-label="部署形态">
+            <label class="mode-card" data-mode="vps">
+              <input type="radio" name="deployment_mode" value="vps" checked>
+              <span class="mc-title">VPS 服务器版</span>
+              <span class="mc-sub">云端归档为主，网盘归档流程完整保留</span>
+            </label>
+            <label class="mode-card" data-mode="nas">
+              <input type="radio" name="deployment_mode" value="nas">
+              <span class="mc-title">NAS 本地版</span>
+              <span class="mc-sub">本地硬盘为主，云端归档降为可选</span>
+            </label>
+          </div>
+        </div>
+        <div class="field" id="nasDirField" style="display:none;">
+          <label for="nas_data_dir">本地数据目录 <span class="hint">(NAS 上的数据落盘路径)</span></label>
+          <input class="input" id="nas_data_dir" name="nas_data_dir" placeholder="/vol1/docker/tgb" value="/vol1/docker/tgb">
+        </div>
+        <div class="field">
           <label for="otp">服务器一次性码 <span class="hint">(One-Time Setup Key)</span></label>
           <input class="input num" id="otp" name="otp" placeholder="例如 XXXX-XXXX-XXXX" autocomplete="one-time-code" style="letter-spacing:.2em;text-transform:uppercase;">
         </div>
@@ -106,6 +125,21 @@
   <div class="toast-stack" id="toastStack"></div>
   <script src="/static/js/app.js"></script>
   <script>
+    (function () {
+      var cards = document.getElementById('modeCards');
+      var dirField = document.getElementById('nasDirField');
+      if (!cards || !dirField) return;
+      function sync() {
+        var sel = cards.querySelector('input[name="deployment_mode"]:checked');
+        var isNas = sel && sel.value === 'nas';
+        dirField.style.display = isNas ? '' : 'none';
+        cards.querySelectorAll('.mode-card').forEach(function (c) {
+          c.classList.toggle('selected', !!(sel && c.dataset.mode === sel.value));
+        });
+      }
+      cards.addEventListener('change', sync);
+      sync();
+    })();
     window.__onAuthSubmit = function(form) {
       var btn = document.getElementById('authBtn');
       if (btn && !btn.getAttribute('data-busy')) {
