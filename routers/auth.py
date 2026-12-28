@@ -9,7 +9,7 @@ import os
 import re
 import asyncio
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 
 
@@ -62,12 +62,68 @@ async def login_submit(request: Request):
         return templates.TemplateResponse("login.html", {"request": request, "variant": "login", "error": "用户名或密码错误，或后端不可达"})
 
 
+import secrets as _secrets
+
+_INIT_CODE_FILE = paths.secrets(".bootstrap_code")
+
+
+def _init_bootstrap_code() -> str:
+    """初始化一次性码（owner 16:21 第 2 条）：优先 env TG_BOOTSTRAP_CODE，否则生成
+    随机码 XXXX-XXXX-XXXX 并持久化到 secrets/.bootstrap_code（600），页面直接展示可复制。"""
+    env = os.environ.get("TG_BOOTSTRAP_CODE", "").strip()
+    if env:
+        return env
+    try:
+        if os.path.isfile(_INIT_CODE_FILE):
+            with open(_INIT_CODE_FILE, encoding="utf-8") as f:
+                code = f.read().strip()
+            if code:
+                return code
+    except Exception:  # noqa: BLE001
+        pass
+    raw = _secrets.token_hex(6).upper()
+    code = f"{raw[0:4]}-{raw[4:8]}-{raw[8:12]}"
+    try:
+        os.makedirs(os.path.dirname(_INIT_CODE_FILE), exist_ok=True)
+        with open(_INIT_CODE_FILE, "w", encoding="utf-8") as f:
+            f.write(code)
+        try:
+            os.chmod(_INIT_CODE_FILE, 0o600)
+        except OSError:
+            pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("写入一次性码失败: %s", e)
+    return code
+
+
 @router.get("/init", response_class=HTMLResponse)
 async def init(request: Request):
     if not await _init_gate_open():
         # 初始化是一次性动作：已完成时不再向全网开放表单
         return RedirectResponse(url="/login", status_code=302)
-    return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": ""})
+    return templates.TemplateResponse("login.html", {
+        "request": request, "variant": "init", "error": "",
+        "bootstrap_code": _init_bootstrap_code(),
+    })
+
+
+@router.get("/init/volumes")
+async def init_volumes():
+    """初始化页存储位置探测：列出容器可见挂载卷（挂载点/总容量/已用/可用/是否可写）+ 默认卷。
+
+    仅在 /init 开放期间（尚未初始化）可匿名访问；初始化完成后返回 403。
+    """
+    if not await _init_gate_open():
+        return JSONResponse({"ok": False, "message": "初始化已完成，卷探测接口已关闭", "volumes": []},
+                            status_code=403)
+    try:
+        from services.volumes import probe_volumes
+        data = probe_volumes()
+    except Exception as e:  # noqa: BLE001
+        log.warning("探测存储卷失败: %s", e)
+        return JSONResponse({"ok": False, "message": "探测存储卷失败", "volumes": [], "defaultMount": "",
+                             "defaultDir": "/vol1/docker/tgb"}, status_code=200)
+    return JSONResponse({"ok": True, **data}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/init", response_class=HTMLResponse)
@@ -148,10 +204,19 @@ async def onboarding(request: Request):
     · 完成或跳过都会写入 onboarding_done，之后登录直达首页；
     · 已配置过的项会显示「已配置」，可只补缺的那项。
     """
+    nas_dir = nas_data_dir()
+    nas_vol = None
+    if nas_dir:
+        try:
+            from services.volumes import volume_for_dir
+            nas_vol = volume_for_dir(nas_dir)
+        except Exception:  # noqa: BLE001
+            nas_vol = None
     return templates.TemplateResponse("onboarding.html", {
         "request": request,
         "mode": deployment_mode(),
-        "nas_dir": nas_data_dir(),
+        "nas_dir": nas_dir,
+        "nas_vol": nas_vol,
         "tg_creds_saved": _onboarding_tg_creds_saved(),
         "openlist_saved": bool(_OPENLIST.get("baseUrl") or _OPENLIST.get("username")),
         "done": onboarding_done(),

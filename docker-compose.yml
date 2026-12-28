@@ -28,6 +28,8 @@ services:
       # 改这里：群晖 /volume1/docker/tgb，飞牛 /vol1/docker/tgb
       - TG_DATA_DIR=/data
       - TG_DOWNLOAD_DIR=/data/downloads/tg
+      # 宿主侧数据目录（与下面 volumes 左侧映射同源）：初始化页显示 /vol1/docker/tgb 等真实路径
+      - TGB_HOST_DATA_DIR=${TGB_DATA_HOST:-/vol1/docker/tgb}
       # 多盘（可选）：多块盘的数据根，逗号分隔；默认空 = 单盘（TG_DATA_DIR）
       - TG_DATA_DIRS=${TG_DATA_DIRS:-}
       - RQBIT_HTTP_API=http://rqbit:3030

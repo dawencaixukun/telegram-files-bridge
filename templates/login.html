@@ -29,6 +29,7 @@
   <link rel="prefetch" href="/static/js/vendor/alpinejs.min.js?v=20260902j">
   <link rel="prefetch" href="/static/js/app.js?v=20260910_v4">
 </head>
+
 <body data-page="auth">
   <div class="app-bg" aria-hidden="true"></div>
 
@@ -76,13 +77,80 @@
             </label>
           </div>
         </div>
-        <div class="field" id="nasDirField" style="display:none;">
-          <label for="nas_data_dir">本地数据目录 <span class="hint">(NAS 上的数据落盘路径)</span></label>
-          <input class="input" id="nas_data_dir" name="nas_data_dir" placeholder="/vol1/docker/tgb" value="/vol1/docker/tgb">
+        {% set _ist = init_storage() %}
+        {% set _vols = _ist.volumes or [] %}
+        {% set _def_mount = _ist.defaultMount or '' %}
+        {% set _def_dir = _ist.defaultDir or '/vol1/docker/tgb' %}
+        {% set _near_pct = _ist.nearFullPct or 0.85 %}
+        <div class="field" id="nasDirField" style="display:none;"
+             data-default-mount="{{ _def_mount }}" data-default-dir="{{ _def_dir }}" data-near-pct="{{ _near_pct }}">
+          <label for="nas_data_dir">本地数据目录 <span class="hint">(选一块盘存数据，自动落到该卷的 /docker/tgb)</span></label>
+          <div class="vol-picker" id="volPicker">
+            <button type="button" class="vol-trigger" id="volTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="volMenu">
+              {% if _vols %}
+              {% set _sel = ((_vols | selectattr('mount', 'equalto', _def_mount) | list | first) or _vols[0]) %}
+              <span class="vol-trigger-main">
+                <span class="vol-trigger-name" id="volTriggerName">{{ _sel.hostPath or _sel.mount }}</span>
+                <span class="vol-trigger-sub" id="volTriggerSub">可用 {{ _sel.freeText }} / 共 {{ _sel.totalText }} · 已用 {{ _sel.usedPctText }}</span>
+              </span>
+              <span class="vol-trigger-caret" aria-hidden="true">▾</span>
+              {% else %}
+              <span class="vol-trigger-main">
+                <span class="vol-trigger-name" id="volTriggerName">未探测到可用卷</span>
+                <span class="vol-trigger-sub" id="volTriggerSub">请点下方「手动填写路径」</span>
+              </span>
+              <span class="vol-trigger-caret" aria-hidden="true">▾</span>
+              {% endif %}
+            </button>
+            <div class="vol-menu" id="volMenu" role="listbox" aria-label="可用存储卷" hidden>
+              {% for v in _vols %}
+              <button type="button" class="vol-opt{% if v.mount == _def_mount %} selected{% endif %}{% if v.nearFull %} near-full{% endif %}"
+                      role="option" aria-selected="{{ 'true' if v.mount == _def_mount else 'false' }}"
+                      data-mount="{{ v.mount }}" data-dir="{{ v.suggestedDir }}" data-free="{{ v.freeText }}"
+                      data-total="{{ v.totalText }}" data-pct="{{ v.usedPctText }}" data-writable="{{ '1' if v.writable else '0' }}"
+                      data-nearfull="{{ '1' if v.nearFull else '0' }}" data-ephemeral="{{ '1' if v.ephemeral else '0' }}"
+                      {% if not v.writable %}disabled aria-disabled="true"{% endif %}>
+                <span class="vol-opt-head">
+                  <span class="vol-opt-name">{{ v.mount }}<span class="vol-opt-check" aria-hidden="true">✓</span></span>
+                  <span class="vol-opt-cap">可用 {{ v.freeText }} / 共 {{ v.totalText }}</span>
+                </span>
+                <span class="vol-bar{% if v.nearFull %} warn{% endif %}"><i style="width:{{ [((v.usedPct * 100) | round(1)), 100] | min }}%"></i></span>
+                <span class="vol-opt-foot">
+                  <span>已用 {{ v.usedPctText }}</span>
+                  {% if v.nearFull %}<span class="vol-tag warn">快满了</span>{% endif %}
+                  {% if not v.writable %}<span class="vol-tag bad">只读</span>{% endif %}
+                  {% if v.ephemeral %}<span class="vol-tag">容器内临时盘</span>{% endif %}
+                  {% if v.mount == _def_mount and v.writable %}<span class="vol-tag ok">推荐</span>{% endif %}
+                </span>
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="vol-current">
+            <span class="vol-current-label">当前生效路径</span>
+            <code class="vol-current-path" id="nasDirPath">{{ _def_dir }}</code>
+          </div>
+          <button type="button" class="vol-manual-toggle" id="nasDirManualToggle" aria-expanded="false" aria-controls="nasDirManualBox">手动填写路径</button>
+          <div class="vol-manual-box" id="nasDirManualBox" hidden>
+            <input class="input" id="nas_data_dir" name="nas_data_dir" placeholder="/vol1/docker/tgb" value="{{ _def_dir }}" spellcheck="false" autocomplete="off">
+            <div class="vol-hint" id="nasDirHint">数据会保存在这个目录；选卷后自动填成 &lt;卷&gt;/docker/tgb，也可以直接改成你自己的路径。</div>
+          </div>
         </div>
         <div class="field">
-          <label for="otp">服务器一次性码 <span class="hint">(One-Time Setup Key)</span></label>
-          <input class="input num" id="otp" name="otp" placeholder="例如 XXXX-XXXX-XXXX" autocomplete="one-time-code" style="letter-spacing:.2em;text-transform:uppercase;">
+          <label for="otp">服务器一次性码 <span class="hint">(系统已生成，直接复制使用)</span></label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input class="input num" id="otp" name="otp" placeholder="例如 XXXX-XXXX-XXXX" autocomplete="one-time-code"
+                   value="{{ bootstrap_code|default('') }}" style="letter-spacing:.2em;text-transform:uppercase;flex:1;">
+            <button type="button" class="btn sm ghost" id="otpCopyBtn" onclick="(function(){
+              var el=document.getElementById('otp');
+              if(!el) return;
+              try { el.select(); el.setSelectionRange(0, el.value.length); } catch(e) {}
+              var done=function(){ var b=document.getElementById('otpCopyBtn'); if(b){ var t=b.textContent; b.textContent='已复制'; setTimeout(function(){ b.textContent=t; }, 1200); } };
+              if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(el.value).then(done).catch(function(){ try{ document.execCommand('copy'); done(); }catch(e){} }); }
+              else { try { document.execCommand('copy'); done(); } catch(e) {} }
+            })();">复制</button>
+          </div>
+          {% if bootstrap_code|default('') %}<div class="hint" style="margin-top:6px;">本次初始化码：<b style="font-family:var(--font-mono,monospace);">{{ bootstrap_code }}</b>（已自动填入，直接往下填账号密码即可）</div>{% endif %}
         </div>
         {% endif %}
 
@@ -140,6 +208,166 @@
       cards.addEventListener('change', sync);
       sync();
     })();
+    /* 初始化页 · 存储卷选择：选卷 → 回填 <卷>/docker/tgb；手填路径仍可用 */
+    (function () {
+      var field = document.getElementById('nasDirField');
+      if (!field) return;
+      var input = document.getElementById('nas_data_dir');
+      var trigger = document.getElementById('volTrigger');
+      var menu = document.getElementById('volMenu');
+      var tName = document.getElementById('volTriggerName');
+      var tSub = document.getElementById('volTriggerSub');
+      var hint = document.getElementById('nasDirHint');
+      var pathEl = document.getElementById('nasDirPath');
+      var manualBox = document.getElementById('nasDirManualBox');
+      var manualToggle = document.getElementById('nasDirManualToggle');
+      if (!input || !trigger || !menu) return;
+      var HINT_DEFAULT = '数据会保存在这个目录；选卷后自动填成 <卷>/docker/tgb，也可以直接改成你自己的路径。';
+
+      function setPath(v) {
+        input.value = v || '';
+        if (pathEl) pathEl.textContent = input.value || '（未填写）';
+      }
+      function paintPath() {
+        if (pathEl) pathEl.textContent = (input.value || '').trim() || '（未填写）';
+      }
+      if (manualToggle && manualBox) {
+        manualToggle.addEventListener('click', function (e) {
+          e.preventDefault();
+          var open = manualBox.hidden;
+          manualBox.hidden = !open;
+          manualToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+          manualToggle.textContent = open ? '收起手动填写' : '手动填写路径';
+          if (open) input.focus();
+        });
+      }
+
+      function fmtBytes(n) {
+        n = Number(n) || 0;
+        var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'], i = 0;
+        while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+        return i === 0 ? Math.round(n) + ' B' : n.toFixed(1) + ' ' + units[i];
+      }
+      function fmtPct(p) { return Math.round((Number(p) || 0) * 100) + '%'; }
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+      }
+      function opts() { return Array.prototype.slice.call(menu.querySelectorAll('.vol-opt')); }
+      function mountOf(o) { return o.getAttribute('data-mount') || ''; }
+      function prefixOf(m) { return m === '/' ? '/' : m.replace(/\/$/, '') + '/'; }
+      function matchOpt(val) {
+        var best = null;
+        opts().forEach(function (o) {
+          var m = mountOf(o);
+          if (m && (val === m || val.indexOf(prefixOf(m)) === 0)) {
+            if (!best || m.length > mountOf(best).length) best = o;
+          }
+        });
+        return best;
+      }
+
+      function updateHint() {
+        if (!hint) return;
+        var val = (input.value || '').trim();
+        var best = matchOpt(val);
+        if (best) {
+          hint.textContent = '将保存到 ' + mountOf(best) + '：可用 ' + (best.getAttribute('data-free') || '') +
+            ' / 共 ' + (best.getAttribute('data-total') || '') + '，可改成该卷下的其他路径。';
+        } else if (val) {
+          hint.textContent = '使用手动填写的路径：' + val + '（不在上面的卷下，请确认容器里这个目录已挂载且可写）。';
+        } else {
+          hint.textContent = HINT_DEFAULT;
+        }
+      }
+
+      function showSelected(opt) {
+        opts().forEach(function (o) {
+          var on = o === opt;
+          o.classList.toggle('selected', on);
+          o.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        if (!opt) return;
+        if (tName) tName.textContent = mountOf(opt);
+        if (tSub) tSub.textContent = '可用 ' + (opt.getAttribute('data-free') || '') + ' / 共 ' +
+          (opt.getAttribute('data-total') || '') + ' · 已用 ' + (opt.getAttribute('data-pct') || '');
+      }
+
+      function syncFromInput() {
+        if (!opts().length) { updateHint(); return; }
+        var val = (input.value || '').trim();
+        var m = matchOpt(val);
+        if (m) { showSelected(m); updateHint(); return; }
+        showSelected(null);
+        if (tName) tName.textContent = '自定义路径';
+        if (tSub) tSub.textContent = val ? ('直接使用 ' + val) : '请在下方填写路径';
+        updateHint();
+      }
+
+      function openMenu(open) {
+        menu.hidden = !open;
+        trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+      trigger.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openMenu(menu.hidden);
+      });
+      document.addEventListener('click', function (e) { if (!field.contains(e.target)) openMenu(false); });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') openMenu(false); });
+      menu.addEventListener('click', function (e) {
+        var opt = e.target && e.target.closest ? e.target.closest('.vol-opt') : null;
+        if (!opt || opt.disabled) return;
+        showSelected(opt);
+        setPath(opt.getAttribute('data-dir') || '');
+        updateHint();
+        openMenu(false);
+      });
+      input.addEventListener('input', function () { paintPath(); syncFromInput(); });
+      input.addEventListener('change', function () { paintPath(); syncFromInput(); });
+
+      function renderMenu(vols) {
+        var html = '';
+        vols.forEach(function (v) {
+          var pct = Math.max(0, Math.min(100, (Number(v.usedPct) || 0) * 100));
+          var freeText = v.freeText || fmtBytes(v.free);
+          var totalText = v.totalText || fmtBytes(v.total);
+          var pctText = v.usedPctText || fmtPct(v.usedPct);
+          var dir = v.suggestedDir || ((v.mount === '/' ? '' : String(v.mount).replace(/\/$/, '')) + '/docker/tgb');
+          html += '<button type="button" class="vol-opt' + (v.nearFull ? ' near-full' : '') + '" role="option" aria-selected="false"' +
+            ' data-mount="' + esc(v.mount) + '" data-dir="' + esc(dir) + '" data-free="' + esc(freeText) +
+            '" data-total="' + esc(totalText) + '" data-pct="' + esc(pctText) + '" data-writable="' + (v.writable ? '1' : '0') +
+            '" data-nearfull="' + (v.nearFull ? '1' : '0') + '"' + (v.ephemeral ? ' data-ephemeral="1"' : '') +
+            (v.writable ? '' : ' disabled aria-disabled="true"') + '>' +
+            '<span class="vol-opt-head"><span class="vol-opt-name">' + esc(v.mount) +
+            '<span class="vol-opt-check" aria-hidden="true">✓</span></span>' +
+            '<span class="vol-opt-cap">可用 ' + esc(freeText) + ' / 共 ' + esc(totalText) + '</span></span>' +
+            '<span class="vol-bar' + (v.nearFull ? ' warn' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></span>' +
+            '<span class="vol-opt-foot"><span>已用 ' + esc(pctText) + '</span>' +
+            (v.nearFull ? '<span class="vol-tag warn">快满了</span>' : '') +
+            (v.writable ? '' : '<span class="vol-tag bad">只读</span>') +
+            (v.ephemeral ? '<span class="vol-tag">容器内临时盘</span>' : '') +
+            (v.recommended && v.writable ? '<span class="vol-tag ok">推荐</span>' : '') +
+            '</span></button>';
+        });
+        menu.innerHTML = html;
+        syncFromInput();
+      }
+
+      paintPath();
+      syncFromInput();
+      /* 打开页面时用后端探测接口刷新一次容量（服务端首屏已渲染一份，接口失败不影响使用） */
+      if (window.fetch) {
+        fetch('/init/volumes', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok && d.volumes && d.volumes.length) renderMenu(d.volumes);
+          })
+          .catch(function () {});
+      }
+    })();
+
     window.__onAuthSubmit = function(form) {
       var btn = document.getElementById('authBtn');
       if (btn && !btn.getAttribute('data-busy')) {
