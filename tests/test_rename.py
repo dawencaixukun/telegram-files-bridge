@@ -346,6 +346,34 @@ class FetchModelsTest(unittest.TestCase):
         self.assertIn("base_url", out["message"])
 
 
+class ModelsListShapeTest(unittest.TestCase):
+    """各家网关 /models 形状不一：不能因为字段名不对就只回 0/1 个（owner 03:09 反馈）。"""
+
+    def test_standard_data(self):
+        self.assertEqual(rs.parse_models({"data": [{"id": "b"}, {"id": "a"}]}), ["a", "b"])
+
+    def test_models_key(self):
+        self.assertEqual(rs.parse_models({"models": ["vision-a", "vision-b", "vision-a"]}),
+                         ["vision-a", "vision-b"])
+
+    def test_result_and_items_keys(self):
+        self.assertEqual(rs.parse_models({"result": [{"name": "m1"}, {"model": "m2"}]}),
+                         ["m1", "m2"])
+        self.assertEqual(rs.parse_models({"items": [{"id": "x"}]}), ["x"])
+
+    def test_plain_list(self):
+        self.assertEqual(rs.parse_models([{"id": "k"}, "j"]), ["j", "k"])
+
+    def test_settings_uses_select_not_datalist(self):
+        html = open(os.path.join(os.path.dirname(__file__), "..", "templates", "settings.html"),
+                    encoding="utf-8").read()
+        # 模型全量下拉：用原生 <select> 列全部已拉取模型（datalist 在输入框有值时会被浏览器按前缀过滤成 1 个）
+        self.assertIn('id="vm-model-select"', html)
+        self.assertIn("x-for=\"m in models\"", html)
+        self.assertNotIn("<datalist", html)
+        self.assertIn("个模型", html)
+
+
 class RenamePageRenderTest(unittest.TestCase):
     def test_page_renders_with_common_ctx(self):
         # 回归：/rename 只传 request 时 base.html 的 alerts 未定义整页 500。

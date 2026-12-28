@@ -95,6 +95,9 @@
   .settings-wrap .rn-model-row { display: flex; gap: 8px; width: 100%; }
   .settings-wrap .rn-model-row .input { flex: 1; min-width: 0; }
   .settings-wrap .rn-fetch { flex: none; align-self: stretch; }
+  .settings-wrap .rn-model-pick { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .settings-wrap .rn-model-pick .input { flex: 1; min-width: 0; }
+  .settings-wrap .rn-model-pick .hint { flex: none; font-size: 12px; color: var(--text-2); white-space: nowrap; }
   .settings-wrap .rn-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; padding: 11px 14px; border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 12px; color: var(--err); font-size: 12.5px; background: var(--err-bg); }
   .settings-wrap .rn-error .icon { width: 17px; height: 17px; flex: none; }
   .settings-wrap .rn-error span { flex: 1; min-width: 200px; }
@@ -1310,9 +1313,14 @@
               </div>
               <div class="sr-control grow">
                 <div class="rn-model-row">
-                  <input id="vm-model" class="input" x-model="model" list="vm-model-list" placeholder="可手动输入或拉取选择">
-                  <datalist id="vm-model-list"><template x-for="m in models" :key="m"><option :value="m"></option></template></datalist>
+                  <input id="vm-model" class="input" x-model="model" placeholder="可手动输入或拉取选择">
                   <button class="btn sm rn-fetch" type="button" :disabled="fetching" @click="fetchModels()" x-text="fetching ? '拉取中…' : '拉取模型'">拉取模型</button>
+                </div>
+                <div class="rn-model-pick" x-show="models.length" x-cloak>
+                  <select class="input" id="vm-model-select" x-model="model" aria-label="已拉取的模型">
+                    <template x-for="m in models" :key="m"><option :value="m" x-text="m"></option></template>
+                  </select>
+                  <span class="hint" x-text="'共 ' + models.length + ' 个模型'"></span>
                 </div>
               </div>
             </div>

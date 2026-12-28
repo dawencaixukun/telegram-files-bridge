@@ -606,11 +606,26 @@ def _models_url(base_url: str) -> str:
 
 
 def parse_models(data: Any) -> List[str]:
-    """OpenAI 兼容 /models 响应 → 模型 id 列表（去重排序）。"""
-    rows = data.get("data") if isinstance(data, dict) else data
-    ids = []
+    """OpenAI 兼容 /models 响应 → 模型 id 列表（去重排序）。
+
+    各家网关形状不一：OpenAI 标准 {"data":[{id}]}，也有直接返回列表、
+    或包在 {"models":[...]} / {"result":[...]} / {"items":[...]} 里的；
+    一份响应里只要有一处列表就算数，不能因为字段名不对就只回 0/1 个。
+    """
+    rows = None
+    if isinstance(data, dict):
+        for key in ("data", "models", "result", "items", "list"):
+            if isinstance(data.get(key), list):
+                rows = data[key]
+                break
+    elif isinstance(data, list):
+        rows = data
+    ids: List[str] = []
     for row in rows or []:
-        mid = row.get("id") if isinstance(row, dict) else row
+        if isinstance(row, dict):
+            mid = row.get("id") or row.get("model") or row.get("name") or ""
+        else:
+            mid = row
         mid = str(mid or "").strip()
         if mid and mid not in ids:
             ids.append(mid)
