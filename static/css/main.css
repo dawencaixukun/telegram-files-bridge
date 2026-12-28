@@ -4111,3 +4111,15 @@ html.mask-on body[data-page="library-local"] .local-row .local-name-cell {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* 初始化/登录页（body[data-page="auth"]）：卡片去掉毛玻璃、不透明底，背景动画停住。
+   底下 .app-bg 在跑 30s 动画，backdrop-filter 反复重采样背景会在点击/切换时闪出残影
+   （gtask_80922054ea 同批，evaluator 核出）。 */
+body[data-page="auth"] .card {
+  background: var(--glass-bg-strong);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body[data-page="auth"] .app-bg {
+  animation: none;
+}

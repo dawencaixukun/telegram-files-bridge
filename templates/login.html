@@ -405,7 +405,7 @@
         var mount = state.mount;
         if (!mount) return;
         var seq = ++state.reqSeq;
-        list.innerHTML = '<div class="dir-empty">正在读取文件夹…</div>';
+        // 旧列表保留到数据回来再原地替换（避免先清空再填充时闪一帧空白/残影）
         fetch('/init/dirs?mount=' + encodeURIComponent(mount) + '&path=' + encodeURIComponent(path || ''), {
           headers: { 'Accept': 'application/json' }, cache: 'no-store'
         }).then(function (r) { return r.json(); }).then(function (d) {

@@ -406,6 +406,16 @@ class InitTemplateDirPickerTest(unittest.TestCase):
         self.assertIn("-webkit-tap-highlight-color: transparent", css)
         self.assertIn("touch-action: manipulation", css)
 
+    def test_no_flash_on_dir_switch(self):
+        """切目录不先清空列表（保留旧列表到数据回来再原地替换），auth 页卡片不做毛玻璃。"""
+        html = self._render()
+        self.assertNotIn("正在读取文件夹…</div>';", html)
+        self.assertIn("/init/dirs?mount=", html)
+        css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
+        css = open(css_path, encoding="utf-8").read()
+        self.assertIn('body[data-page="auth"] .card', css)
+        self.assertIn("backdrop-filter: none", css)
+
     def test_browser_css_present(self):
         css_path = os.path.join(os.path.dirname(__file__), "..", "static", "css", "main.css")
         css = open(css_path, encoding="utf-8").read()
