@@ -268,6 +268,22 @@ class InitTemplateVolumesTest(unittest.TestCase):
         self.assertIn('value="/vol1/docker/tgb"', html)
         self.assertIn('name="nas_data_dir"', html)
 
+    def test_host_path_label_for_data_mount(self):
+        # fnOS compose: 容器内 /data 映射宿主 /vol1/docker/tgb（TGB_HOST_DATA_DIR）
+        v = _vol("/data", 0.07, recommended=True)
+        v["hostPath"] = "/vol1/docker/tgb"
+        v["suggestedDir"] = "/vol1/docker/tgb"
+        probe = {"volumes": [v], "defaultMount": "/data", "defaultDir": "/vol1/docker/tgb",
+                 "nearFullPct": 0.85, "probedAt": 0}
+        html = self._render(probe=probe)
+        self.assertIn('value="/vol1/docker/tgb"', html)
+        self.assertIn('data-mount="/data"', html)
+        self.assertIn('data-label="/vol1/docker/tgb"', html)
+        self.assertIn('data-dir="/vol1/docker/tgb"', html)
+        self.assertIn("容器内 /data", html)
+        self.assertIn('<span class="vol-trigger-name" id="volTriggerName">/vol1/docker/tgb</span>', html)
+        self.assertIn('<code class="vol-current-path" id="nasDirPath">/vol1/docker/tgb</code>', html)
+
     def test_login_variant_has_no_volume_picker(self):
         html = self._render(variant="login")
         self.assertNotIn("volPicker", html)
