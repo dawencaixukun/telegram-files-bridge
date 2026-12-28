@@ -929,7 +929,7 @@ def _notify_config_save() -> None:
 # 5b. 界面偏好（安静模式/遮蔽）：存服务端，跨设备、清缓存后仍生效
 # ---------------------------------------------------------------------
 _UI_CONFIG_FILE = paths.state(".ui_config.json")
-_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False, "deployment_mode": "vps", "nas_data_dir": ""}
+_UI_CONFIG: Dict[str, Any] = {"quiet_mask": False, "deployment_mode": "vps", "nas_data_dir": "", "onboarding_done": False}
 
 
 # NAS 卷路径形态：/vol1、/vol2、/volume1、/volumeUSB1 这类挂载点（spec-storage-mode §2.6）
@@ -964,6 +964,7 @@ def _ui_config_load() -> None:
             _UI_CONFIG["quiet_mask"] = False
             _UI_CONFIG["deployment_mode"] = detect_deployment_mode()
             _UI_CONFIG["nas_data_dir"] = ""
+            _UI_CONFIG["onboarding_done"] = False
             return
         d = load_json(_UI_CONFIG_FILE)
         ok = isinstance(d, dict) and isinstance(d.get("quiet_mask"), bool)
@@ -974,12 +975,15 @@ def _ui_config_load() -> None:
         mode = d.get("deployment_mode")
         _UI_CONFIG["deployment_mode"] = mode if mode in ("vps", "nas") else detect_deployment_mode()
         _UI_CONFIG["nas_data_dir"] = str(d.get("nas_data_dir") or "")
+        # 首次初始化引导（TG 后端 / 网盘配置）是否走完：缺省 False（老配置下次登录会补走一次）
+        _UI_CONFIG["onboarding_done"] = bool(d.get("onboarding_done"))
         if ok:
             log.info("已恢复界面偏好（安静模式/遮蔽: %s）", _UI_CONFIG["quiet_mask"])
     except Exception as e:  # noqa: BLE001
         log.warning("读取 .ui_config.json 异常，按未遮蔽处理: %s", e)
         _UI_CONFIG["quiet_mask"] = False
         _UI_CONFIG["deployment_mode"] = "vps"
+        _UI_CONFIG["onboarding_done"] = False
 
 
 def _ui_config_save() -> None:
@@ -988,6 +992,7 @@ def _ui_config_save() -> None:
             "quiet_mask": bool(_UI_CONFIG.get("quiet_mask")),
             "deployment_mode": str(_UI_CONFIG.get("deployment_mode") or "vps"),
             "nas_data_dir": str(_UI_CONFIG.get("nas_data_dir") or ""),
+            "onboarding_done": bool(_UI_CONFIG.get("onboarding_done")),
         }, indent=2)
     except Exception as e:  # noqa: BLE001
         log.warning("保存 .ui_config.json 异常: %s", e)
@@ -1018,6 +1023,18 @@ def set_deployment_mode(mode: str, data_dir: str = "") -> str:
     _ui_config_save()
     log.info("部署形态已切换为 %s（数据目录: %r）", m, _UI_CONFIG["nas_data_dir"])
     return m
+
+
+def onboarding_done() -> bool:
+    """首次初始化引导（部署形态 → TG 后端 → 网盘可选）是否已走完（完成或明确跳过）。"""
+    return bool(_UI_CONFIG.get("onboarding_done"))
+
+
+def set_onboarding_done(done: bool = True) -> None:
+    """标记初始化引导已走完，写进 .ui_config.json；之后登录不再进引导页。"""
+    _UI_CONFIG["onboarding_done"] = bool(done)
+    _ui_config_save()
+    log.info("初始化引导状态已更新: onboarding_done=%s", bool(done))
 
 
 _BATCH_RETRY_LOCK = asyncio.Lock()

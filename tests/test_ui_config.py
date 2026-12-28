@@ -50,7 +50,8 @@ class UiConfigStateTest(unittest.TestCase):
         state._ui_config_save()
         with open(self.file, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {
-                "quiet_mask": True, "deployment_mode": "vps", "nas_data_dir": ""})
+                "quiet_mask": True, "deployment_mode": "vps", "nas_data_dir": "",
+                "onboarding_done": False})
         # 无残留 tmp
         self.assertFalse([n for n in os.listdir(self.tmp) if ".tmp." in n])
         state._UI_CONFIG["quiet_mask"] = False
@@ -123,7 +124,8 @@ class UiConfigEndpointTest(unittest.TestCase):
         self.assertEqual(resp["quiet_mask"], True)
         with open(self.file, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {
-                "quiet_mask": True, "deployment_mode": "vps", "nas_data_dir": ""})
+                "quiet_mask": True, "deployment_mode": "vps", "nas_data_dir": "",
+                "onboarding_done": False})
         resp = asyncio.run(self._mod.api_ui_quiet_mask_set(
             _mk_post(json.dumps({"quiet_mask": False}).encode())))
         self.assertEqual(resp["quiet_mask"], False)

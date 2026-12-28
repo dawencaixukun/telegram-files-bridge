@@ -1,0 +1,246 @@
+{# ====================================================================
+   onboarding.html — 首次初始化引导 · 第二段（gtask_aa38a05a56）
+   第一段 /init 选部署形态并建管理员；本页引导填 TG 后端（api_id/api_hash）
+   与网盘 OpenList（可跳过）。完成后写 onboarding_done → 之后登录直达首页。
+   独立 head（同 login.html），不继承 base.html。
+   ==================================================================== #}
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>初始化引导 · TG 归档台</title>
+  {% set _v = asset_v() %}
+  <link rel="icon" href="/static/favicon.ico?v={{ _v.favicon_ico }}" sizes="16x16 32x32 48x48 64x64 128x128">
+  <link rel="apple-touch-icon" href="/static/favicon.png?v={{ _v.favicon_png }}">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('tg-archive-theme');
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/main.css">
+  <link rel="stylesheet" href="/static/css/skin.css">
+  <style>
+    .ob-card { width: 100%; max-width: 680px; }
+    .ob-step { border: 1px solid var(--border); border-radius: var(--radius-card); padding: 14px 16px; margin-bottom: 14px; background: var(--surface-2); }
+    .ob-step-head { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; margin-bottom: 6px; flex-wrap: wrap; }
+    .ob-num { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: 0 0 auto;
+              background: var(--brand-wash); color: var(--brand); border: 1px solid var(--brand); }
+    .ob-num.ok { background: rgba(34,197,94,.16); color: #22c55e; border-color: rgba(34,197,94,.5); }
+    .ob-desc { font-size: 13px; color: var(--text-2); line-height: 1.55; margin: 0 0 10px; }
+    .ob-desc code { font-family: var(--font-mono); font-size: 12px; }
+    .ob-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+    .ob-step .field { margin-bottom: 10px; }
+    .ob-footer { margin-top: 6px; }
+    .ob-muted { opacity: .55; }
+  </style>
+</head>
+<body data-page="auth">
+  <div class="app-bg" aria-hidden="true"></div>
+
+  <div class="auth-wrap" style="min-height:100vh;display:grid;place-items:center;padding:24px;">
+    <div class="card strong pad-lg ob-card">
+      <div style="display:flex;align-items:center;gap:14px;justify-content:center;margin-bottom:22px;">
+        <span class="logo" style="width:40px;height:40px;border-radius:11px;background:var(--brand-grad);display:grid;place-items:center;color:#04131E;box-shadow:0 6px 18px rgba(56,189,248,.32);">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+        </span>
+        <div>
+          <div style="font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:.02em;">TG 归档台</div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-3);letter-spacing:.04em;">v0.1.0 · Beta</div>
+        </div>
+      </div>
+
+      <h1 style="font-size:20px;margin:0 0 4px;text-align:center;">初始化引导</h1>
+      <p style="text-align:center;color:var(--text-2);font-size:13px;margin:0 0 20px;">
+        再填两样就能用了：Telegram 后端凭据（必填）和网盘（可选，可跳过）。之后都能在「系统设置」里改。
+      </p>
+
+      {% if done %}
+      <div class="alert" style="margin-bottom:16px;">你已经走过一次初始化引导，下面可以随时回头修改；改完点「完成，进入首页」。</div>
+      {% endif %}
+
+      <!-- 1. 部署形态（/init 第一问已选完，这里只确认结果） -->
+      <div class="ob-step" id="obMode">
+        <div class="ob-step-head">
+          <span class="ob-num ok">✓</span> 部署形态
+          <span class="pill ok" id="obModePill">{{ 'NAS 本地版' if mode == 'nas' else 'VPS 服务器版' }}</span>
+        </div>
+        <p class="ob-desc" style="margin-bottom:0;">
+          {% if mode == 'nas' %}
+          NAS 本地版＝本地硬盘为主：默认就是 NAS 界面（本地文件在前，云端归档降为可选的网盘备份），云端预热与后台扫描已按形态关闭。
+          {% else %}
+          VPS 服务器版＝云端归档为主：保持现有的 VPS 界面与云端归档流程。
+          {% endif %}
+          {% if mode == 'nas' and nas_dir %}本地数据目录：<code>{{ nas_dir }}</code>。{% endif %}
+          之后可在顶栏右上角的 VPS | NAS、或系统设置里随时切换。
+        </p>
+      </div>
+
+      <!-- 2. Telegram 后端（必填） -->
+      <div class="ob-step" id="obTg">
+        <div class="ob-step-head">
+          <span class="ob-num">2</span> Telegram 后端
+          <span class="pill {{ 'ok' if tg_creds_saved else 'pending' }}" id="tgState">{{ '已配置' if tg_creds_saved else '未配置' }}</span>
+        </div>
+        <p class="ob-desc">
+          下载和归档都走 Telegram 账号。先到
+          <a href="https://my.telegram.org/apps" target="_blank" rel="noopener">my.telegram.org → API development tools</a>
+          申请一对 API ID / API Hash，填在下面点保存；保存后去「TG 登录向导」登录账号。
+        </p>
+        <div class="field">
+          <label for="obApiId">API ID</label>
+          <input class="input num" id="obApiId" type="number" inputmode="numeric" placeholder="例如 12345678" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="obApiHash">API Hash</label>
+          <input class="input" id="obApiHash" type="password" placeholder="只存本地，不回显" autocomplete="off">
+        </div>
+        <div class="ob-actions">
+          <button type="button" class="btn primary" id="tgSaveBtn">保存 API 凭据</button>
+          <a class="btn" href="/tg-login">去登录 Telegram 账号 →</a>
+        </div>
+      </div>
+
+      <!-- 3. 网盘归档 OpenList（可选，可跳过） -->
+      <div class="ob-step" id="obOl">
+        <div class="ob-step-head">
+          <span class="ob-num">3</span> 网盘归档（可选）
+          <span class="pill {{ 'ok' if openlist_saved else 'pending' }}" id="olState">{{ '已配置' if openlist_saved else '未配置' }}</span>
+        </div>
+        <p class="ob-desc">
+          {% if mode == 'nas' %}
+          NAS 本地版以本地硬盘为主，网盘归档是可选项——不配也完全正常使用，未配置不会报错。
+          {% else %}
+          想把归档传到网盘（经 OpenList）就在这里连上；先不配也能用本地，之后再补。
+          {% endif %}
+        </p>
+        <div id="olForm">
+          <div class="field">
+            <label for="obOlBase">OpenList 地址</label>
+            <input class="input" id="obOlBase" type="url" placeholder="http://127.0.0.1:5244" value="http://127.0.0.1:5244">
+          </div>
+          <div class="field">
+            <label for="obOlUser">OpenList 用户名</label>
+            <input class="input" id="obOlUser" type="text" placeholder="admin" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="obOlPass">OpenList 密码</label>
+            <input class="input" id="obOlPass" type="password" placeholder="仅用于本次登录，不回显" autocomplete="off">
+          </div>
+          <div class="ob-actions">
+            <button type="button" class="btn primary" id="olSaveBtn">保存并连接</button>
+            <button type="button" class="btn" id="olSkipBtn">跳过，之后在设置里配置</button>
+          </div>
+        </div>
+        <p class="ob-desc" id="olSkipped" style="display:none;margin-bottom:0;">已跳过网盘配置——之后可在「系统设置 → 存储与 OpenList」里补上。</p>
+      </div>
+
+      <!-- 完成 -->
+      <div class="ob-footer">
+        <button type="button" class="btn primary" id="finishBtn" style="width:100%;justify-content:center;padding:12px;">完成，进入首页</button>
+      </div>
+
+      <div style="text-align:center;margin-top:16px;font-size:12px;color:var(--text-3);">
+        不知道这些在哪弄？<a href="https://my.telegram.org/apps" target="_blank" rel="noopener" style="color:var(--text-2);">API 凭据申请页</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+  <script src="/static/js/app.js"></script>
+  <script>
+    (function () {
+      var CSRF = window.__csrfToken || function () { return ''; };
+      function post(url, body) {
+        return fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF() },
+          body: JSON.stringify(body || {})
+        }).then(function (r) { return r.json(); });
+      }
+      function toast(msg, kind, sub) {
+        if (window.__toast) window.__toast(msg, kind || 'success', sub || '');
+      }
+      function setPill(id, text, cls) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.classList.remove('ok', 'pending', 'err');
+        el.classList.add(cls);
+      }
+
+      var tgBtn = document.getElementById('tgSaveBtn');
+      if (tgBtn) tgBtn.addEventListener('click', function () {
+        var apiId = document.getElementById('obApiId').value.trim();
+        var apiHash = document.getElementById('obApiHash').value.trim();
+        if (!apiId || !apiHash) { toast('请填写 API ID 和 API Hash', 'error'); return; }
+        tgBtn.disabled = true;
+        post('/api/backend/kurigram/credentials', { apiId: apiId, apiHash: apiHash }).then(function (d) {
+          tgBtn.disabled = false;
+          if (d && d.ok) {
+            setPill('tgState', '已配置', 'ok');
+            document.getElementById('obApiHash').value = '';
+            toast('API 凭据已保存', 'success', d.message || '');
+          } else {
+            toast('保存失败', 'error', (d && d.message) || '未知错误');
+          }
+        }).catch(function (e) {
+          tgBtn.disabled = false;
+          toast('保存失败', 'error', '网络错误：' + e);
+        });
+      });
+
+      var olBtn = document.getElementById('olSaveBtn');
+      if (olBtn) olBtn.addEventListener('click', function () {
+        var baseUrl = document.getElementById('obOlBase').value.trim();
+        var username = document.getElementById('obOlUser').value.trim();
+        var pass = document.getElementById('obOlPass').value;
+        if (!username || !pass) { toast('请填写 OpenList 用户名和密码', 'error'); return; }
+        olBtn.disabled = true;
+        post('/openlist/login', { baseUrl: baseUrl, username: username, password: pass }).then(function (d) {
+          olBtn.disabled = false;
+          if (d && d.ok) {
+            setPill('olState', '已连接', 'ok');
+            document.getElementById('obOlPass').value = '';
+            toast('网盘已连接', 'success', d.message || '');
+          } else {
+            toast('连接失败', 'error', (d && d.message) || '未知错误');
+          }
+        }).catch(function (e) {
+          olBtn.disabled = false;
+          toast('连接失败', 'error', '网络错误：' + e);
+        });
+      });
+
+      var olSkip = document.getElementById('olSkipBtn');
+      if (olSkip) olSkip.addEventListener('click', function () {
+        document.getElementById('olForm').style.display = 'none';
+        document.getElementById('olSkipped').style.display = '';
+        setPill('olState', '已跳过', 'pending');
+        var f = document.getElementById('finishBtn');
+        if (f) f.focus();
+      });
+
+      var finish = document.getElementById('finishBtn');
+      if (finish) finish.addEventListener('click', function () {
+        finish.disabled = true;
+        post('/onboarding/complete', {}).then(function (d) {
+          if (d && d.ok) {
+            window.location.href = '/';
+          } else {
+            finish.disabled = false;
+            toast('保存失败', 'error', (d && d.message) || '');
+          }
+        }).catch(function (e) {
+          finish.disabled = false;
+          toast('保存失败', 'error', '网络错误：' + e);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

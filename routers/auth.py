@@ -46,7 +46,8 @@ async def login_submit(request: Request):
             asyncio.create_task(tasks_all(force=True))
         except Exception:
             pass
-        resp = RedirectResponse(url="/", status_code=303)
+        # 首次登录先走初始化引导（TG 后端/网盘配置引导）；走完过就直达首页
+        resp = RedirectResponse(url="/" if onboarding_done() else "/onboarding", status_code=303)
         # 浏览器会话与后端会话分离：签发 bridge 自身的门禁 cookie
         _set_portal_cookie(resp)
         return resp
@@ -108,7 +109,8 @@ async def init_submit(request: Request):
         except Exception as e:  # noqa: BLE001
             log.warning("写入部署形态失败（按默认 VPS 继续）: %s", e)
         _clear_login_failures(ip)
-        resp = RedirectResponse(url="/", status_code=303)
+        # 初始化第一段完成 → 进引导页第二段：TG 后端凭据 + 网盘（可跳过）
+        resp = RedirectResponse(url="/onboarding", status_code=303)
         _set_portal_cookie(resp)
         return resp
     except Exception as e:  # noqa: BLE001
@@ -123,6 +125,48 @@ async def init_submit(request: Request):
         else:
             friendly = "初始化失败：" + _tg_err_public(e)
         return templates.TemplateResponse("login.html", {"request": request, "variant": "init", "error": friendly})
+
+
+# ---------------------------------------------------------------------
+# 初始化引导 · 第二段（gtask_aa38a05a56）
+# 第一段 /init 已选好部署形态并建好管理员；这一段引导用户填 TG 后端
+# （api_id/api_hash，必填）和网盘 OpenList（可跳过），走完才进首页。
+# ---------------------------------------------------------------------
+def _onboarding_tg_creds_saved() -> bool:
+    """TG API 凭据是否已配置（后端不支持该查询时按未配置处理，不炸页面）。"""
+    try:
+        return bool(BACKEND.has_api_credentials())
+    except Exception:
+        return False
+
+
+@router.get("/onboarding", response_class=HTMLResponse)
+async def onboarding(request: Request):
+    """初始化引导页：展示已选部署形态 + TG 后端/网盘配置引导。
+
+    · /init 成功后直接落到这里；已有安装下一次登录也会补走一次；
+    · 完成或跳过都会写入 onboarding_done，之后登录直达首页；
+    · 已配置过的项会显示「已配置」，可只补缺的那项。
+    """
+    return templates.TemplateResponse("onboarding.html", {
+        "request": request,
+        "mode": deployment_mode(),
+        "nas_dir": nas_data_dir(),
+        "tg_creds_saved": _onboarding_tg_creds_saved(),
+        "openlist_saved": bool(_OPENLIST.get("baseUrl") or _OPENLIST.get("username")),
+        "done": onboarding_done(),
+    })
+
+
+@router.post("/onboarding/complete")
+async def onboarding_complete():
+    """结束初始化引导（完成或跳过）→ 之后登录直达首页。"""
+    try:
+        set_onboarding_done(True)
+    except Exception as e:  # noqa: BLE001
+        log.warning("写入 onboarding_done 失败: %s", e)
+        return {"ok": False, "message": "保存引导状态失败，请重试"}
+    return {"ok": True}
 
 
 @router.post("/auth/password")
