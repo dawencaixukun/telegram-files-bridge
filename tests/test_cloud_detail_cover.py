@@ -276,3 +276,23 @@ class ExternalPlayerStreamTest(unittest.TestCase):
         # 复制链接不走停播逻辑
         copy_seg = self.js[self.js.index("window.__copyStreamUrl"):self.js.index("function __externalPlayerLabel")]
         self.assertNotIn("__closeCloudVideo", copy_seg)
+
+
+class VisionModelDeepLinkTest(unittest.TestCase):
+    """乱码页「视觉模型在设置页配置」真跳转（gtask_428abcf5a3）：
+    只跳 /settings 会停在默认分类、视觉模型卡藏在命名面板里看起来像没反应。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rename = (ROOT / "templates/rename.html").read_text(encoding="utf-8")
+        cls.settings = (ROOT / "templates/settings.html").read_text(encoding="utf-8")
+
+    def test_chip_deep_links_to_vision_model_card(self):
+        self.assertIn('href="/settings#set-vision-model"', self.rename)
+        self.assertIn('id="set-vision-model"', self.settings)
+
+    def test_settings_activates_naming_panel_and_highlights(self):
+        for marker in ("applyDeepLink", "activate('naming', false)",
+                       "scrollIntoView", "set-deep-highlight",
+                       "h !== 'vision-model'"):
+            self.assertIn(marker, self.settings)

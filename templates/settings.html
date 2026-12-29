@@ -107,6 +107,9 @@
   .settings-wrap .rn-prompt-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; color: var(--text-1); font-size: 13px; padding: 12px 14px; margin: 4px 0 14px; }
   .settings-wrap .rn-prompt-row:hover { border-color: var(--border-strong); }
   .settings-wrap .rn-prompt-state { margin-left: auto; }
+  /* 深链定位（如乱码页「视觉模型在设置页配置」跳进来）：卡片锚点避开顶栏 + 短暂高亮 */
+  .settings-wrap #set-vision-model { scroll-margin-top: 92px; }
+  .settings-wrap .set-deep-highlight { box-shadow: 0 0 0 2px var(--brand), 0 0 28px var(--brand-wash); transition: box-shadow .35s ease; }
   .settings-wrap .vm-prompt-body { margin-top: 2px; }
   /* 命名规格 */
   .settings-wrap .ns-field { width: 100%; margin-bottom: 0; }
@@ -225,6 +228,21 @@
         return h;
       }
 
+      /* 卡片级深链：#set-vision-model（或 #vision-model）→ 切到命名分类并定位高亮视觉模型卡。
+         只切分类的话卡片还藏在面板里，owner 实测「点了没反应」就是这个原因。 */
+      function applyDeepLink() {
+        var h = keyFromHash();
+        if (h !== 'vision-model') return;
+        activate('naming', false);
+        var el = document.getElementById('set-vision-model');
+        if (!el) return;
+        setTimeout(function () {
+          el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          el.classList.add('set-deep-highlight');
+          setTimeout(function () { el.classList.remove('set-deep-highlight'); }, 2400);
+        }, 60);
+      }
+
       items.forEach(function (b) {
         b.addEventListener('click', function () { activate(b.getAttribute('data-set-tab'), true); });
       });
@@ -241,8 +259,9 @@
         items[next].focus();
         activate(keys[next], true);
       });
-      window.addEventListener('hashchange', function () { activate(keyFromHash(), false); });
+      window.addEventListener('hashchange', function () { activate(keyFromHash(), false); applyDeepLink(); });
       activate(keyFromHash(), false);
+      applyDeepLink();
     }
 
     function notifyRestore() {
@@ -1289,7 +1308,7 @@
       <!-- 分类 4：自动命名规则 -->
       <section class="set-cat" id="set-cat-naming" data-set-panel="naming" role="tabpanel" aria-labelledby="set-tab-naming" hidden>
         <!-- 视觉模型（乱码命名拟名用）：base_url/api_key/model/自定义提示词 -->
-        <div class="card" x-data="visionModelCard()" x-init="load()">
+        <div class="card" id="set-vision-model" x-data="visionModelCard()" x-init="load()">
           <div class="set-card-head">
             <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-image"/></svg></span>
             <div class="st-text">
