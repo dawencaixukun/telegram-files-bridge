@@ -109,7 +109,7 @@
   .settings-wrap .rn-prompt-state { margin-left: auto; }
   /* 深链定位（如乱码页「视觉模型在设置页配置」跳进来）：卡片锚点避开顶栏 + 短暂高亮 */
   .settings-wrap #set-vision-model { scroll-margin-top: 92px; }
-  .settings-wrap .set-deep-highlight { box-shadow: 0 0 0 2px var(--brand), 0 0 28px var(--brand-wash); transition: box-shadow .35s ease; }
+  .settings-wrap .card.set-deep-highlight { box-shadow: 0 0 0 2px var(--brand), 0 0 28px var(--brand-wash); transition: box-shadow .8s ease; }
   .settings-wrap .vm-prompt-body { margin-top: 2px; }
   /* 命名规格 */
   .settings-wrap .ns-field { width: 100%; margin-bottom: 0; }
@@ -239,7 +239,7 @@
         setTimeout(function () {
           el.scrollIntoView({ block: 'start', behavior: 'smooth' });
           el.classList.add('set-deep-highlight');
-          setTimeout(function () { el.classList.remove('set-deep-highlight'); }, 2400);
+          setTimeout(function () { el.classList.remove('set-deep-highlight'); }, 1600);  // 1.6 秒后淡掉（.8s 过渡），不留残影
         }, 60);
       }
 

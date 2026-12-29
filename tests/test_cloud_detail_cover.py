@@ -288,11 +288,13 @@ class VisionModelDeepLinkTest(unittest.TestCase):
         cls.settings = (ROOT / "templates/settings.html").read_text(encoding="utf-8")
 
     def test_chip_deep_links_to_vision_model_card(self):
-        self.assertIn('href="/settings#set-vision-model"', self.rename)
+        self.assertIn('href="/settings#vision-model"', self.rename)
+        self.assertIn("rn-vision-link:hover", self.rename)
+        self.assertIn("cursor: pointer", self.rename)
         self.assertIn('id="set-vision-model"', self.settings)
 
     def test_settings_activates_naming_panel_and_highlights(self):
         for marker in ("applyDeepLink", "activate('naming', false)",
-                       "scrollIntoView", "set-deep-highlight",
+                       "scrollIntoView", "set-deep-highlight", "}, 1600);",
                        "h !== 'vision-model'"):
             self.assertIn(marker, self.settings)

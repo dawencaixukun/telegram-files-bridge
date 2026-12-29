@@ -81,6 +81,9 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 .rn-err { margin-top: 5px; max-width: 190px; font-size: 11px; line-height: 1.45; color: #FCA5A5; word-break: break-word; }
 [data-theme="light"] .rn-err { color: #B91C1C; }
 .rn-confirm { white-space: nowrap; }
+/* 「视觉模型在设置页配置」真链接：hover/focus 变主色+下划线（键盘 Enter 同样可达，<a> 原生行为） */
+.rn-vision-link { cursor: pointer; text-decoration: none; }
+.rn-vision-link:hover, .rn-vision-link:focus-visible { color: var(--brand); border-color: var(--brand-line); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ===== 待重命名结果页改造：视图切换 / 命中原因 / 冲突标红 / 底部固定条 ===== */
 .rn-view-seg { margin-left: 2px; }
@@ -170,7 +173,7 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
       </div>
       <span class="chip brand"><svg><use href="#ic-layers"/></svg>抽 4 帧拼图拟名</span>
       <span class="chip ok"><svg><use href="#ic-shield"/></svg>逐个确认 · 不删文件</span>
-      <a class="chip" href="/settings#set-vision-model" title="前往系统设置配置视觉模型 base_url / model / api_key"><svg><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
+      <a class="chip rn-vision-link" href="/settings#vision-model" title="前往系统设置配置视觉模型 base_url / model / api_key"><svg><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
     </div>
 
     <!-- 扫描来源：真实单选框，切换后保存目录时一并提交 -->
