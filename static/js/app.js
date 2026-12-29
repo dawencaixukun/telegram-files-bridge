@@ -3444,13 +3444,19 @@ window.openlistCard = function openlistCard() {
 
   window.__openExternalPlayer = function (app) {
     if (!curStreamUrl) return;
+    var url = '';
     if (app === 'potplayer') {
-      window.location.href = 'potplayer://' + curStreamUrl;
+      url = 'potplayer://' + curStreamUrl;
     } else if (app === 'vlc') {
-      window.location.href = 'vlc://' + curStreamUrl;
+      url = 'vlc://' + curStreamUrl;
     } else if (app === 'iina') {
-      window.location.href = 'iina://weblink?url=' + encodeURIComponent(curStreamUrl);
+      url = 'iina://weblink?url=' + encodeURIComponent(curStreamUrl);
     }
+    if (!url) return;
+    window.location.href = url;
+    /* 点外部播放器 = 用户改用外部播，立刻停掉网页内嵌流：否则代理流和直链流两边同时拉、
+       双倍流量还互相抢带宽（owner 实测）。停播并关弹窗；复制链接不走这里、不影响网页播。 */
+    window.__closeCloudVideo();
   };
 
   /* ---------------- Telegram FloodWait 智能冷却与倒计时管理器 ---------------- */

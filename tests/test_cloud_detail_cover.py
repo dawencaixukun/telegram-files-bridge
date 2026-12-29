@@ -229,6 +229,15 @@ class SeamlessLoadingWiringTest(unittest.TestCase):
         # 网页下载面板空闲同样慢轮询（4s 快 / 10s 慢二段式）
         self.assertIn("self.active > 0 ? 4000 : 10000", self.js)
 
+    def test_count_recomputed_after_load_all(self):
+        # evaluator 真机打回（080bb2d）：搜「奶」全量拉完后顶部计数仍卡在中途算出的 0。
+        # 根因：visibleCount() 读 DOM 卡数，Alpine 不追踪 DOM 读取，加载完成不重算。
+        # 修法：_countEpoch 响应式计数在加载结束/追加卡片后 bump，visibleCount 触它。
+        self.assertIn("_countEpoch: 0", self.page)
+        self.assertIn("var _epoch = this._countEpoch;", self.page)
+        self.assertIn("this._countEpoch++;  // 全量拉完", self.page)
+        self.assertIn("d._countEpoch++;", self.page)  # afterSwap（手动加载更多）同步
+
     def test_search_clear_button_resets_immediately(self):
         groups = (ROOT / "templates/partials/_cloud_groups.html").read_text(encoding="utf-8")
         self.assertIn('@click="clearSearch()"', groups)
@@ -237,3 +246,25 @@ class SeamlessLoadingWiringTest(unittest.TestCase):
     def test_partial_passes_cloud_files_for_count(self):
         # 「共 0 个归档文件」假数字根因：局部刷新片段没传 cloud_files，兜底文案 |length=0
         self.assertIn('"cloud_files": cloud_files', self.router)
+
+class ExternalPlayerStreamTest(unittest.TestCase):
+    """点 PotPlayer/VLC 只唤起外部播放器，不再让网页内嵌流双拉（gtask_6c92d56bb6）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
+
+    def test_external_player_stops_page_stream(self):
+        # __openExternalPlayer 唤起协议后必须关弹窗停内嵌流（__closeCloudVideo 做 pause+清 src）
+        seg_start = self.js.index("window.__openExternalPlayer = function")
+        seg = self.js[seg_start:self.js.index("};", seg_start)]
+        self.assertIn("potplayer://", seg)
+        self.assertIn("vlc://", seg)
+        self.assertIn("window.__closeCloudVideo();", seg)
+        # 网页正常播放路径不受影响：__playCloudVideo 仍设代理流并 play
+        play_start = self.js.index("window.__playCloudVideo = function")
+        play_seg = self.js[play_start:self.js.index("window.__closeCloudVideo = function", play_start)]
+        self.assertIn("video.src = proxyUrl;", play_seg)
+        self.assertIn(".play()", play_seg)
+        # 复制链接不走停播逻辑
+        self.assertNotIn("__closeCloudVideo", self.js[self.js.index("window.__copyStreamUrl"):self.js.index("window.__openExternalPlayer")])

@@ -36,6 +36,10 @@ window.cloudLibrary = function cloudLibrary() {
     _loadAllSeq: 0,
     _sentinelIO: null,
     _sentinelBusy: false,
+    /* visibleCount() 读的是 DOM 里卡片数（Alpine 不追踪 DOM 读取）：加载完成/追加卡片后
+       bump 这个响应式计数，计数文案与空态才会重算——不 bump 时搜「奶」全量拉完仍显示
+       中途算出的「共 0 个」（evaluator 真机打回项） */
+    _countEpoch: 0,
     showTransferModal: false,
     transferAction: 'copy',
     transferFile: {
@@ -420,6 +424,7 @@ window.cloudLibrary = function cloudLibrary() {
     },
 
     visibleCount: function () {
+      var _epoch = this._countEpoch;  // 触一下响应式依赖：卡片追加后靠它触发重算（DOM 读取不被追踪）
       var term = (this.q || '').trim().toLowerCase();
       var d = this.drive || '';
       var rdir = this.remoteDir || '';
@@ -500,6 +505,7 @@ window.cloudLibrary = function cloudLibrary() {
         }
       } finally {
         this._loadingAll = false;
+        this._countEpoch++;  // 全量拉完（或中途筛选变更停下）后重算计数/空态
         this.applySort();
         this.armSentinel();
       }
@@ -1135,6 +1141,7 @@ window.cloudLibrary = function cloudLibrary() {
     try {
       var d = window.Alpine.$data(root);
       d.applySort();
+      d._countEpoch++;  // 手动「加载更多」/哨兵续载追加卡片后同步重算顶部计数
       d._sentinelBusy = false;
       d.armSentinel();
     } catch (e) {}
