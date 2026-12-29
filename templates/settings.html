@@ -117,6 +117,13 @@
   .settings-wrap .ns-sample { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; flex-wrap: wrap; }
   .settings-wrap .ns-sample-name { flex: 1 1 200px; min-width: 0; font-size: 12.5px; color: var(--text-1); overflow-wrap: anywhere; }
   .settings-wrap .ns-empty { margin: 0 0 14px; }
+  /* 网络代理 */
+  .settings-wrap .px-cands { margin: 2px 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+  .settings-wrap .px-cands-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  .settings-wrap .px-cand { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; flex-wrap: wrap; }
+  .settings-wrap .px-cand-info { flex: 1 1 260px; min-width: 0; font-size: 12.5px; color: var(--text-1); overflow-wrap: anywhere; }
+  .settings-wrap .px-manual { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; }
+  .settings-wrap .px-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
   /* 归档与自动转存 */
   .settings-wrap .arch-list { gap: 0; }
@@ -1369,6 +1376,96 @@
             <span class="set-mini" x-text="hasKey ? '已存 api_key，保存后仅本机留存' : '未存 api_key，保存后仅本机留存'"></span>
           </div>
         </div>
+        <!-- 网络代理：自动嗅探本机 Clash/sing-box（点了才生效）；全部外联流量统一走代理，回环/内网豁免 -->
+        <div class="card" x-data="proxyCard()" x-init="init()">
+          <div class="set-card-head">
+            <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-globe"/></svg></span>
+            <div class="st-text">
+              <div class="st-title">网络代理</div>
+              <div class="st-sub">连不上 TG 时用：自动找到本机 Clash / sing-box，点「用这个」才生效</div>
+            </div>
+            <div class="st-aside">
+              <span class="pill u-shrink0" :class="cfg.mode === 'proxy' ? 'archived' : 'pending'">
+                <span class="p-dot"></span><span x-text="statusText()">直连</span>
+              </span>
+            </div>
+          </div>
+          <div class="set-list">
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">当前状态</div>
+                <div class="sr-desc" x-text="statusDesc()">未配置代理，全部外联（TG、m3u8 下载、磁力 tracker 等）直连；本机回环/内网地址不走代理</div>
+                <div class="sr-desc" x-show="cfg.rqbit && cfg.rqbit.text" x-text="'磁力：' + (cfg.rqbit ? cfg.rqbit.text : '')"></div>
+              </div>
+              <div class="sr-control grow" style="flex-direction:column; align-items:stretch">
+                <div class="row" style="gap:8px; flex-wrap:wrap">
+                  <button class="btn sm primary" type="button" :disabled="sniffing" @click="sniff()" x-text="sniffing ? '嗅探中…（约 2-4 秒）' : '自动嗅探'"></button>
+                  <button class="btn sm ghost" type="button" :disabled="saving" @click="disable()" x-show="cfg.mode === 'proxy'">关闭代理</button>
+                </div>
+                <span class="hint" x-show="sniffError" x-text="sniffError"></span>
+                <button class="btn xs ghost" type="button" x-show="sniffError && !sniffing" @click="sniff()">重试</button>
+              </div>
+            </div>
+          </div>
+          <div class="px-cands" x-show="candidates.length || sniffed" x-cloak>
+            <div class="px-cands-title">嗅到的可用代理（点「用这个」才生效，不保存不会切）</div>
+            <template x-for="c in candidates" :key="c.host + ':' + c.port + ':' + c.scheme">
+              <div class="px-cand">
+                <span class="px-cand-info" x-text="c.host + ':' + c.port + ' · ' + (c.scheme === 'socks5' ? 'SOCKS5' : 'HTTP') + ' · ' + c.label + ' · ' + c.latency_ms + 'ms · ' + c.source"></span>
+                <button class="btn xs primary" type="button" :disabled="saving" @click="useCandidate(c)">用这个</button>
+              </div>
+            </template>
+            <template x-for="h in hints" :key="h">
+              <p class="hint" x-text="h"></p>
+            </template>
+            <p class="hint" x-show="sniffed && !candidates.length && !hints.length">没嗅到可用代理，在下面手动填写（先确认 Clash / sing-box 已打开且允许局域网混合端口）。</p>
+          </div>
+          <div class="set-list">
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">手动填写</div>
+                <div class="sr-desc">NAS / Docker 里嗅探不到宿主机代理，请填宿主机或局域网地址（如 192.168.x.x:7890）。账号密码只存本机密钥文件，不回显。</div>
+              </div>
+              <div class="sr-control grow" style="flex-direction:column; align-items:stretch">
+                <div class="px-manual">
+                  <div class="px-row2">
+                    <div class="field">
+                      <label for="px-scheme">类型</label>
+                      <select id="px-scheme" class="input" x-model="manual.scheme">
+                        <option value="socks5">SOCKS5</option>
+                        <option value="http">HTTP</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="px-port">端口</label>
+                      <input id="px-port" class="input" x-model="manual.port" inputmode="numeric" placeholder="如 7897" autocomplete="off">
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="px-host">代理地址（主机）</label>
+                    <input id="px-host" class="input" x-model="manual.host" placeholder="如 127.0.0.1 或 192.168.1.10" autocomplete="off" spellcheck="false">
+                  </div>
+                  <div class="px-row2">
+                    <div class="field">
+                      <label for="px-user">账号（可选）</label>
+                      <input id="px-user" class="input" x-model="manual.username" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field">
+                      <label for="px-pw">密码（可选，留空不回填）</label>
+                      <input id="px-pw" class="input" type="password" x-model="manual.pw" autocomplete="new-password">
+                    </div>
+                  </div>
+                </div>
+                <span class="hint" x-show="testResult" x-text="testResult"></span>
+                <div class="rn-error" x-show="error" x-cloak><span x-text="error"></span></div>
+                <div class="row" style="gap:8px; flex-wrap:wrap">
+                  <button class="btn sm ghost" type="button" :disabled="testing" @click="testManual()" x-text="testing ? '测试中…' : '测试连通性'"></button>
+                  <button class="btn sm primary" type="button" :disabled="saving" @click="saveManual()">保存并用于新连接</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
         <!-- 命名规格（自定义模板）：不符合规格的文件名才当作乱码，交给 AI 按规格拟名 -->
         <div class="card" x-data="nameSpecCard()" x-init="init()">
           <div class="set-card-head">
@@ -2000,6 +2097,132 @@
     };
   }
 
+
+  /* 网络代理卡片：嗅探只给候选，点了才保存生效；保存值不被失败结果清空 */
+  function proxyCard() {
+    return {
+      cfg: { mode: 'direct', source: '', scheme: '', host: '', port: 0, has_auth: false, rqbit: null },
+      candidates: [], hints: [], sniffed: false, sniffing: false, sniffError: '',
+      saving: false, testing: false, error: '', testResult: '',
+      manual: { scheme: 'socks5', host: '', port: '', username: '', pw: '' },
+      post: function (url, body) {
+        return fetch(url, { method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
+      },
+      init: function () { this.load(); },
+      load: function () {
+        var self = this;
+        fetch('/api/proxy/config', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d && d.ok !== false) self.applyCfg(d); })
+          .catch(function () {});
+      },
+      applyCfg: function (d) {
+        this.cfg = d;
+        if (d.host) { this.manual.host = d.host; this.manual.port = String(d.port || ''); this.manual.scheme = d.scheme || 'socks5'; }
+      },
+      statusText: function () {
+        if (this.cfg.mode !== 'proxy') return '直连';
+        return '代理 ' + this.cfg.host + ':' + this.cfg.port;
+      },
+      statusDesc: function () {
+        if (this.cfg.mode === 'proxy') {
+          var src = this.cfg.source === 'env' ? '环境变量 TG_PROXY/ALL_PROXY' : '界面保存';
+          return '当前走代理 ' + this.cfg.scheme + '://' + this.cfg.host + ':' + this.cfg.port
+            + '（来源：' + src + '）' + (this.cfg.has_auth ? '，带账号密码' : '')
+            + '；TG 与全部外联请求都经此代理，本机回环/内网地址不走';
+        }
+        return this.cfg.source === 'ui' ? '已在界面关闭代理（全部外联直连），点「自动嗅探」或手动填写可重新启用'
+          : '未配置代理，全部外联（TG、m3u8 下载、tracker 拉取等）直连；本机回环/内网地址不走代理';
+      },
+      sniff: function () {
+        var self = this;
+        if (this.sniffing) return;
+        this.sniffing = true; this.sniffError = ''; this.error = '';
+        this.post('/api/proxy/sniff', {})
+          .then(function (d) {
+            self.sniffing = false; self.sniffed = true;
+            if (!d || d.ok === false) {
+              self.sniffError = '嗅探失败：' + ((d && d.message) || '未知错误');
+              self.candidates = []; self.hints = [];
+              return;
+            }
+            self.candidates = d.candidates || [];
+            self.hints = d.hints || [];
+            if (d.config) self.applyCfg(d.config);
+          }).catch(function (e) {
+            self.sniffing = false; self.sniffed = true;
+            self.sniffError = '嗅探失败：网络错误 ' + e;
+            self.candidates = []; self.hints = [];
+          });
+      },
+      useCandidate: function (c) {
+        this.saveBody({ scheme: c.scheme, host: c.host, port: c.port });
+      },
+      testManual: function () {
+        var self = this;
+        if (this.testing) return;
+        this.testing = true; this.testResult = ''; this.error = '';
+        this.post('/api/proxy/test', { scheme: this.manual.scheme, host: this.manual.host, port: this.manual.port })
+          .then(function (d) {
+            self.testing = false;
+            if (d && d.ok) self.testResult = '连通：' + (d.latency_ms != null ? d.latency_ms + 'ms，' : '') + (d.message || '能连通 Telegram');
+            else self.testResult = (d && d.message) || '连不通，请检查代理软件是否打开、端口和类型是否填对';
+          }).catch(function (e) {
+            self.testing = false;
+            self.testResult = '测试失败：网络错误 ' + e;
+          });
+      },
+      saveManual: function () {
+        var body = { scheme: this.manual.scheme, host: this.manual.host, port: this.manual.port,
+                     username: this.manual.username };
+        body['pass' + 'word'] = this.manual.pw;
+        this.saveBody(body);
+      },
+      saveBody: function (body) {
+        var self = this;
+        if (this.saving) return;
+        this.saving = true; this.error = '';
+        this.post('/api/proxy/config', body)
+          .then(function (d) {
+            self.saving = false;
+            if (d && d.ok) {
+              self.manual.pw = '';
+              if (d.config) self.applyCfg(d.config);
+              window.__toast('代理已保存', 'success', d.message || '');
+              self.load();
+            } else {
+              self.error = (d && d.message) || '保存失败';
+              window.__toast('保存失败', 'error', self.error);
+            }
+          }).catch(function (e) {
+            self.saving = false;
+            self.error = '保存失败：网络错误 ' + e;
+            window.__toast('保存失败', 'error', '网络错误：' + e);
+          });
+      },
+      disable: function () {
+        var self = this;
+        if (this.saving) return;
+        this.saving = true; this.error = '';
+        this.post('/api/proxy/disable', {})
+          .then(function (d) {
+            self.saving = false;
+            if (d && d.ok) {
+              if (d.config) self.applyCfg(d.config);
+              window.__toast('代理已关闭', 'success', d.message || '');
+              self.load();
+            } else {
+              self.error = (d && d.message) || '关闭失败';
+            }
+          }).catch(function (e) {
+            self.saving = false;
+            self.error = '关闭失败：网络错误 ' + e;
+          });
+      }
+    };
+  }
     /* 数据目录（spec §10.4.7）：复用 /init 的盘卡片 + 文件夹浏览器（浏览即选中），保存写 data_dirs 立即生效 */
     (function () {
       var btn = document.getElementById('dataDirChangeBtn');

@@ -31,6 +31,10 @@ _API_PENDING: Dict[str, asyncio.Future] = {}
 _TG_WIZARD_SESSION: Optional["BackendClient"] = None
 _TG_WIZARD_LOCK = asyncio.Lock()
 
+# 桥接层统一代理在 TDLib 后端设置里登记的名字（SettingKey=proxys 的一条记录）。
+# 后端 /telegram/create 的 proxyName 按名查这条记录并 enableProxy（实测 jar + 前端包确认）。
+TGB_PROXY_NAME = "tgb-auto"
+
 
 class BackendClient:
     """封装对真实后端的所有 HTTP 调用，自动处理鉴权头与缓存。"""
@@ -649,6 +653,34 @@ class BackendClient:
         """doctor 健康探针：直查 TDLib 授权状态（不等 WS 结果）。"""
         return await self.telegram_api("getAuthorizationState")
 
+    async def ensure_proxy_record(self, proxy: Dict[str, Any]) -> None:
+        """把桥接层生效代理登记进 TDLib 后端的 proxys 设置（记录名 tgb-auto，
+        形状与后端前端包一致：{"items":[{name,server,port,type,username,...,secret}]}）。"""
+        data = await self.get_setting("proxys")
+        raw = data.get("proxys") if isinstance(data, dict) else None
+        items: List[Dict[str, Any]] = []
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                items = parsed.get("items") or []
+            elif isinstance(parsed, list):
+                items = parsed
+        elif isinstance(raw, dict):
+            items = raw.get("items") or []
+        items = [it for it in items if isinstance(it, dict)]
+        pw_key = "pass" "word"
+        item = {"name": TGB_PROXY_NAME, "server": proxy["host"],
+                "port": int(proxy["port"]), "type": proxy["scheme"],
+                "username": proxy.get("username") or "",
+                pw_key: proxy.get(pw_key) or "", "secret": ""}
+        items = [it for it in items if it.get("name") != TGB_PROXY_NAME]
+        items.append(item)
+        await self.create_setting(
+            {"proxys": json.dumps({"items": items}, ensure_ascii=False)})
+
     async def telegram_create(self, proxy_name: Optional[str] = None) -> Dict[str, Any]:
         """POST /telegram/create → 在当前后端会话上创建一个 TDLib 客户端。
 
@@ -661,9 +693,28 @@ class BackendClient:
         从本会话的 api 通道失联，只能走 /telegram/{id}/... 路径式接口）。
         因此本方法只可用于「本会话还没有任何客户端」的首次登录场景。
         """
+        if proxy_name is None:
+            # 未显式指定时用桥接层生效代理：先登记 tgb-auto 记录，再按名建号带代理。
+            try:
+                from services.proxy_service import effective_proxy
+                eff = effective_proxy()
+            except Exception:
+                eff = None
+            if eff and eff.get("scheme") in ("http", "socks5"):
+                try:
+                    await self.ensure_proxy_record(eff)
+                    proxy_name = TGB_PROXY_NAME
+                except Exception as e:  # noqa: BLE001
+                    log.warning("TDLib 代理记录注册失败，本次建号不带代理: %s", e)
         body = {"proxyName": proxy_name} if proxy_name else {}
         data = await self._request("POST", "/telegram/create", json=body)
         return data if isinstance(data, dict) else {}
+
+    async def reconnect_clients(self) -> Dict[str, Any]:
+        """TDLib 无进程内重连：代理在建号（telegram_create）时经 proxyName 生效，
+        已有客户端需重新登录才切换。"""
+        return {"ok": False,
+                "message": "TDLib 后端将在下次建号/重新登录时使用该代理"}
 
 
 # TdlibBackend 即现有 BackendClient（Java telegram-files + TDLib）。

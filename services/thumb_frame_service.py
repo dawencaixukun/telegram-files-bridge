@@ -868,8 +868,9 @@ async def _download_temp(url: str, filename: str) -> str:
     dst = os.path.join(d, f".dl-{os.getpid()}-{int(time.time()*1000)}{ext}")
     total = 0
     try:
+        from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
         async with httpx.AsyncClient(follow_redirects=True,
-                                     timeout=httpx.Timeout(30.0, read=120.0)) as c:
+                                     timeout=httpx.Timeout(30.0, read=120.0), **_proxy_kw(url)) as c:
             async with c.stream("GET", url) as r:
                 if r.status_code >= 400:
                     raise RuntimeError(f"下载临时文件失败：云盘直链 HTTP {r.status_code}")

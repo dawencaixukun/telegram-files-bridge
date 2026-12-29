@@ -78,6 +78,10 @@ services:
     environment:
       - RQBIT_HTTP_API_LISTEN_ADDR=0.0.0.0:3030
       - RQBIT_HTTP_BASIC_AUTH_USERPASS_FILE=/run/secrets/rqbit_auth
+      # 磁力代理（可选）：rqbit 认 socks5 全部出站，格式 socks5://[user:pass@]host:port；
+      # 在宿主 .env 里设 RQBIT_SOCKS_PROXY_URL 后重建 rqbit 容器才生效（界面保存的代理只写 rqbit.env，
+      # Docker 形态读不到那个文件，NAS 上手动填这行 = 宿主机代理地址）
+      - RQBIT_SOCKS_PROXY_URL=${RQBIT_SOCKS_PROXY_URL:-}
     volumes:
       - ${TGB_DATA_HOST:-./tgb-data}:/data
       # 物理盘（与 tgb 服务同一行）：界面里选了盘上别的目录时，BT 落盘目录要能看见它，

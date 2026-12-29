@@ -27,6 +27,7 @@ import httpx
 from core.config import BASE_DIR
 from core import paths
 from core.state_io import load_json, save_json
+from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
 
 log = logging.getLogger("m3u8_service")
 
@@ -159,6 +160,21 @@ def _is_blocked_ip(ip: Any) -> bool:
     )
 
 
+def _doh_open(req, url: str, timeout: float):
+    """DoH 请求统一出口：配置了代理时走代理（SSRF 复核在国内无 TUN 也能通）；
+    http 代理走 urllib ProxyHandler，socks5 代理走 httpx 同步客户端。"""
+    kw = _proxy_kw(url)
+    proxy = kw.get("proxy") or ""
+    if not proxy:
+        return urllib.request.urlopen(req, timeout=timeout)
+    if proxy.startswith("socks"):
+        import httpx as _httpx
+        return _httpx.Client(**kw, timeout=timeout, follow_redirects=True).get(url)
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return opener.open(req, timeout=timeout)
+
+
 def _doh_resolve(hostname: str) -> Tuple[List[str], List[str]]:
     """用公共 DoH 解析真实 A/AAAA 记录。返回 (IP 列表, 错误明细列表)。
 
@@ -186,7 +202,7 @@ def _doh_resolve(hostname: str) -> Tuple[List[str], List[str]]:
                     url,
                     headers={"accept": "application/dns-json", "user-agent": "tgb-ssrf-check/1.0"},
                 )
-                with urllib.request.urlopen(req, timeout=min(_DOH_TIMEOUT, remaining)) as resp:
+                with _doh_open(req, url, min(_DOH_TIMEOUT, remaining)) as resp:
                     data = json.loads(resp.read(65536).decode("utf-8", "replace"))
                 answered = True
                 for ans in data.get("Answer") or []:
@@ -413,7 +429,7 @@ async def resolve_m3u8(url: str, headers: Optional[Dict[str, Any]] = None) -> Tu
 
     req_headers = _build_upstream_headers(headers)
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(url)) as client:
             resp = await client.get(url, headers=req_headers)
             if resp.status_code >= 400:
                 return False, 502, {"ok": False, "message": f"上游服务器返回 HTTP {resp.status_code}"}
@@ -600,7 +616,7 @@ async def _download_worker(task_id: str) -> None:
         final_out_path = ""
         try:
             # 1. 获取最新 playlist
-            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(url)) as client:
                 resp = await client.get(url, headers=req_headers)
                 if resp.status_code >= 400:
                     raise RuntimeError(f"拉取播放列表失败: HTTP {resp.status_code}")
@@ -614,7 +630,7 @@ async def _download_worker(task_id: str) -> None:
                     raise RuntimeError("主播放列表无有效清晰度变体")
                 variants.sort(key=lambda v: (v.get("bandwidth") or 0), reverse=True)
                 target_url = variants[0]["url"]
-                async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, trust_env=False) as client:
+                async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(target_url)) as client:
                     resp = await client.get(target_url, headers=req_headers)
                     if resp.status_code >= 400:
                         raise RuntimeError(f"拉取变体列表失败: HTTP {resp.status_code}")
@@ -685,7 +701,7 @@ async def _download_worker(task_id: str) -> None:
                     if kuri:
                         abs_kurl = urllib.parse.urljoin(url, kuri)
                         if abs_kurl not in key_cache:
-                            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, trust_env=False) as client:
+                            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, **_proxy_kw(abs_kurl)) as client:
                                 kresp = await client.get(abs_kurl, headers=req_headers)
                                 if kresp.status_code != 200:
                                     raise RuntimeError(f"拉取解密密钥失败: HTTP {kresp.status_code}")
@@ -696,7 +712,7 @@ async def _download_worker(task_id: str) -> None:
             if init_item:
                 init_file = os.path.join(tmp_dir, "init.mp4")
                 if not (os.path.exists(init_file) and os.path.getsize(init_file) > 0):
-                    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, trust_env=False) as client:
+                    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(init_item)) as client:
                         iresp = await client.get(init_item, headers=req_headers)
                         if iresp.status_code != 200:
                             raise RuntimeError(f"拉取 init 分片失败: HTTP {iresp.status_code}")
@@ -734,7 +750,7 @@ async def _download_worker(task_id: str) -> None:
                     if task_id in _M3U8_CANCELLED_SET or task.get("state") == "cancelled":
                         raise asyncio.CancelledError()
 
-                    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, trust_env=False) as client:
+                    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, **_proxy_kw(item["url"])) as client:
                         sresp = await client.get(item["url"], headers=req_headers)
                         if sresp.status_code != 200:
                             raise RuntimeError(f"分片 {item['idx']} 下载失败: HTTP {sresp.status_code}")

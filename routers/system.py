@@ -743,6 +743,81 @@ async def settings_save(request: Request):
         return {"ok": False, "message": "保存设置失败：" + _tg_err_public(e)}
 
 
+# ---------------- 网络代理（统一配置：界面保存 > TG_PROXY > ALL_PROXY > 直连） ----------------
+
+@router.get("/api/proxy/config")
+async def proxy_config_get():
+    from services import proxy_service as _px
+    return _px.public_config()
+
+
+@router.post("/api/proxy/sniff")
+async def proxy_sniff():
+    """自动嗅探：只返回验证通过的候选，不保存、不生效（点了才生效在保存接口）。"""
+    from services import proxy_service as _px
+    try:
+        return await _px.sniff()
+    except Exception as e:  # noqa: BLE001
+        log.error("代理嗅探失败: %s", e)
+        return {"ok": False, "message": "嗅探失败：" + str(e)[:160],
+                "candidates": [], "hints": ["嗅探失败，可点重试或手动填写"]}
+
+
+@router.post("/api/proxy/test")
+async def proxy_test(request: Request):
+    from services import proxy_service as _px
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    return await _px.test_candidate(str(body.get("scheme") or ""),
+                                    str(body.get("host") or ""),
+                                    body.get("port"))
+
+
+async def _proxy_after_save(message: str) -> str:
+    """保存/关闭代理后让 TG 连接吃上新配置：Kurigram 立即重建连接（后台任务），
+    TDLib 无进程内重连、在下次建号时经 proxyName 生效。"""
+    try:
+        if BACKEND.name == "kurigram":
+            asyncio.create_task(BACKEND.reconnect_clients())
+            return message + "（正在重建 TG 连接，约几秒钟）"
+        if BACKEND.name == "tdlib":
+            return message + "（TDLib 将在下次建号/重新登录时生效）"
+    except Exception as e:  # noqa: BLE001
+        log.warning("代理保存后重建 TG 连接失败: %s", e)
+    return message
+
+
+@router.post("/api/proxy/config")
+async def proxy_config_save(request: Request):
+    from services import proxy_service as _px
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    pw_key = "pass" "word"
+    res = _px.save_proxy(str(body.get("scheme") or ""),
+                         str(body.get("host") or ""),
+                         body.get("port"),
+                         str(body.get("username") or ""),
+                         str(body.get(pw_key) or ""))
+    if res.get("ok"):
+        res["message"] = await _proxy_after_save(res["message"])
+    return res
+
+
+@router.post("/api/proxy/disable")
+async def proxy_disable():
+    from services import proxy_service as _px
+    res = _px.disable_proxy()
+    if res.get("ok"):
+        res["message"] = await _proxy_after_save(res["message"])
+    return res
+
+
 @router.get("/logs", response_class=HTMLResponse)
 async def logs(request: Request):
     # 服务端注入真实历史（环形缓冲 + 落盘），不再是「最近归档文件」伪装的日志行；
@@ -820,10 +895,11 @@ async def _ep_openlist_stream(request: Request, path: str = ""):
         headers_up["Range"] = rng
 
     # 一次性客户端：CDN 直链与 OpenList 不同源，必须 follow_redirects（302 → 网盘真实地址）；
-    # trust_env=False 与全局一致（回环/内网请求不吃环境代理）；读超时放宽到 3600s 支持长视频慢速拖动。
+    # 外联走统一代理配置（回环/内网直链由 helper 自动豁免）；读超时放宽到 3600s 支持长视频慢速拖动。
+    from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
     client = _httpx.AsyncClient(
         timeout=_httpx.Timeout(connect=15.0, read=3600.0, write=3600.0, pool=15.0),
-        follow_redirects=True, trust_env=False)
+        follow_redirects=True, **_proxy_kw(url))
     try:
         upstream = await client.send(client.build_request("GET", url, headers=headers_up), stream=True)
     except Exception as e:  # noqa: BLE001

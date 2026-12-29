@@ -26,6 +26,7 @@ import httpx
 
 from core import paths
 from core.bencode import BencodeError, torrent_add_trackers
+from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
 from core.rqbit_client import (
     RqbitError,
     magnet_add_trackers,
@@ -164,7 +165,7 @@ async def fetch_trackers_from_url(url: str) -> List[str]:
     if not re.match(r"^https?://[^\s/]+", u, re.I):
         raise RqbitError("链接必须以 http:// 或 https:// 开头")
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, **_proxy_kw(u)) as c:
             r = await c.get(u, headers={"User-Agent": "tg-files-bridge/tracker-import"})
     except httpx.HTTPError as e:
         raise RqbitError(f"拉取 Tracker 列表失败：{e}") from e

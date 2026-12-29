@@ -909,20 +909,13 @@ class KurigramBackend:
 
     @staticmethod
     def _proxy_from_env() -> Optional[Dict[str, Any]]:
-        raw = (os.environ.get("TG_PROXY") or os.environ.get("ALL_PROXY")
-               or os.environ.get("all_proxy") or "").strip()
-        m = re.match(r"(socks5h?|http)://(?:([^:@/]+)(?::([^@/]*))?@)?([^:/]+):(\d+)", raw)
-        if not m:
+        """生效代理（统一配置）：界面保存 > TG_PROXY > ALL_PROXY > 直连。
+        具体解析在 services.proxy_service（延迟导入避免循环依赖）。"""
+        try:
+            from services.proxy_service import kurigram_proxy_dict
+            return kurigram_proxy_dict()
+        except Exception:
             return None
-        scheme, user, pwd, host, port = m.groups()
-        proxy: Dict[str, Any] = {
-            "scheme": "socks5" if scheme.startswith("socks") else "http",
-            "hostname": host, "port": int(port)}
-        if user:
-            proxy["username"] = user
-        if pwd:
-            proxy["password"] = pwd
-        return proxy
 
     def _session_names(self) -> List[str]:
         names = []
@@ -1029,6 +1022,29 @@ class KurigramBackend:
         # 释放 sqlite 句柄：close() 是生命周期终点，切换/回滚都会新建实例，
         # 不复用本对象；不关的话 Windows 上 index.db 被占用，临时目录清理报 WinError 32
         self.index.close()
+
+    async def reconnect_clients(self) -> Dict[str, Any]:
+        """代理配置变更后重建全部 TG 连接：停掉现有 Client 并重新 start，
+        新连接在 _make_client 时读生效代理（界面保存 > 环境变量 > 直连）。"""
+        if getattr(self, "_reconnecting", False):
+            return {"ok": False, "message": "正在重建 TG 连接，请稍候"}
+        self._reconnecting = True
+        try:
+            await self.wizard_reset()
+            n = len(self._clients)
+            for tg_id, client in list(self._clients.items()):
+                try:
+                    await client.stop()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Kurigram Client %s 重连停机失败: %s", tg_id, e)
+            self._clients.clear()
+            self._client_sessions.clear()
+            self._started = False
+            await self.start()
+            return {"ok": True,
+                    "message": f"TG 连接已按当前代理重建（已登录账号 {len(self._clients)} 个）"}
+        finally:
+            self._reconnecting = False
 
     async def ping(self, ttl: float = 15.0) -> tuple:
         if not self.has_api_credentials() and self._client_factory is None:

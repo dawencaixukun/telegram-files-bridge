@@ -1878,7 +1878,8 @@ async def openlist_download_to_file(remote_path: str, local_path: str, max_bytes
         written = 0
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
         try:
-            async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as c:
+            from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
+            async with httpx.AsyncClient(follow_redirects=True, timeout=timeout, **_proxy_kw(url)) as c:
                 async with c.stream("GET", url) as r:
                     if r.status_code >= 400:
                         return False, f"云端下载返回 HTTP {r.status_code}"

@@ -953,7 +953,8 @@ async def fetch_models(base_url: str = "",
     target = url
     mode = "after"   # has_more 翻页方式：after 游标 → page 兜底 → next 链接
     page_no = 1
-    async with httpx.AsyncClient(timeout=30) as client:
+    from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
+    async with httpx.AsyncClient(timeout=30, **_proxy_kw(url)) as client:
         while pages < _MODELS_MAX_PAGES:
             pages += 1
             try:
@@ -1031,7 +1032,8 @@ async def call_model(images: List[bytes], old_name: str,
     headers = {"Content-Type": "application/json"}
     if _api_key():
         headers["Authorization"] = f"Bearer {_api_key()}"
-    async with httpx.AsyncClient(timeout=120) as client:
+    from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
+    async with httpx.AsyncClient(timeout=120, **_proxy_kw(cfg["base_url"])) as client:
         resp = await client.post(
             cfg["base_url"].rstrip("/") + "/chat/completions",
             json={"model": cfg["model"], "temperature": 0.2,

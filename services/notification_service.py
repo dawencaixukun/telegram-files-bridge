@@ -16,6 +16,7 @@ from core.state import _NOTIFY_CONFIG
 from core.backend import BACKEND
 from core.logging import log
 from services.openlist_service import _openlist_direct_url
+from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
 
 RE_BOT_TOKEN = re.compile(r"^[A-Za-z0-9_:-]{3,100}$")
 RE_CHAT_ID = re.compile(r"^[A-Za-z0-9_@-]{1,64}$")
@@ -67,7 +68,7 @@ async def _send_via_bot(bot_token: str, chat_id: str, html_text: str,
     if reply_markup:
         payload["reply_markup"] = reply_markup
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0), follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0), follow_redirects=False, **_proxy_kw(url)) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code == 200:
                 return True, ""
