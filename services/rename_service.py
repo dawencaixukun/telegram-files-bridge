@@ -186,8 +186,23 @@ def _is_underscore_stack(s: str) -> bool:
 _SPEC_PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 _SPEC_TOKEN_RE = re.compile(r"\{(作者|描述)\}")
 _SPEC_TOKENS = ("作者", "描述")
-_SPEC_AUTHOR_RE = r"[^\s\-—–]+"    # 作者段：至少 1 字符，不含空白和 -/—/–
+_SPEC_AUTHOR_RE = r"(?=[^\-—–]*\S)[^\-—–]+"  # 作者段：至少 1 个非空白字符、可含空格（Ms Ahri），但不含 -/—/–
 _SPEC_DESC_RE = r".+"
+_SPEC_SEP_CHUNK_RE = re.compile(r"\s*[-—–]\s*")
+
+
+def _spec_literal_pat(chunk: str) -> str:
+    """模板字面段 → 正则：分隔符 -/—/– 两侧的空格放宽为 \s*（「七崽 - Cos」也算符合），
+    其余字符原样字面匹配。"""
+    out = []
+    for part in _SPEC_SEP_CHUNK_RE.split(chunk):
+        out.append(re.escape(part))
+    # split 丢了分隔符本身，按 chunk 里分隔符出现次数补回 \s*[-—–]\s*
+    seps = _SPEC_SEP_CHUNK_RE.findall(chunk)
+    pat = out[0]
+    for sep, part in zip(seps, out[1:]):
+        pat += r"\s*[-—–]\s*" + part
+    return pat
 
 
 def spec_error(spec: Any) -> str:
@@ -207,7 +222,8 @@ def spec_error(spec: Any) -> str:
 
 def spec_matches(name: str, spec: str) -> bool:
     """文件名是否符合命名规格：去扩展名 + strip 后整串锚定匹配。
-    字面量 re.escape，{作者} 不含空白/-/—/–，{描述} .+，大小写敏感。
+    字面量 re.escape（分隔符 -/—/– 两侧空格放宽为 \s*），{作者} 可含空格但不含
+    -/—/– 且至少一个非空白字符，{描述} .+，大小写敏感。
     成对的 {作者}/{描述} 才是占位符，不成对的 { / } 当字面量。
     空模板 / 非法模板视为未启用规格，一律返回 False。"""
     s = str(spec or "")
@@ -218,10 +234,10 @@ def spec_matches(name: str, spec: str) -> bool:
     parts: List[str] = []
     pos = 0
     for m in _SPEC_TOKEN_RE.finditer(s):
-        parts.append(re.escape(s[pos:m.start()]))
+        parts.append(_spec_literal_pat(s[pos:m.start()]))
         parts.append(_SPEC_AUTHOR_RE if m.group(1) == "作者" else _SPEC_DESC_RE)
         pos = m.end()
-    parts.append(re.escape(s[pos:]))
+    parts.append(_spec_literal_pat(s[pos:]))
     try:
         return re.fullmatch("".join(parts), target, flags=re.DOTALL) is not None
     except re.error:
@@ -286,19 +302,20 @@ def _classify_builtin(name: str, spec: str = "") -> Optional[str]:
 def classify_name(name: str, spec: str = "") -> Optional[str]:
     """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。
 
-    spec 非空且合法时：符合规格 → None（跳过）；不符合规格但命中内置规则 →
-    返回内置细分原因（underscore/dup_suffix/source/recording/numeric…）；
-    都不是 → "spec"（不符合自定义规格，交给 AI 按规格拟名）。
+    先判内置明确乱名（designer 裁决，gtask_2359364570）：命中内置规则 →
+    返回细分原因（recording/dup_suffix/numeric/tg_file_id/source/underscore…），
+    不因为符合自定义规格模板就放行；内置未命中再看规格——spec 非空且合法时，
+    符合规格 → None（跳过），不符合 → "spec"（不符合规格，交给 AI 按规格拟名）。
     spec 留空或非法 → 与原来内置规则完全一致。
     """
     s = str(spec or "")
     active = bool(s.strip()) and not spec_error(s)
-    if active and spec_matches(name, s):
-        return None
     cat = _classify_builtin(name, s if active else "")
-    if active and cat is None:
+    if cat is not None:
+        return cat
+    if active and not spec_matches(name, s):
         return "spec"
-    return cat
+    return None
 
 
 def sanitize_suggestion(raw: str, ext: str) -> str:

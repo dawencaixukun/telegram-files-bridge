@@ -291,7 +291,7 @@ var rnView = 'all';      // 'all' = 全部（已识别 + 未识别）| 'recogniz
 var rnApplying = false;
 var rnScanning = false;
 var rnSeq = 0;
-var RN_CATS = { source: '来源站堆标签/默认名', recording: '录屏分段', dup_suffix: '重复下载后缀', date_only: '仅日期', tg_file_id: 'TG 文件 ID', generic: '通用默认名', hashtag: '标签堆叠', hash: '哈希/长 ID', serial: '序列默认名', numeric: '纯数字', random: '随机串', mojibake: '乱码字符', empty: '空文件名', underscore: '下划线堆叠名', spec: '不符合自定义规格' };
+var RN_CATS = { source: '来源站堆标签', recording: '录屏分段', dup_suffix: '重复下载后缀', date_only: '仅日期', tg_file_id: 'TG 文件无扩展名', generic: '通用默认名', hashtag: '标签堆叠', hash: '哈希/长 ID', serial: '序列默认名', numeric: '数字名', random: '随机串', mojibake: '乱码字符', empty: '空文件名', underscore: '下划线堆叠', spec: '不符合规格' };
 // [状态胶囊类, 中文标签, 统计 chip 类]
 var RN_STATUS = {
   pending: ['pending', '待拟名', ''],
@@ -480,7 +480,7 @@ function rnItemRow(it, conflicts) {
     '<td><div class="diff-old" title="' + esc(it.name) + '">' + esc(it.name) + '</div><div class="rn-path" title="' + esc(it.path) + '">' + esc(it.path) + '</div></td>' +
     '<td class="rn-arrow"><svg class="icon xs" aria-hidden="true"><use href="#ic-arrow-right"/></svg></td>' +
     '<td>' + newCell + '</td>' +
-    '<td><div class="rn-meta"><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span></div></td>' +
+    '<td><div class="rn-meta"><span class="chip" title="内置乱码判定命中，或不符合自定义命名规格">异类</span><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span></div></td>' +
     '<td>' + statusCell + '</td>' +
     '<td><div class="rn-ops">' + op + '</div></td></tr>';
 }

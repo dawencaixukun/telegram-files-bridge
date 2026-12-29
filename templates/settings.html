@@ -1375,7 +1375,7 @@
             <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-check"/></svg></span>
             <div class="st-text">
               <div class="st-title">命名规格</div>
-              <div class="st-sub">文件名不符合规格才当作乱码，交给 AI 按规格拟名</div>
+              <div class="st-sub">内置明确乱名优先判为异类；其余不符合规格的也算异类，交给 AI 按规格拟名</div>
             </div>
             <div class="st-aside">
               <span class="pill u-shrink0" :class="active ? 'archived' : 'pending'">
@@ -1407,7 +1407,7 @@
               <div class="ns-sample">
                 <span class="ns-sample-name" x-text="s.name"></span>
                 <span class="chip ok u-shrink0" x-show="s.match">✓ 符合规格，跳过</span>
-                <span class="chip amber u-shrink0" x-show="!s.match">✗ 不符合规格，会交给 AI 拟名</span>
+                <span class="chip amber u-shrink0" x-show="!s.match">✗ 异类，交给 AI</span>
               </div>
             </template>
           </div>

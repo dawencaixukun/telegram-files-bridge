@@ -1061,11 +1061,16 @@ class NameSpecTest(unittest.TestCase):
         self.assertFalse(rs.spec_matches("优优1.mp4", "优优-{描述}"))
         self.assertTrue(rs.spec_matches("台北娜娜-红色高跟鞋 #白丝.mp4", "{作者}-{描述}"))
         self.assertFalse(rs.spec_matches("50.mp4", "优优-{描述}"))
-        # 作者段整体不含空白/-/—/–：空白作者名整串锚定不命中
+        # 作者段可含空格（designer 裁决）：Ms Ahri / Delight 778 算符合；
+        # 分隔符两侧空格忽略（七崽 - Cos…）；仍不含 -/—/–，且至少一个非空白字符
         self.assertTrue(rs.spec_matches("台北-娜娜-白丝.mp4", "{作者}-{描述}"))
-        self.assertFalse(rs.spec_matches("台北 娜娜.mp4", "{作者}"))
+        self.assertTrue(rs.spec_matches("Ms Ahri-红色高跟鞋.mp4", "{作者}-{描述}"))
+        self.assertTrue(rs.spec_matches("Delight 778-白丝.mp4", "{作者}-{描述}"))
+        self.assertTrue(rs.spec_matches("七崽 - Cos 白丝.mp4", "{作者}-{描述}"))
+        self.assertTrue(rs.spec_matches("台北 娜娜.mp4", "{作者}"))
         self.assertFalse(rs.spec_matches("台北—娜娜.mp4", "{作者}"))
         self.assertFalse(rs.spec_matches("台-北.mp4", "{作者}"))
+        self.assertFalse(rs.spec_matches(" -白丝.mp4", "{作者}-{描述}"))
         # 大小写敏感；固定前缀按字面匹配
         self.assertFalse(rs.spec_matches("YY-白丝.mp4", "yy-{描述}"))
         self.assertTrue(rs.spec_matches("YY-白丝.mp4", "YY-{描述}"))
@@ -1081,6 +1086,16 @@ class NameSpecTest(unittest.TestCase):
         self.assertEqual(rs.classify_name("rrzaihanm (1).mp4", spec), "dup_suffix")
         self.assertEqual(rs.classify_name("IMG_1249.MP4", spec), "serial")
         self.assertEqual(rs.classify_name("合ie-白丝.mp4", spec), "spec")
+        # 内置明确乱名优先（designer 裁决）：即使符合 {作者}-{描述} 模板也不放行
+        self.assertEqual(
+            rs.classify_name("跳跳羊-00.11.19.570-00.22.41.451-seg2.mp4",
+                             "{作者}-{描述}"), "recording")
+        self.assertEqual(
+            rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4",
+                             "{作者}-{描述}"), "dup_suffix")
+        # 空格作者/分隔符两侧空格不误判：内置未命中 + 符合规格 → 跳过
+        self.assertIsNone(rs.classify_name("Ms Ahri-红色高跟鞋.mp4", "{作者}-{描述}"))
+        self.assertIsNone(rs.classify_name("七崽 - Cos 白丝.mp4", "{作者}-{描述}"))
         # 默认参数 / 空模板 / 非法模板 = 原行为
         self.assertIsNone(rs.classify_name("优优1.mp4"))
         self.assertIsNone(rs.classify_name("优优1.mp4", ""))
@@ -1293,8 +1308,16 @@ class NameSpecApiTest(unittest.TestCase):
         for label in ("nameSpecCard()", 'id="vm-name-spec"', "命名规格",
                       "保存命名规格", "/api/rename/spec/preview",
                       "规格已更新，重新扫描后生效",
-                      "✓ 符合规格，跳过", "✗ 不符合规格，会交给 AI 拟名",
+                      "✓ 符合规格，跳过", "✗ 异类，交给 AI",
                       "先到「乱码重命名」页扫描一次"):
             self.assertIn(label, settings)
         rename = (root / "templates/rename.html").read_text(encoding="utf-8")
-        self.assertIn("spec: '不符合自定义规格'", rename)
+        # 异类标签表（designer 03:35 定稿）：细分原因统一挂「异类」badge 下
+        for label in ("numeric: '数字名'", "tg_file_id: 'TG 文件无扩展名'",
+                      "source: '来源站堆标签',", "recording: '录屏分段'",
+                      "underscore: '下划线堆叠',", "dup_suffix: '重复下载后缀'",
+                      "spec: '不符合规格'", ">异类</span>"):
+            self.assertIn(label, rename)
+        self.assertNotIn("纯数字", rename)
+        self.assertNotIn("TG 文件 ID", rename)
+        self.assertNotIn("不符合自定义规格", rename)
