@@ -197,3 +197,35 @@ class DetailUiWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeamlessLoadingWiringTest(unittest.TestCase):
+    """无感加载回归（gtask_3e0308ebfc）：搜索打字自动拉完分页、不再靠手点「加载更多」；
+    滚动哨兵自动续载；任务列表空闲时慢轮询兜底（新提交任务自动出现）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = (ROOT / "templates/library_cloud.html").read_text(encoding="utf-8")
+        cls.js = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
+        cls.tasks_table = (ROOT / "templates/partials/_tasks_table.html").read_text(encoding="utf-8")
+        cls.router = (ROOT / "routers/library.py").read_text(encoding="utf-8")
+
+    def test_search_watch_and_load_all_wiring(self):
+        for marker in ("onFilterChange", "ensureAllLoaded", "armSentinel",
+                       "IntersectionObserver", "_loadingAll", "htmx.ajax",
+                       "$watch", 'x-init="init()"'):
+            self.assertIn(marker, self.page)
+
+    def test_sentinel_rearmed_after_swap(self):
+        self.assertIn("armSentinel()", self.page)
+        self.assertIn("_sentinelBusy = false", self.page)
+
+    def test_tasks_idle_slow_poll(self):
+        # 空闲不再停表：10s 慢轮询兜底，新提交任务无感出现
+        self.assertIn("schedule(10000)", self.tasks_table)
+        # 网页下载面板空闲同样慢轮询（4s 快 / 10s 慢二段式）
+        self.assertIn("self.active > 0 ? 4000 : 10000", self.js)
+
+    def test_partial_passes_cloud_files_for_count(self):
+        # 「共 0 个归档文件」假数字根因：局部刷新片段没传 cloud_files，兜底文案 |length=0
+        self.assertIn('"cloud_files": cloud_files', self.router)

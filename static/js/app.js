@@ -3265,10 +3265,9 @@ window.openlistCard = function openlistCard() {
       schedule: function () {
         var self = this;
         if (self._timer) { clearTimeout(self._timer); self._timer = null; }
-        // 只在有排队/下载中任务时轮询，空闲自动停表
-        if (self.active > 0) {
-          self._timer = setTimeout(function () { self.load(); }, 4000);
-        }
+        // 有排队/下载中任务时 4s 快轮询；空闲时不停表，10s 慢轮询兜底——
+        // 插件刚推送的新任务不用手动刷新就能出现（以前空闲停表，必须点刷新）
+        self._timer = setTimeout(function () { self.load(); }, self.active > 0 ? 4000 : 10000);
       },
       pct: function (t) {
         var total = Number(t.total_segments) || 0;

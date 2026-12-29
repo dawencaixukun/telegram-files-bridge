@@ -542,6 +542,9 @@ async def partial_library_cloud_cards(request: Request):
     return templates.TemplateResponse("partials/_cloud_groups.html", {
         "request": request,
         "drive_groups": drive_groups,
+        # 分组片段头部的「共 N 个归档文件」兜底文案靠 cloud_files|length：
+        # 不传会渲染成「共 0 个」（pm-006 自动刷新换片段时肉眼可见的假数字）
+        "cloud_files": cloud_files,
     })
 
 

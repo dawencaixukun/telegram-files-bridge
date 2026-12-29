@@ -90,9 +90,9 @@
     function stop() {
       if (window[TIMER_KEY]) { clearTimeout(window[TIMER_KEY]); window[TIMER_KEY] = null; }
     }
-    function schedule() {
+    function schedule(delay) {
       stop();
-      window[TIMER_KEY] = setTimeout(tick, 2000);
+      window[TIMER_KEY] = setTimeout(tick, delay || 2000);
     }
     function hasActive(root) {
       var rows = root.querySelectorAll('tr[data-task-id][data-status]');
@@ -204,7 +204,10 @@
         .then(function (html) {
           busy = false;
           if (html === null) { schedule(); return; }
-          if (applyRows(html)) schedule(); else stop();
+          // 无感刷新：有活跃任务 2s 快轮询；空闲时不停表——10s 慢轮询兜底，
+          // 新提交的任务不用手动刷新就能出现（以前空闲直接停表，必须刷新页面）
+          if (applyRows(html)) schedule();
+          else schedule(10000);
         })
         .catch(function () { busy = false; schedule(); });
     }
@@ -219,5 +222,6 @@
     }
     var box = document.getElementById('tasksTable');
     if (box && box.getAttribute('data-refresh') === '1') schedule();
+    else if (box) schedule(10000);  // 空闲冷启动也慢轮询：外部新提交的任务自动出现
   })();
 </script>

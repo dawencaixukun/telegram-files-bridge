@@ -29,6 +29,13 @@ window.cloudLibrary = function cloudLibrary() {
       return n;
     },
     totalCount: {{ cloud_files|length if cloud_files else 0 }},
+    /* 无感加载：搜索/筛选防抖后把剩余分页自动拉完再过滤（不再靠手点「加载更多」才出结果）；
+       滚动到底由哨兵自动续载。_loadingAll 时搜索触发不重入。 */
+    _searchTimer: null,
+    _loadingAll: false,
+    _loadAllSeq: 0,
+    _sentinelIO: null,
+    _sentinelBusy: false,
     showTransferModal: false,
     transferAction: 'copy',
     transferFile: {
@@ -425,6 +432,86 @@ window.cloudLibrary = function cloudLibrary() {
         if (this.matches(rows[i])) c++;
       }
       return c;
+    },
+
+    init: function () {
+      var self = this;
+      ['q', 'drive', 'remoteDir', 'statusFilter', 'fmt'].forEach(function (k) {
+        self.$watch(k, function () { self.onFilterChange(); });
+      });
+      this.armSentinel();
+    },
+
+    filterActive: function () {
+      return !!(((this.q || '').trim()) || this.drive || this.remoteDir
+                 || this.statusFilter || (this.fmt && this.fmt !== 'all'));
+    },
+
+    /* 搜索/筛选变化：防抖 250ms 后把还没加载的分页全部拉完——搜索只过滤已加载卡片的
+       老行为下，未加载页里的匹配项要点「加载更多」才出现（owner 实测）。拉完后
+       matches()/visibleCount() 的口径与全量一致。 */
+    onFilterChange: function () {
+      var self = this;
+      if (this._searchTimer) clearTimeout(this._searchTimer);
+      this._searchTimer = setTimeout(function () {
+        if (self.filterActive()) self.ensureAllLoaded();
+      }, 250);
+    },
+
+    ensureAllLoaded: async function () {
+      if (this._loadingAll || !window.htmx) return;
+      var root = this.$el;
+      if (!root) return;
+      var self = this;
+      var sigOf = function () {
+        return JSON.stringify([self.q, self.drive, self.remoteDir, self.statusFilter, self.fmt]);
+      };
+      var sig = sigOf();
+      var seq = ++this._loadAllSeq;
+      this._loadingAll = true;
+      try {
+        for (var i = 0; i < 80; i++) {
+          if (seq !== this._loadAllSeq) break;
+          if (i > 0 && sigOf() !== sig) break;  // 筛选又变了：交给新一轮触发
+          var btn = root.querySelector('.cloud-more-row button[hx-get]');
+          if (!btn) break;
+          var url = btn.getAttribute('hx-get');
+          var target = btn.getAttribute('hx-target');
+          if (!url || !target) break;
+          try {
+            var done = window.htmx.ajax('GET', url, { target: target, swap: 'beforeend' });
+            if (done && typeof done.then === 'function') await done;
+            else await new Promise(function (res) { setTimeout(res, 350); });
+          } catch (e) { break; }
+        }
+      } finally {
+        this._loadingAll = false;
+        this.applySort();
+        this.armSentinel();
+      }
+    },
+
+    /* 滚动哨兵：各分组「加载更多」行进入视口即自动点按钮续载（复用 htmx 链路，
+       与 browse 页同款）；按钮仍保留作手动兜底。afterSwap 后由页尾监听重挂。 */
+    armSentinel: function () {
+      var root = this.$el;
+      if (!root || !('IntersectionObserver' in window)) return;
+      if (this._sentinelIO) { this._sentinelIO.disconnect(); this._sentinelIO = null; }
+      var self = this;
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (!e.isIntersecting) return;
+          var btn = e.target.querySelector('button[hx-get]');
+          if (!btn || self._sentinelBusy || self._loadingAll) return;
+          self._sentinelBusy = true;
+          btn.click();
+          setTimeout(function () { self._sentinelBusy = false; }, 3000);  // swap 事件丢失时的兜底复位
+        });
+      }, { rootMargin: '240px 0px' });
+      root.querySelectorAll('.cloud-more-row').forEach(function (row) {
+        if (row.querySelector('button[hx-get]')) io.observe(row);
+      });
+      this._sentinelIO = io;
     }
   };
 };
@@ -585,7 +672,7 @@ window.cloudLibrary = function cloudLibrary() {
 }
 </style>
 
-<div class="cloud-library" :class="{'cloud-view-list': view === 'list'}" x-data="cloudLibrary()">
+<div class="cloud-library" :class="{'cloud-view-list': view === 'list'}" x-data="cloudLibrary()" x-init="init()">
 <div class="page-actions u-gap8">
   <div class="row" style="gap:8px;align-items:center;">
     <!-- 域名配置已收敛到「设置 → OpenList 云端存储」的全局字段，
@@ -1023,11 +1110,28 @@ window.cloudLibrary = function cloudLibrary() {
     if (evt.key === 'Escape') closeMenus(null);
   });
 
-  /* 「加载更多」经 htmx 追加卡片后，按当前排序重排各分组网格 */
+  /* 「加载更多」经 htmx 追加卡片后，按当前排序重排各分组网格；哨兵同步重挂
+     （新「加载更多」行已在视口内时 IntersectionObserver 会立即续载下一页） */
   document.addEventListener('htmx:afterSwap', function () {
     var root = document.querySelector('.cloud-library');
     if (!root || !window.Alpine || !window.Alpine.$data) return;
-    try { window.Alpine.$data(root).applySort(); } catch (e) {}
+    try {
+      var d = window.Alpine.$data(root);
+      d.applySort();
+      d._sentinelBusy = false;
+      d.armSentinel();
+    } catch (e) {}
+  });
+  ['htmx:responseError', 'htmx:sendError'].forEach(function (ev) {
+    document.addEventListener(ev, function () {
+      var root = document.querySelector('.cloud-library');
+      if (!root || !window.Alpine || !window.Alpine.$data) return;
+      try {
+        var d = window.Alpine.$data(root);
+        d._sentinelBusy = false;
+        d.armSentinel();
+      } catch (e) {}
+    });
   });
 })();
 </script>
