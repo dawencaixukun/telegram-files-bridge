@@ -1058,6 +1058,12 @@ class NameSpecTest(unittest.TestCase):
         self.assertEqual(err, "不认识的占位符 {服装}，只支持 {作者} {描述}")
         err2 = rs.spec_error("优优-")
         self.assertIn("至少要包含一个占位符", err2)
+        # 多模板：一行一个，逐行校验；多行报错带行号，单模板文案与旧版一致
+        self.assertEqual(rs.spec_error("{作者}-{描述}\n优优-{描述}"), "")
+        self.assertEqual(rs.spec_error("{作者}-{描述}\n\n优优-{描述}"), "")  # 空行忽略
+        err3 = rs.spec_error("{作者}-{描述}\n{服装}-{描述}")
+        self.assertEqual(err3, "第2行：不认识的占位符 {服装}，只支持 {作者} {描述}")
+        self.assertIn("占位符", rs.spec_error("{作者}-{描述}\n优优-"))
 
     def test_spec_matches(self):
         self.assertTrue(rs.spec_matches("优优-白丝 cos.mp4", "优优-{描述}"))
@@ -1080,6 +1086,11 @@ class NameSpecTest(unittest.TestCase):
         self.assertTrue(rs.spec_matches("白丝.mp4", "{描述}"))
         self.assertFalse(rs.spec_matches("优优-.mp4", "优优-{描述}"))  # 描述至少 1 字符
         self.assertFalse(rs.spec_matches("优优-白丝.mp4", ""))  # 空模板不启用规格
+        # 多模板：符合任意一行即命中（老单模板配置天然兼容）
+        multi = "优优-{描述}\n{作者}-{描述}"
+        self.assertTrue(rs.spec_matches("优优-白丝.mp4", multi))
+        self.assertTrue(rs.spec_matches("台北娜娜-白丝.mp4", multi))
+        self.assertFalse(rs.spec_matches("台北娜娜-白丝.mp4", "优优-{描述}\n小美-{描述}"))
 
     def test_classify_with_spec(self):
         spec = "优优-{描述}"
@@ -1096,6 +1107,14 @@ class NameSpecTest(unittest.TestCase):
         # 好名+括号尾：剥尾后本体合规格 → 跳过，不再因 (1) 判异类
         self.assertIsNone(
             rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4", "{作者}-{描述}"))
+        # 多模板：只符合任意一行中任意一个即跳过；全不符才判 spec；内置乱名仍优先
+        multi = "优优-{描述}\n{作者}-{描述}"
+        self.assertIsNone(rs.classify_name("台北娜娜-白丝.mp4", multi))
+        self.assertEqual(rs.classify_name("台北娜娜-白丝.mp4",
+                                          "优优-{描述}\n小美-{描述}"), "spec")
+        self.assertEqual(
+            rs.classify_name("跳跳羊-00.11.19.570-00.22.41.451-seg2.mp4", multi),
+            "recording")
         # 空格作者/分隔符两侧空格不误判：内置未命中 + 符合规格 → 跳过
         self.assertIsNone(rs.classify_name("Ms Ahri-红色高跟鞋.mp4", "{作者}-{描述}"))
         self.assertIsNone(rs.classify_name("七崽 - Cos 白丝.mp4", "{作者}-{描述}"))
@@ -1112,6 +1131,12 @@ class NameSpecTest(unittest.TestCase):
         self.assertIn("{作者}", sys_msg)
         self.assertIn("{描述}", sys_msg)
         self.assertIn("原样保留", sys_msg)
+        # 多模板指令：两个模板都列出，并说明任选其一
+        m = rs.build_messages("我的提示词", ["QUJD"], "50.mp4",
+                              spec="{作者}-{描述}\n优优-{描述}")
+        self.assertIn("{作者}-{描述}", m[0]["content"])
+        self.assertIn("优优-{描述}", m[0]["content"])
+        self.assertIn("任意一个", m[0]["content"])
         # 空 / 非法 spec：原提示词保持不动
         for spec in ("", "   ", "{服装}"):
             m = rs.build_messages("我的提示词", ["QUJD"], "50.mp4", spec=spec)
@@ -1308,7 +1333,8 @@ class NameSpecApiTest(unittest.TestCase):
     def test_settings_has_name_spec_card_and_rename_has_spec_label(self):
         root = pathlib.Path(__file__).parent.parent
         settings = (root / "templates/settings.html").read_text(encoding="utf-8")
-        for label in ("nameSpecCard()", 'id="vm-name-spec"', "命名规格",
+        for label in ("nameSpecCard()", 'id="vm-name-spec"', '<textarea id="vm-name-spec"',
+                      "一行一个模板", "符合任意一个就跳过", "命名规格",
                       "保存命名规格", "/api/rename/spec/preview",
                       "规格已更新，重新扫描后生效",
                       "✓ 符合规格，跳过", "✗ 异类，交给 AI",

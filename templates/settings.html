@@ -1484,12 +1484,12 @@
             <div class="set-row">
               <div class="sr-info">
                 <label class="sr-label" for="vm-name-spec">命名规格模板</label>
-                <div class="sr-desc">留空 = 使用内置乱码判定规则；填写后只有符合模板的文件名才跳过。可用占位符 {作者} {描述}，其余字符（含固定前缀、分隔符）原样匹配</div>
+                <div class="sr-desc">留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过、全不符才判异类交给 AI。可用占位符 {作者} {描述}，其余字符（含固定前缀、分隔符）原样匹配</div>
               </div>
               <div class="sr-control grow" style="flex-direction:column; align-items:stretch">
                 <div class="field ns-field">
-                  <input id="vm-name-spec" class="input" x-model="template" @input="onInput()" placeholder="如 优优-{描述}，留空用内置规则" autocomplete="off" spellcheck="false">
-                  <span class="hint">可用占位符 {作者} {描述}，其余字符原样匹配；例：优优-{描述}</span>
+                  <textarea id="vm-name-spec" class="input" rows="3" x-model="template" @input="onInput()" placeholder="一行一个模板，如：&#10;{作者}-{描述}&#10;优优-{描述}，留空用内置规则" autocomplete="off" spellcheck="false"></textarea>
+                  <span class="hint">一行一个模板，符合任意一个就跳过。可用占位符 {作者} {描述}，其余字符原样匹配；例：优优-{描述}</span>
                   <div class="rn-error ns-error" x-show="error" x-cloak>
                     <svg class="icon"><use href="#ic-alert"/></svg>
                     <span x-text="error"></span>

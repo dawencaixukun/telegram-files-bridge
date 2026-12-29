@@ -206,30 +206,44 @@ def _spec_literal_pat(chunk: str) -> str:
     return pat
 
 
+def spec_templates(spec: Any) -> List[str]:
+    """把配置里的命名规格拆成模板列表：一行一个模板（老单模板配置自动兼容为一行）。"""
+    return [ln.strip() for ln in str(spec or "").splitlines() if ln.strip()]
+
+
 def spec_error(spec: Any) -> str:
-    """校验命名规格模板；合法（含留空）返回 ""，否则返回中文错误文案。
-    spec.strip()=="" → 合法（内置规则）；非法占位符报错；非空但无占位符报错；
-    不成对的单个 { / } 当字面量，不报错。"""
-    s = str(spec or "")
-    if not s.strip():
+    """校验命名规格模板（可多行，一行一个）；合法（含留空）返回 ""，否则返回中文错误文案。
+    每行都查：非法占位符报错；非空但无占位符报错。多行时错误带行号（按实际行序），
+    单模板时文案与旧版完全一致。不成对的单个 { / } 当字面量，不报错。"""
+    lines = str(spec or "").splitlines()
+    todo = [(i + 1, ln.strip()) for i, ln in enumerate(lines) if ln.strip()]
+    if not todo:
         return ""
-    for name in _SPEC_PLACEHOLDER_RE.findall(s):
-        if name not in _SPEC_TOKENS:
-            return f"不认识的占位符 {{{name}}}，只支持 {{作者}} {{描述}}"
-    if not any(tok in s for tok in _SPEC_TOKENS):
-        return "模板至少要包含一个占位符 {作者} 或 {描述}"
+    multi = len(todo) > 1
+    for lineno, s in todo:
+        prefix = f"第{lineno}行：" if multi else ""
+        for name in _SPEC_PLACEHOLDER_RE.findall(s):
+            if name not in _SPEC_TOKENS:
+                return f"{prefix}不认识的占位符 {{{name}}}，只支持 {{作者}} {{描述}}"
+        if not any(tok in s for tok in _SPEC_TOKENS):
+            return f"{prefix}模板至少要包含一个占位符 {{作者}} 或 {{描述}}"
     return ""
 
 
 def spec_matches(name: str, spec: str) -> bool:
-    """文件名是否符合命名规格：去扩展名 + strip 后整串锚定匹配。
-    字面量 re.escape（分隔符 -/—/– 两侧空格放宽为 \s*），{作者} 可含空格但不含
-    -/—/– 且至少一个非空白字符，{描述} .+，大小写敏感。
-    成对的 {作者}/{描述} 才是占位符，不成对的 { / } 当字面量。
-    空模板 / 非法模板视为未启用规格，一律返回 False。"""
+    """文件名是否符合任一命名规格模板（多模板一行一个，符合任意一个即算合规）：
+    去扩展名 + strip 后整串锚定匹配。字面量 re.escape（分隔符 -/—/– 两侧空格放宽
+    为 \s*），{作者} 可含空格但不含 -/—/– 且至少一个非空白字符，{描述} .+，
+    大小写敏感。成对的 {作者}/{描述} 才是占位符，不成对的 { / } 当字面量。
+    空模板 / 任一行非法 → 视为未启用规格，一律返回 False。"""
     s = str(spec or "")
     if not s.strip() or spec_error(s):
         return False
+    return any(_spec_matches_one(name, tpl) for tpl in spec_templates(s))
+
+
+def _spec_matches_one(name: str, s: str) -> bool:
+    """单个命名规格模板的整串锚定匹配（见 spec_matches 的口径说明）。"""
     stem, _ext = posixpath.splitext(str(name or ""))
     target = stem.strip()
     parts: List[str] = []
@@ -363,12 +377,17 @@ def dedupe_name(name: str, taken: set) -> str:
 
 def spec_instruction(spec: Any) -> str:
     """命名规格模板 → 给模型的硬指令；空/非法模板返回 ""（不加任何指令）。"""
-    s = str(spec or "").strip()
-    if not s or spec_error(s):
+    tpls = spec_templates(spec)
+    if not tpls or spec_error(spec):
         return ""
+    if len(tpls) == 1:
+        head = f"新文件名必须严格符合命名规格模板：`{tpls[0]}`。"
+    else:
+        head = ("新文件名必须严格符合以下命名规格模板中的任意一个："
+                + "；".join(f"`{x}`" for x in tpls) + "。")
     return (
-        f"新文件名必须严格符合命名规格模板：`{s}`。"
-        "把 {作者} 换成识别出的作者名（认不出就按原提示词写法，绝不编造人名），"
+        head
+        + "把 {作者} 换成识别出的作者名（认不出就按原提示词写法，绝不编造人名），"
         "把 {描述} 换成服装+场景简述；"
         "模板里其它文字和分隔符（例如固定前缀「优优-」和「-」）必须原样保留；"
         "严格按模板结构输出，只输出一个文件名，带原扩展名，不要解释。"
