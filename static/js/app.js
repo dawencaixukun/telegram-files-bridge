@@ -1889,7 +1889,9 @@ window.__csrfToken = csrfToken;
         }
         if (grid) grid.querySelectorAll('.cd-cand').forEach(function (el) { el.classList.remove('is-picked'); });
         if (btn) btn.classList.add('is-picked');
-        var bust = d.frame_url + '?v=' + Date.now();
+        // frame_url 已带 ?path= 查询串，缓存戳必须用 & 接：用 ? 接会把 ?v= 吃进 path 参数，
+        // /library/cloud/frame-thumb 收到带 ?v= 的路径查不到台账 → 404 → 主预览回落「暂无封面图」
+        var bust = d.frame_url + (d.frame_url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now();
         cdSetPreview(bust, cloudDetail ? cloudDetail.filename : '');
         cdRefreshCardImage(d.frame_url);
         if (cloudDetail && cloudDetail.detail) {

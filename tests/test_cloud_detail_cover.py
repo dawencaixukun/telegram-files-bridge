@@ -176,6 +176,15 @@ class DetailUiWiringTest(unittest.TestCase):
                        "/library/cloud/cover/select", "scrollY"):
             self.assertIn(marker, js)
 
+    def test_pick_cover_preview_cache_bust_keeps_query_intact(self):
+        # 回归（gtask_b94ad518b4）：select 返回的 frame_url 已带 ?path=，
+        # 主预览拼缓存戳若用裸 '?v=' 会把 ?v= 吃进 path 参数 → frame-thumb 404
+        # → 选完封面主预览仍显示「暂无封面图」。必须按是否已有 ? 选择 &/?。
+        js = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
+        self.assertNotIn("d.frame_url + '?v='", js)
+        self.assertIn("d.frame_url.indexOf('?')", js)
+        self.assertIn("cdSetPreview(bust", js)
+
     def test_detail_routes_registered(self):
         src = (ROOT / "routers/library.py").read_text(encoding="utf-8")
         for route in ('"/library/cloud/detail"',
