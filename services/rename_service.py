@@ -54,7 +54,8 @@ _RECORDING_RE = re.compile(
 _DUP_SUFFIX_RE = re.compile(
     r"^(.*?)(?:\s*[\(（]\d+[\)）]|[\s_-]*(?:副本|copy)(?:\s*\d+)?|[\s_-]+\d{1,3})$",
     re.I)
-# 括号编号后缀（「 (1)」「（1）」）：下载重名副本标记；规格名带这种后缀也单独归「重复下载后缀」
+# 括号编号后缀（「 (1)」「（1）」）：下载重名副本标记，只是尾巴——判本体前先剥掉，
+# 本体干净就跳过、仍乱记本体原因（不再单独归 dup_suffix）
 _BRACKET_DUP_RE = re.compile(r"[\s_]*[\(（]\d+[\)）]$")
 # 录屏分段名（云端真实样本）：
 #   824是小桃呢-00.00.00.000-00.08.18.382-seg1.mp4
@@ -253,6 +254,14 @@ def _classify_builtin(name: str, spec: str = "") -> Optional[str]:
     s = stem.strip()
     if not s:
         return "empty"
+    # 先剥尾再判本体（designer 裁决 2026-12-29）：下载副本括号后缀「 (1)」「（6）」只是尾巴，
+    # 剥掉后对本体判乱码规则——本体干净直接跳过（好名+(1) 不进 AI 队列），本体仍乱则
+    # 返回本体细分原因（录屏分段/来源，(1) 不单独成因）。剥空了就不剥。
+    for _ in range(3):
+        m = _BRACKET_DUP_RE.search(s)
+        if not m or not s[:m.start()].strip():
+            break
+        s = s[:m.start()].rstrip()
     low = s.lower()
     if any(h in low for h in _SOURCE_HINTS) and not re.search(
             r"[\u4e00-\u9fff]{4,}", _SOURCE_FILLER_RE.sub("", s)):
@@ -292,8 +301,9 @@ def _classify_builtin(name: str, spec: str = "") -> Optional[str]:
         return "underscore"
     dup = _DUP_SUFFIX_RE.match(s)
     if dup and dup.group(1).strip():
-        if _BRACKET_DUP_RE.search(s):
-            return "dup_suffix"  # (1)/（1） 这类括号编号一律是下载副本后缀（规格名带后缀也归此类）
+        # 括号编号尾已在函数开头剥掉，这里只剩 - 副本 / copy / _2 / -3 类尾缀：
+        # 本体干净 → 跳过；本体仍乱 → dup_suffix（本体毛病由本体规则已在上方判过，
+        # 走到这里说明本体在带尾缀形态下未命中、剥尾后却命中了乱名规则）
         if classify_name(dup.group(1).strip() + (ext or ".mp4"), spec) is not None:
             return "dup_suffix"  # 乱名 + 重复下载后缀，如 xxx_2 / xxx - 副本
     return None
@@ -303,7 +313,8 @@ def classify_name(name: str, spec: str = "") -> Optional[str]:
     """乱码/无意义命名分类；正常命名返回 None。已备注人名+序号跳过。
 
     先判内置明确乱名（designer 裁决，gtask_2359364570）：命中内置规则 →
-    返回细分原因（recording/dup_suffix/numeric/tg_file_id/source/underscore…），
+    返回细分原因（recording/numeric/tg_file_id/source/underscore…），
+    括号副本尾「 (1)」先剥掉判本体：本体干净跳过、本体乱记本体原因；
     不因为符合自定义规格模板就放行；内置未命中再看规格——spec 非空且合法时，
     符合规格 → None（跳过），不符合 → "spec"（不符合规格，交给 AI 按规格拟名）。
     spec 留空或非法 → 与原来内置规则完全一致。
@@ -652,6 +663,13 @@ def _merge_scan(source: str, found: List[Dict[str, Any]],
 # 未识别（classify_name 返回 None）的视频：扫描时顺手记下来，供结果页
 # 「全部」视图显示跳过原因。只改展示侧数据，不动 classify_name 判定规则。
 SKIPPED_REASON = "未命中乱码规则（名称已按规格备注）"
+SKIPPED_REASON_TAIL = "名称符合规格，已跳过（忽略尾部 (1) 副本后缀）"
+
+
+def skipped_reason_for(name: str) -> str:
+    """跳过条目的原因文案：仅带括号副本尾被剥掉而跳过的好名注明「忽略尾部 (1)」。"""
+    stem = posixpath.splitext(str(name or ""))[0].strip()
+    return SKIPPED_REASON_TAIL if _BRACKET_DUP_RE.search(stem) else SKIPPED_REASON
 _SKIPPED_MAX = 500
 _skipped_cache: Dict[str, Any] = {}
 _skipped_loaded = False
@@ -722,7 +740,7 @@ async def scan_cloud(root: str = "") -> Dict[str, Any]:
                 skipped += 1
                 if len(skip_rows) < _SKIPPED_MAX:
                     skip_rows.append({"path": path, "name": name,
-                                      "reason": SKIPPED_REASON})
+                                      "reason": skipped_reason_for(name)})
             continue
         found.append({"path": path, "name": name, "size": size,
                       "category": cat})
@@ -758,7 +776,7 @@ def scan_local(root: str = "") -> Dict[str, Any]:
                     if len(skip_rows) < _SKIPPED_MAX:
                         skip_rows.append({"path": os.path.join(dirpath, name),
                                           "name": name,
-                                          "reason": SKIPPED_REASON})
+                                          "reason": skipped_reason_for(name)})
                 continue
             full = os.path.join(dirpath, name)
             try:

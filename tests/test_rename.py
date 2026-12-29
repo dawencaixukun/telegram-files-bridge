@@ -375,14 +375,20 @@ class ClassifyGapsTest(unittest.TestCase):
         self.assertEqual(rs.classify_name("AgADHQYAAl8nyEc"), "tg_file_id")
 
     def test_dup_suffix(self):
-        # 乱名 + 后缀：_2 / (1) / - 副本
-        self.assertEqual(rs.classify_name("rrzaihanm (1).mp4"), "dup_suffix")
+        # designer 裁决（2026-12-29）：先剥括号副本尾「 (1)」（剥尾判本体）——
+        # 本体干净 → 跳过（好名+(1) 不算异类）；本体仍乱 → 记本体原因，不单独归 dup_suffix
+        self.assertIsNone(rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4"))
+        self.assertIsNone(rs.classify_name("台北娜娜-红色高跟鞋（1）.mp4"))
+        self.assertIsNone(rs.classify_name("粉嫩酮体让人欲罢不能-粉白围裙洛丽塔裙双马尾白丝高跟分屏 (1).mp4"))
+        self.assertIsNone(rs.classify_name("素人-小妹妹自慰私拍 表面清纯私下反差 (1).mp4"))
+        # 本体仍乱时记本体毛病：rrzaihanm 是随机串、录屏分段还是 recording（不放行）
+        self.assertEqual(rs.classify_name("rrzaihanm (1).mp4"), "random")
+        self.assertEqual(rs.classify_name("跳跳羊-00.16.56.688-00.33.56.833-seg2 (1).mp4"), "recording")
+        # 非括号尾缀（_2）口径不变：本体乱才归 dup_suffix
         self.assertEqual(rs.classify_name("rrzaihanm_2.mp4"), "dup_suffix")
-        # 规格名 + 括号编号后缀（下载重名副本）：(1) / （1） 都单独归 dup_suffix
-        self.assertEqual(rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4"), "dup_suffix")
-        self.assertEqual(rs.classify_name("台北娜娜-红色高跟鞋（1）.mp4"), "dup_suffix")
-        self.assertEqual(rs.classify_name("粉嫩酮体让人欲罢不能-粉白围裙洛丽塔裙双马尾白丝高跟分屏 (1).mp4"),
-                         "dup_suffix")
+        # 跳过原因：带 (1) 的好名在「全部」视图里注明忽略尾部
+        self.assertIn("忽略尾部 (1)", rs.skipped_reason_for("素人-x (1).mp4"))
+        self.assertNotIn("忽略尾部", rs.skipped_reason_for("素人-x.mp4"))
         # 「 1」「 2」是集数不是副本后缀，不误判
         self.assertIsNone(rs.classify_name("cuteli-教师紫薇 1.mp4"))
         self.assertIsNone(rs.classify_name("海提-匈奴服装 2.mp4"))
@@ -410,7 +416,8 @@ class ClassifyGapsTest(unittest.TestCase):
 
 YELLO_SAMPLE = pathlib.Path(__file__).resolve().parent / "fixtures" / "yello_cloud_names_sample.txt"
 # 云端 /onedrive/yello 真实文件名样本（97 条，2026-12-29 取自 vps1 OpenList 树索引）：
-# 13 条四类漏网乱名必须命中；其余是已按「作者-服装场景」规格命名的名字，必须继续跳过。
+# 9 条乱名必须命中（recording 6 / numeric / source / tg_file_id）；好名+(1) 的 4 条副本
+# 按 designer 2026-12-29 裁决剥尾判本体后跳过；其余是已按「作者-服装场景」命名的名字。
 YELLO_EXPECT_HITS = {
     "50.mp4": "numeric",
     "TG搜 看更多影片_XJ03_899_5_#推特_#Fafeght_#海提_#蘇淺淺_#苏浅浅_#福利姬#自慰.mp4": "source",
@@ -421,10 +428,6 @@ YELLO_EXPECT_HITS = {
     "犬九-00.16.52.221-00.33.47.838-seg2.mp4": "recording",
     "跳跳羊-00.00.00.000-00.16.56.688-seg1.MOV": "recording",
     "跳跳羊-00.16.56.688-00.33.56.833-seg2.MOV": "recording",
-    "小喵-清纯少女露脸自慰自拍 想要爸爸的大肉棒 (1).mp4": "dup_suffix",
-    "粉嫩酮体让人欲罢不能-粉白围裙洛丽塔裙双马尾白丝高跟分屏 (1).mp4": "dup_suffix",
-    "素人-小妹妹自慰私拍 表面清纯私下反差 (1).mp4": "dup_suffix",
-    "FC2-PPV-2546210 wadai_kusa Cosplay电报TG (6).mp4": "dup_suffix",
 }
 
 
@@ -1083,16 +1086,16 @@ class NameSpecTest(unittest.TestCase):
         self.assertIsNone(rs.classify_name("优优-白丝.mp4", spec))
         self.assertEqual(rs.classify_name("优优1.mp4", spec), "spec")
         self.assertEqual(rs.classify_name("50.mp4", spec), "numeric")  # 内置细分原因保留
-        self.assertEqual(rs.classify_name("rrzaihanm (1).mp4", spec), "dup_suffix")
+        self.assertEqual(rs.classify_name("rrzaihanm (1).mp4", spec), "random")  # 剥尾后判本体
         self.assertEqual(rs.classify_name("IMG_1249.MP4", spec), "serial")
         self.assertEqual(rs.classify_name("合ie-白丝.mp4", spec), "spec")
         # 内置明确乱名优先（designer 裁决）：即使符合 {作者}-{描述} 模板也不放行
         self.assertEqual(
             rs.classify_name("跳跳羊-00.11.19.570-00.22.41.451-seg2.mp4",
                              "{作者}-{描述}"), "recording")
-        self.assertEqual(
-            rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4",
-                             "{作者}-{描述}"), "dup_suffix")
+        # 好名+括号尾：剥尾后本体合规格 → 跳过，不再因 (1) 判异类
+        self.assertIsNone(
+            rs.classify_name("台北娜娜-红色高跟鞋 (1).mp4", "{作者}-{描述}"))
         # 空格作者/分隔符两侧空格不误判：内置未命中 + 符合规格 → 跳过
         self.assertIsNone(rs.classify_name("Ms Ahri-红色高跟鞋.mp4", "{作者}-{描述}"))
         self.assertIsNone(rs.classify_name("七崽 - Cos 白丝.mp4", "{作者}-{描述}"))
