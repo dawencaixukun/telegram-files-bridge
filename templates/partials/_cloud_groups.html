@@ -17,7 +17,7 @@
         </svg>
         <input class="input" id="cloudSearch" type="text"
                x-model="q" placeholder="搜索云端文件…" aria-label="搜索文件名">
-        <button type="button" x-show="q" @click="q=''" class="icon-btn xs cloud-search-clear" aria-label="清空搜索" x-cloak>
+        <button type="button" x-show="q" @click="clearSearch()" class="icon-btn xs cloud-search-clear" aria-label="清空搜索" x-cloak>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;"><use href="#ic-x"/></svg>
         </button>
       </div>

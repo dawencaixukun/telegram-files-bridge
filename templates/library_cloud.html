@@ -447,15 +447,29 @@ window.cloudLibrary = function cloudLibrary() {
                  || this.statusFilter || (this.fmt && this.fmt !== 'all'));
     },
 
-    /* 搜索/筛选变化：防抖 250ms 后把还没加载的分页全部拉完——搜索只过滤已加载卡片的
-       老行为下，未加载页里的匹配项要点「加载更多」才出现（owner 实测）。拉完后
-       matches()/visibleCount() 的口径与全量一致。 */
+    /* 点 × 清空：立即重置，不等防抖（其余筛选仍生效时直接按剩余条件拉全量） */
+    clearSearch: function () {
+      if (this._searchTimer) { clearTimeout(this._searchTimer); this._searchTimer = null; }
+      this.q = '';
+      this.scrollListTop();
+      if (this.filterActive()) this.ensureAllLoaded();
+    },
+
+    scrollListTop: function () {
+      var area = this.$el ? this.$el.querySelector('#cloudCardsArea') : null;
+      if (area && area.scrollIntoView) area.scrollIntoView({ block: 'start' });
+    },
+
+    /* 搜索/筛选变化：防抖 300ms 后把还没加载的分页全部拉完并回到列表顶部——
+       搜索只过滤已加载卡片的老行为下，未加载页里的匹配项要点「加载更多」才出现
+       （owner 实测）。拉完后 matches()/visibleCount() 的口径与全量一致。 */
     onFilterChange: function () {
       var self = this;
       if (this._searchTimer) clearTimeout(this._searchTimer);
       this._searchTimer = setTimeout(function () {
+        self.scrollListTop();
         if (self.filterActive()) self.ensureAllLoaded();
-      }, 250);
+      }, 300);
     },
 
     ensureAllLoaded: async function () {
@@ -798,6 +812,9 @@ window.cloudLibrary = function cloudLibrary() {
         {# pm-006：「校验中」胶囊出现时前端会自动局部刷新这个容器 #}
   <div id="cloudCardsArea">
 {% include "partials/_cloud_groups.html" %}
+  </div>
+  <div x-show="_loadingAll" x-cloak class="hint" style="padding:14px 4px;text-align:center;">
+    <span class="spinner" style="vertical-align:-3px;margin-right:6px;"></span>正在自动加载全部分页，结果马上就全…
   </div>
 
   <!-- 无匹配筛选时的空态 -->

@@ -213,8 +213,11 @@ class SeamlessLoadingWiringTest(unittest.TestCase):
     def test_search_watch_and_load_all_wiring(self):
         for marker in ("onFilterChange", "ensureAllLoaded", "armSentinel",
                        "IntersectionObserver", "_loadingAll", "htmx.ajax",
-                       "$watch", 'x-init="init()"'):
+                       "$watch", 'x-init="init()"', "clearSearch", "scrollListTop",
+                       "正在自动加载全部分页"):
             self.assertIn(marker, self.page)
+        # 防抖按 designer 口径 300ms（不是 250ms）
+        self.assertIn("}, 300);", self.page)
 
     def test_sentinel_rearmed_after_swap(self):
         self.assertIn("armSentinel()", self.page)
@@ -225,6 +228,11 @@ class SeamlessLoadingWiringTest(unittest.TestCase):
         self.assertIn("schedule(10000)", self.tasks_table)
         # 网页下载面板空闲同样慢轮询（4s 快 / 10s 慢二段式）
         self.assertIn("self.active > 0 ? 4000 : 10000", self.js)
+
+    def test_search_clear_button_resets_immediately(self):
+        groups = (ROOT / "templates/partials/_cloud_groups.html").read_text(encoding="utf-8")
+        self.assertIn('@click="clearSearch()"', groups)
+        self.assertNotIn("@click=\"q=''\"", groups)
 
     def test_partial_passes_cloud_files_for_count(self):
         # 「共 0 个归档文件」假数字根因：局部刷新片段没传 cloud_files，兜底文案 |length=0
