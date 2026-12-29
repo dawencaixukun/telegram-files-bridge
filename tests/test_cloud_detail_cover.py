@@ -254,17 +254,25 @@ class ExternalPlayerStreamTest(unittest.TestCase):
     def setUpClass(cls):
         cls.js = (ROOT / "static/js/app.js").read_text(encoding="utf-8")
 
-    def test_external_player_stops_page_stream(self):
-        # __openExternalPlayer 唤起协议后必须关弹窗停内嵌流（__closeCloudVideo 做 pause+清 src）
-        seg_start = self.js.index("window.__openExternalPlayer = function")
-        seg = self.js[seg_start:self.js.index("};", seg_start)]
-        self.assertIn("potplayer://", seg)
-        self.assertIn("vlc://", seg)
-        self.assertIn("window.__closeCloudVideo();", seg)
-        # 网页正常播放路径不受影响：__playCloudVideo 仍设代理流并 play
+    def test_external_player_toasts_and_stops_page_stream(self):
+        # 成功 toast 带播放器名；失败文案固定且不关弹窗（保留复制链接手动打开的路）
+        self.assertIn("'已调起 ' + label + ' 播放'", self.js)
+        self.assertIn("调起失败，可复制链接手动打开", self.js)
+        launch = self.js[self.js.index("function __externalPlayerLabel"):
+                         self.js.index("/* ---------------- Telegram FloodWait")]
+        self.assertIn("potplayer://", launch)
+        self.assertIn("vlc://", launch)
+        self.assertIn("window.__closeCloudVideo();", launch)
+        # 地址未回时只记意图不内嵌播，fetch 回来直接调起外部（不给 <video> 设 src）
+        self.assertIn("cloudVideoExternalIntent = app;", self.js)
+        self.assertIn("if (cloudVideoExternalIntent) {", self.js)
+        self.assertIn("window.__launchExternalPlayer(intentApp);", self.js)
+
+    def test_web_play_path_unchanged(self):
         play_start = self.js.index("window.__playCloudVideo = function")
         play_seg = self.js[play_start:self.js.index("window.__closeCloudVideo = function", play_start)]
         self.assertIn("video.src = proxyUrl;", play_seg)
         self.assertIn(".play()", play_seg)
         # 复制链接不走停播逻辑
-        self.assertNotIn("__closeCloudVideo", self.js[self.js.index("window.__copyStreamUrl"):self.js.index("window.__openExternalPlayer")])
+        copy_seg = self.js[self.js.index("window.__copyStreamUrl"):self.js.index("function __externalPlayerLabel")]
+        self.assertNotIn("__closeCloudVideo", copy_seg)

@@ -3357,6 +3357,7 @@ window.openlistCard = function openlistCard() {
 
   /* ---------------- 云端在线播放与播放器联动 ---------------- */
   var curStreamUrl = '';
+  var cloudVideoExternalIntent = '';  // 地址未回时点外部播放器记下的意图：fetch 回来直接调起外部、不内嵌播
   window.__playCloudVideo = function (cloudPath, filename) {
     var modal = document.getElementById('cloudVideoModal');
     var titleEl = document.getElementById('cloudVideoTitle');
@@ -3372,6 +3373,7 @@ window.openlistCard = function openlistCard() {
     modal.style.display = 'grid';
     document.body.style.overflow = 'hidden';
     curStreamUrl = '';
+    cloudVideoExternalIntent = '';
     if (video) video.dataset.usingFallback = '';
     /* 代理流失败回退直链（每次打开弹窗只回退一次，直链也失败时不循环） */
     if (video && !video.dataset.fallbackHooked) {
@@ -3394,6 +3396,13 @@ window.openlistCard = function openlistCard() {
         if (loadingEl) loadingEl.style.display = 'none';
         if (d && d.ok && d.url) {
           curStreamUrl = d.url;
+          if (cloudVideoExternalIntent) {
+            /* 地址回来时外部意图已挂起：直接调起外部播放器，不给 <video> 设 src、不内嵌播 */
+            var intentApp = cloudVideoExternalIntent;
+            cloudVideoExternalIntent = '';
+            window.__launchExternalPlayer(intentApp);
+            return;
+          }
           if (video) {
             /* 在线播放走 bridge 代理流（/openlist/stream）：流量经过 bridge 才能计入
                累计下载/上传 KPI（网盘→bridge=下载，bridge→浏览器=上传，对等记账）。
@@ -3407,6 +3416,10 @@ window.openlistCard = function openlistCard() {
     video.play().catch(function () { /* 合理忽略: 自动播放被浏览器策略拦截，用户点播放即可 */ });
           }
         } else {
+          if (cloudVideoExternalIntent) {
+            cloudVideoExternalIntent = '';
+            if (window.__toast) window.__toast('调起失败，可复制链接手动打开', 'error');
+          }
           if (errEl) {
             errEl.textContent = (d && d.message) || '获取视频流地址失败';
             errEl.style.display = 'block';
@@ -3415,6 +3428,10 @@ window.openlistCard = function openlistCard() {
       })
       .catch(function () {
         if (loadingEl) loadingEl.style.display = 'none';
+        if (cloudVideoExternalIntent) {
+          cloudVideoExternalIntent = '';
+          if (window.__toast) window.__toast('调起失败，可复制链接手动打开', 'error');
+        }
         if (errEl) {
           errEl.textContent = '网络错误，无法加载视频流';
           errEl.style.display = 'block';
@@ -3429,6 +3446,7 @@ window.openlistCard = function openlistCard() {
     if (modal) { modal.classList.remove('show'); modal.style.display = 'none'; }
     document.body.style.overflow = '';
     curStreamUrl = '';
+    cloudVideoExternalIntent = '';
   };
 
   window.__copyStreamUrl = function () {
@@ -3442,21 +3460,44 @@ window.openlistCard = function openlistCard() {
     }
   };
 
-  window.__openExternalPlayer = function (app) {
-    if (!curStreamUrl) return;
-    var url = '';
-    if (app === 'potplayer') {
-      url = 'potplayer://' + curStreamUrl;
-    } else if (app === 'vlc') {
-      url = 'vlc://' + curStreamUrl;
-    } else if (app === 'iina') {
-      url = 'iina://weblink?url=' + encodeURIComponent(curStreamUrl);
+  function __externalPlayerLabel(app) {
+    return app === 'potplayer' ? 'PotPlayer' : (app === 'vlc' ? 'VLC' : (app === 'iina' ? 'IINA' : ''));
+  }
+  function __externalPlayerUrl(app) {
+    if (!curStreamUrl) return '';
+    if (app === 'potplayer') return 'potplayer://' + curStreamUrl;
+    if (app === 'vlc') return 'vlc://' + curStreamUrl;
+    if (app === 'iina') return 'iina://weblink?url=' + encodeURIComponent(curStreamUrl);
+    return '';
+  }
+  /* 真正调起：先唤起外部协议，再停网页内嵌流关弹窗（地址先存局部变量，close 会清 curStreamUrl）。
+     唤起抛错/无地址 → 失败 toast 且不关弹窗，保留复制链接手动打开的路。 */
+  window.__launchExternalPlayer = function (app) {
+    var label = __externalPlayerLabel(app);
+    var url = __externalPlayerUrl(app);
+    if (!label || !url) {
+      if (window.__toast) window.__toast('调起失败，可复制链接手动打开', 'error');
+      return false;
     }
-    if (!url) return;
-    window.location.href = url;
-    /* 点外部播放器 = 用户改用外部播，立刻停掉网页内嵌流：否则代理流和直链流两边同时拉、
-       双倍流量还互相抢带宽（owner 实测）。停播并关弹窗；复制链接不走这里、不影响网页播。 */
+    try {
+      window.location.href = url;
+    } catch (e) {
+      if (window.__toast) window.__toast('调起失败，可复制链接手动打开', 'error');
+      return false;
+    }
+    /* 已唤起：停掉网页内嵌流并关弹窗，只剩外部播放器一份流量（owner 实测双拉问题） */
     window.__closeCloudVideo();
+    if (window.__toast) window.__toast('已调起 ' + label + ' 播放', 'success');
+    return true;
+  };
+  window.__openExternalPlayer = function (app) {
+    if (!__externalPlayerLabel(app)) return;
+    if (!curStreamUrl) {
+      /* 直链还没拿回来：只记意图、不预取不内嵌播；fetch 回来后由回调直接调起外部 */
+      cloudVideoExternalIntent = app;
+      return;
+    }
+    window.__launchExternalPlayer(app);
   };
 
   /* ---------------- Telegram FloodWait 智能冷却与倒计时管理器 ---------------- */
