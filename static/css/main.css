@@ -982,6 +982,10 @@ td .mono { font-family: var(--font-mono); font-size: 12px; }
   background-color: #ffffff;
   color: #0f172a;
 }
+/* 选盘下拉统一组件（提交页 / 本地页共用）：原生 select + .select 样式，
+   不覆盖 .select 的 padding-right（那是自绘箭头的留位）。 */
+.disk-pick { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; font-size:13px; }
+.disk-pick-select { flex:0 1 320px; width:auto; min-width:210px; max-width:100%; height:38px; padding:8px 36px 8px 12px; }
 
 /* 原生下拉/滚动条的 UA 配色跟随主题：
    <meta name="color-scheme" content="dark light"> 是声明「两个都支持」，
@@ -3794,10 +3798,6 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .type-chip, .cap-btn { min-height: 32px; }
   .spotlight-tab { min-height: 32px; }
   .icon-btn.xs { min-width: 32px; min-height: 32px; }
-}
-/* 折叠侧栏（768–1199）：底部连接状态文字挤成竖排，整块隐藏只留状态点 */
-@media (min-width: 768px) and (max-width: 1199px) {
-  .sidebar .session-admin { display: none !important; }
 }
 /* 订阅规则表：1024 下操作列被裁出屏需横滚，收窄列宽一屏放下 */
 @media (min-width: 641px) and (max-width: 1279px) {

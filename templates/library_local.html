@@ -363,15 +363,15 @@
     {% endfor %}
   </div>
   </details>
-  <div class="dc-choice">
+  <div class="disk-pick">
     <label for="diskChoiceSelect">新文件下载目标：</label>
-    <select id="diskChoiceSelect">
-      <option value="" {% if not last_disk_choice() %}selected{% endif %}>自动（剩余最多）</option>
+    <select class="select disk-pick-select" id="diskChoiceSelect">
+      <option value="" {% if not last_disk_choice() %}selected{% endif %}>自动（剩余最多的盘）</option>
       {% for d in _ms.disks if d.exists and d.state != 'missing' %}
-      <option value="{{ d.path }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }}（{{ d.path }}）</option>
+      <option value="{{ d.path }}" data-path="{{ d.path }}" data-name="{{ d.name }}" data-free-gb="{{ (d.free / 1073741824)|round(0)|int }}" data-total="{{ d.total }}" data-used-pct="{{ (d.usedPct * 100)|round(1) }}" data-state="{{ d.state }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }} · 剩 {{ (d.free / 1073741824)|round(1) }} GB{{ ' · 已满' if d.state == 'full' else '' }}{{ ' · 预警' if d.state == 'warn' else '' }}</option>
       {% endfor %}
     </select>
-    <span class="hint" id="diskChoiceHint"></span>
+    <span class="hint" id="diskChoiceHint" aria-live="polite"></span>
   </div>
 </div>
 <style>
@@ -391,7 +391,6 @@
 .dc-total-bar i { display:block; height:100%; border-radius:99px; }
 .dc-total-bar i.ok { background:#22c55e; } .dc-total-bar i.warn { background:#f59e0b; } .dc-total-bar i.full { background:#ef4444; }
 .dc-foot { font-size:12px; color:var(--text-2,#9aa4b2); margin-top:6px; }
-.dc-choice { margin-top:12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
 </style>
 <script>
 (function(){
@@ -401,7 +400,9 @@
     fetch('/api/storage/disk-choice', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({path: sel.value}) }).then(function(r){return r.json();}).then(function(d){
         var h = document.getElementById('diskChoiceHint');
-        if (h) h.textContent = d && d.ok ? (sel.value ? '已记住：新文件落到该盘' : '已切回自动（剩余最多）') : ((d&&d.message)||'保存失败');
+        var o = sel.options[sel.selectedIndex];
+        var nm = (o && o.getAttribute('data-name')) || '';
+        if (h) h.textContent = d && d.ok ? (sel.value ? ('已记住：新文件优先落到「' + nm + '」（满了会自动换盘）') : '已切回自动：新文件落到剩余最多的盘') : ((d&&d.message)||'保存失败');
     }).catch(function(){});
   });
 })();

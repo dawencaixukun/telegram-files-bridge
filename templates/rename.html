@@ -34,6 +34,15 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 .rn-seg input:checked + span { background: var(--brand); color: var(--brand-ink); font-weight: 700; box-shadow: 0 2px 10px rgba(56, 189, 248, 0.3); }
 .rn-seg input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
 .rn-source-hint { font-size: 12px; color: var(--text-3); }
+/* 自定义命名规则区块（后端早已具备，本轮补重命名页入口）：出错用 .rn-err 红字行内报 */
+.rn-spec-block { margin-bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
+.rn-spec-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rn-spec-block .hint { display: block; }
+.rn-spec-err { max-width: none; margin-top: 0; }
+.rn-spec-err[hidden] { display: none; }
+.rn-spec-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rn-spec-chips button.chip { cursor: pointer; }
+.rn-spec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rn-dirs { gap: 4px 22px; }
 .rn-dirs .field { margin-bottom: 12px; }
 .rn-input-row { display: flex; gap: 8px; align-items: stretch; }
@@ -136,6 +145,7 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 {% endblock %}
 
 {% block content %}
+{% set _nas = deployment_mode() == 'nas' %}
 <!-- 页面级主操作：重新扫描当前来源目录 / 启动拟名队列（并发 1） -->
 <div class="page-actions">
   <button class="btn ghost" type="button" onclick="rnScan()">
@@ -176,7 +186,33 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
       <a class="chip rn-vision-link" href="/settings#vision-model" title="前往系统设置配置视觉模型 base_url / model / api_key"><svg><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
     </div>
 
-    <!-- 扫描来源：真实单选框，切换后保存目录时一并提交 -->
+    <!-- 命名规则：自定义规格模板（固定规则管「哪些算异类」，自定义规则管「改成什么样」） -->
+    <div class="rn-spec-block">
+      <div class="rn-spec-head">
+        <span class="rn-field-label">命名规则</span>
+        <span class="chip" id="rn-spec-pill">内置规则 · 未自定义</span>
+      </div>
+      <textarea class="input" id="rn-spec" rows="3" oninput="rnSpecOnInput()" placeholder="一行一个模板，如：&#10;{作者}-{描述}&#10;优优-{描述}，留空用内置规则" autocomplete="off" spellcheck="false" aria-label="命名规格模板"></textarea>
+      <span class="hint">一行一个模板，可写多个，符合任意一个就跳过；留空 = 使用内置乱码判定。可用占位符 {作者} {描述}，其余字符（含固定前缀、分隔符）原样匹配。</span>
+      <div class="rn-err rn-spec-err" id="rn-spec-err" role="alert" hidden></div>
+      <div class="rn-spec-chips">
+        <button class="chip" type="button" onclick="rnSpecPreset('{作者}-{描述}')">{作者}-{描述}</button>
+        <button class="chip" type="button" onclick="rnSpecPreset('{作者} {描述}')">{作者} {描述}</button>
+        <button class="chip" type="button" onclick="rnSpecPreset('{描述}')">{描述}</button>
+      </div>
+      <div class="rn-spec-actions">
+        <button class="btn sm primary" id="rn-spec-save" type="button" onclick="rnSpecSave()">保存命名规则</button>
+        <button class="btn sm ghost" type="button" onclick="rnSpecReset()">还原内置规则</button>
+      </div>
+    </div>
+
+    <!-- 扫描来源：真实单选框，切换后保存目录时一并提交；NAS 只留静态文案（⑤B 藏全部 cloud 入口） -->
+    {% if _nas %}
+    <div class="rn-source-row">
+      <span class="rn-field-label">扫描来源：本地下载目录</span>
+      <span class="rn-source-hint" id="rn-source-hint">扫描本地下载落地目录（含子目录，限定在下载目录范围内）</span>
+    </div>
+    {% else %}
     <div class="rn-source-row">
       <span class="rn-field-label" id="rn-source-label">扫描来源</span>
       <div class="seg rn-seg" role="radiogroup" aria-labelledby="rn-source-label">
@@ -185,9 +221,11 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
       </div>
       <span class="rn-source-hint" id="rn-source-hint">扫描 OpenList 云端归档目录（含子目录，不全盘）</span>
     </div>
+    {% endif %}
 
-    <!-- 扫描目录：云端 / 本地各记各的，互不覆盖 -->
-    <div class="grid g-2 rn-dirs">
+    <!-- 扫描目录：cloud / 本地各记各的，互不覆盖；NAS 只渲染本地一个字段占整行 -->
+    <div class="grid {% if not _nas %}g-2 {% endif %}rn-dirs">
+      {% if not _nas %}
       <div class="field rn-field">
         <div class="rn-label-row"><label for="rn-root">云端扫描目录</label><span class="chip">云端来源用</span></div>
         <div class="rn-input-row">
@@ -196,6 +234,7 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
         </div>
         <span class="hint">只扫选定目录（含子目录），不全盘；默认归档目录</span>
       </div>
+      {% endif %}
       <div class="field rn-field">
         <div class="rn-label-row"><label for="rn-local-root">本地扫描目录</label><span class="chip">本地来源用</span></div>
         <div class="rn-input-row">
@@ -284,6 +323,7 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 
 <script>
 /* ===== 批量重命名：全部走真实 /api/rename/* 接口 ===== */
+var RN_FORCE_LOCAL = {{ 'true' if _nas else 'false' }};  // NAS 形态：藏全部 cloud 入口，来源恒本地（⑤B）
 var rnDrafts = {};       // 用户手改但未确认的新名（按 input id 暂存，轮询重绘时保留）
 var rnSel = {};          // 行勾选态；未记录 = 默认（有拟名即勾选）
 var rnSkip = {};         // 用户手动「跳过」的已识别条目 id → true
@@ -319,14 +359,96 @@ function rnSetSummary(text, isErr) {
   el.classList.toggle('is-err', !!isErr);
 }
 
+/* ---- 自定义命名规则（⑤A）：防抖 250ms 预览，照抄设置页 nameSpecCard 的 seq 防乱序 ---- */
+var rnSpecSeq = 0, rnSpecTimer = null, rnSpecValid = true;
+function rnSpecPill(active) {
+  var p = document.getElementById('rn-spec-pill');
+  if (p) p.textContent = active ? '自定义规格已启用' : '内置规则 · 未自定义';
+}
+function rnSpecShowErr(text) {
+  var e = document.getElementById('rn-spec-err');
+  if (!e) return;
+  e.hidden = !text;
+  e.textContent = text || '';
+}
+async function rnSpecPreview() {
+  var ta = document.getElementById('rn-spec');
+  if (!ta) return;
+  var seq = ++rnSpecSeq;
+  var d;
+  try { d = await rnPost('/api/rename/spec/preview', { template: ta.value }); }
+  catch (e) {
+    if (seq !== rnSpecSeq) return;
+    rnSpecValid = false;
+    rnSpecShowErr('校验失败：网络错误 ' + (e && e.message || e));
+    var b0 = document.getElementById('rn-spec-save'); if (b0) b0.disabled = true;
+    return;
+  }
+  if (seq !== rnSpecSeq) return;  // 只认最后一次请求的结果
+  d = d || {};
+  rnSpecValid = !!d.valid;
+  rnSpecShowErr(d.valid ? '' : (d.error || '模板不合法'));
+  var b = document.getElementById('rn-spec-save');
+  if (b) b.disabled = !rnSpecValid;
+}
+function rnSpecOnInput() {
+  if (rnSpecTimer) clearTimeout(rnSpecTimer);
+  rnSpecTimer = setTimeout(rnSpecPreview, 250);
+}
+function rnSpecPreset(t) {  // 预置 chips 只填入并触发一次预览，不自动保存
+  var ta = document.getElementById('rn-spec');
+  if (ta) ta.value = t;
+  rnSpecPreview();
+}
+async function rnSpecSave() {
+  var ta = document.getElementById('rn-spec');
+  if (!ta || !rnSpecValid) return;
+  var d;
+  try { d = await rnPost('/api/rename/config', { name_spec: ta.value || '' }); }
+  catch (e) { rnSpecShowErr('保存失败：' + (e && e.message || e)); return; }
+  if (d && d.ok) {
+    rnSpecPill(!!String(ta.value || '').trim());
+    rnSpecShowErr('');
+    if (window.__toast) window.__toast('命名规格已更新，重新扫描后生效', 'success');
+    rnMsg('命名规格已更新，重新扫描后生效');
+  } else {
+    rnSpecShowErr((d && d.message) || '保存失败');
+  }
+}
+async function rnSpecReset() {
+  var ta = document.getElementById('rn-spec');
+  var d;
+  try { d = await rnPost('/api/rename/config', { name_spec: '' }); }
+  catch (e) { rnSpecShowErr('保存失败：' + (e && e.message || e)); return; }
+  if (d && d.ok) {
+    if (ta) ta.value = '';
+    rnSpecSeq++;
+    rnSpecValid = true;
+    rnSpecShowErr('');
+    var b = document.getElementById('rn-spec-save'); if (b) b.disabled = false;
+    rnSpecPill(false);
+    if (window.__toast) window.__toast('已还原内置规则，重新扫描后生效', 'success');
+    rnMsg('已还原内置规则，重新扫描后生效');
+  } else {
+    rnSpecShowErr((d && d.message) || '保存失败');
+  }
+}
+
 async function rnLoadCfg() {
   try {
     var d = await (await fetch('/api/rename/config')).json();
     var c = d.config || {};
-    document.getElementById('rn-root').value = c.root || '';
-    document.getElementById('rn-local-root').value = c.local_root || '';
-    var src = c.source === 'local' ? 'local' : 'cloud';
-    document.querySelectorAll('input[name=rn-source]').forEach(function (r) { r.checked = r.value === src; });
+    var rootEl = document.getElementById('rn-root');       // NAS 时不渲染 cloud 字段，防空
+    if (rootEl) rootEl.value = c.root || '';
+    var localEl = document.getElementById('rn-local-root');
+    if (localEl) localEl.value = c.local_root || '';
+    if (!RN_FORCE_LOCAL) {  // NAS：已存的 cloud 来源不勾任何 radio（表单里也没有）
+      var src = c.source === 'local' ? 'local' : 'cloud';
+      document.querySelectorAll('input[name=rn-source]').forEach(function (r) { r.checked = r.value === src; });
+    }
+    var specEl = document.getElementById('rn-spec');
+    if (specEl) specEl.value = c.name_spec || '';
+    rnSpecPill(!!(c.name_spec && String(c.name_spec).trim()));
     rnKeyState(!!c.has_key);
     rnModeTag();
   } catch (e) { rnMsg('读取配置失败：' + (e && e.message || e)); }
@@ -334,7 +456,7 @@ async function rnLoadCfg() {
 async function rnSave() {
   try {
     var d = await rnPost('/api/rename/config', {
-      root: document.getElementById('rn-root').value,
+      root: (document.getElementById('rn-root') || {}).value || '',
       local_root: document.getElementById('rn-local-root').value,
       source: rnSource()
     });
@@ -350,13 +472,19 @@ function rnKeyState(has) {
   st.classList.toggle('is-ok', has);
 }
 function rnSource() {
+  if (RN_FORCE_LOCAL) return 'local';
   var r = document.querySelector('input[name=rn-source]:checked');
   return r ? r.value : 'cloud';
 }
 function rnModeTag() {
+  if (RN_FORCE_LOCAL) {
+    var h0 = document.getElementById('rn-source-hint');
+    if (h0) h0.textContent = '扫描本地下载落地目录（含子目录，限定在下载目录范围内）';
+    return;
+  }
   var local = rnSource() === 'local';
   var h = document.getElementById('rn-source-hint');
-  if (h) h.textContent = local ? '扫描本地下载落地目录（含子目录，限定在下载目录范围内）' : '扫描 OpenList 云端归档目录（含子目录，不全盘）';
+  if (h) h.textContent = local ? '扫描本地下载落地目录（含子目录，限定在下载目录范围内）' : '扫描 OpenList {{ '' if _nas else '云端' }}归档目录（含子目录，不全盘）';
 }
 function rnToggleConfig() {
   var b = document.getElementById('rn-config-body');
@@ -372,7 +500,7 @@ async function rnScan() {
   rnMsg('扫描中…');
   try {
     var d = await rnPost('/api/rename/scan', {
-      root: document.getElementById('rn-root').value,
+      root: (document.getElementById('rn-root') || {}).value || '',
       local_root: document.getElementById('rn-local-root').value,
       source: rnSource()
     });
@@ -380,7 +508,7 @@ async function rnScan() {
       rnDrafts = {}; rnSel = {}; rnSkip = {};
       rnView = 'all';   // 扫描后默认「全部」：未识别条目也要能被看见
       rnSetSummary('', false);
-      rnMsg((d.source === 'local' ? '本地' : '云端') + ' ' + (d.root || '') + ' 待重命名 ' + d.total + ' 个，未识别跳过 ' + d.skipped_normal + ' 个');
+      rnMsg((d.source === 'local' ? '本地' : '{{ '' if _nas else '云端' }}') + ' ' + (d.root || '') + ' 待重命名 ' + d.total + ' 个，未识别跳过 ' + d.skipped_normal + ' 个');
     } else {
       rnMsg(d.message || '扫描失败');
     }
@@ -483,7 +611,7 @@ function rnItemRow(it, conflicts) {
     '<td><div class="diff-old" title="' + esc(it.name) + '">' + esc(it.name) + '</div><div class="rn-path" title="' + esc(it.path) + '">' + esc(it.path) + '</div></td>' +
     '<td class="rn-arrow"><svg class="icon xs" aria-hidden="true"><use href="#ic-arrow-right"/></svg></td>' +
     '<td>' + newCell + '</td>' +
-    '<td><div class="rn-meta"><span class="chip" title="内置乱码判定命中，或不符合自定义命名规格">异类</span><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span></div></td>' +
+    '<td><div class="rn-meta"><span class="chip" title="内置乱码判定命中，或不符合自定义命名规格">异类</span><span class="chip" title="category: ' + esc(it.category || '') + '">' + esc(cat) + '</span>' + (RN_FORCE_LOCAL ? '' : '<span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '{{ '' if _nas else '云端' }}') + '</span>') + '</div></td>' +
     '<td>' + statusCell + '</td>' +
     '<td><div class="rn-ops">' + op + '</div></td></tr>';
 }
@@ -494,7 +622,7 @@ function rnSkippedRow(s) {
     '<td><div class="diff-old" title="' + esc(s.name) + '">' + esc(s.name) + '</div><div class="rn-path" title="' + esc(s.path) + '">' + esc(s.path) + '</div></td>' +
     '<td class="rn-arrow"></td>' +
     '<td><span class="rn-nonew">— 不改名</span></td>' +
-    '<td><div class="rn-meta"><span class="chip">未识别</span><span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '云端') + '</span></div></td>' +
+    '<td><div class="rn-meta"><span class="chip">未识别</span>' + (RN_FORCE_LOCAL ? '' : '<span class="chip ' + (isLocal ? '' : 'brand') + '">' + (isLocal ? '本地' : '{{ '' if _nas else '云端' }}') + '</span>') + '</div></td>' +
     '<td><span class="rn-skip-reason">已跳过 · ' + esc(s.reason || '未命中乱码规则') + '</span></td>' +
     '<td><span class="rn-skip-reason">—</span></td></tr>';
 }
@@ -696,8 +824,12 @@ async function rnConfirm(id) {
 /* ---- 目录选择弹窗 ---- */
 var rnDirSource = 'cloud', rnDirPath = '', rnDirParent = '', rnDirList = [];
 function rnPick(src) {
+  if (RN_FORCE_LOCAL) {
+    if (src !== 'local') return;
+    src = 'local';
+  }
   rnDirSource = src;
-  document.getElementById('rn-dir-title').textContent = src === 'local' ? '选择本地扫描目录' : '选择云端扫描目录';
+  document.getElementById('rn-dir-title').textContent = src === 'local' ? '选择本地扫描目录' : '选择{{ '' if _nas else '云端' }}扫描目录';
   var b = document.getElementById('rn-dir-backdrop');
   b.hidden = false;
   requestAnimationFrame(function () { b.classList.add('show'); });
@@ -731,9 +863,11 @@ async function rnBrowse(path) {
 }
 function rnDirConfirm() {
   if (!rnDirPath) return;
-  document.getElementById(rnDirSource === 'local' ? 'rn-local-root' : 'rn-root').value = rnDirPath;
+  var target = document.getElementById(rnDirSource === 'local' ? 'rn-local-root' : 'rn-root');
+  if (!target) return;
+  target.value = rnDirPath;
   rnDirClose();
-  rnMsg('已选定' + (rnDirSource === 'local' ? '本地' : '云端') + '扫描目录：' + rnDirPath + '（保存目录后记住）');
+  rnMsg('已选定' + (rnDirSource === 'local' ? '本地' : '{{ '' if _nas else '云端' }}') + '扫描目录：' + rnDirPath + '（保存目录后记住）');
 }
 document.getElementById('rn-dir-backdrop').addEventListener('click', function (e) { if (e.target === this) rnDirClose(); });
 document.addEventListener('keydown', function (e) {

@@ -837,8 +837,15 @@ window.cloudLibrary = function cloudLibrary() {
 {% else %}
 <div class="card pad-lg" style="text-align:center;padding:var(--space-8) var(--space-5);">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:44px;height:44px;color:var(--text-3);"><use href="#ic-cloud"/></svg>
+  {% if deployment_mode() == 'nas' and not openlist_configured() %}
+  {# NAS 本地优先：网盘没配是正常状态，给一条明确的去配置入口 #}
+  <p style="margin:var(--space-4) 0 var(--space-2);font-weight:600;">网盘备份还没配置</p>
+  <p style="color:var(--text-3);font-size:13px;">本地文件在「本地文件」页照常使用，不受影响。想再备份一份到网盘，去设置里打开开关并填写 OpenList。</p>
+  <p style="margin-top:var(--space-4);"><a class="btn primary" href="/settings#openlist-settings">去设置配置网盘</a></p>
+  {% else %}
   <p style="margin:var(--space-4) 0 var(--space-2);font-weight:600;">还没有归档文件</p>
   <p style="color:var(--text-3);font-size:13px;">到<a class="link" href="/library/local">本地在存</a>点击「立即归档」，文件上传到 OpenList 后会显示在这里</p>
+  {% endif %}
 </div>
 {% endif %}
 

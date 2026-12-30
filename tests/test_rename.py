@@ -659,6 +659,27 @@ class RenamePageRenderTest(unittest.TestCase):
             self.assertIn(label, settings)
 
 
+class NasRenameAcceptanceTest(unittest.TestCase):
+    """验收五条⑤：重命名页命名规则区块 + NAS 藏 cloud 入口 + 接口兜底强制本地。"""
+
+    def test_rename_page_has_spec_block(self):
+        rename = (pathlib.Path(__file__).parent.parent
+                  / "templates/rename.html").read_text(encoding="utf-8")
+        for label in ('id="rn-spec-pill"', 'id="rn-spec"', "内置规则 · 未自定义",
+                      "自定义规格已启用", "保存命名规则", "还原内置规则",
+                      "一行一个模板", "符合任意一个就跳过", "/api/rename/spec/preview",
+                      "RN_FORCE_LOCAL", "命名规格已更新，重新扫描后生效"):
+            self.assertIn(label, rename)
+
+    def test_router_forces_local_in_nas(self):
+        from routers import rename as r
+        with mock.patch.object(r, "_nas_mode", lambda: True):
+            self.assertEqual(r._effective_source("cloud"), "local")
+            self.assertEqual(r._effective_source(""), "local")
+        with mock.patch.object(r, "_nas_mode", lambda: False):
+            self.assertEqual(r._effective_source("cloud"), "cloud")
+
+
 if __name__ == "__main__":
     unittest.main()
 

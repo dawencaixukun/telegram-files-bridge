@@ -2570,6 +2570,54 @@ window.openlistCard = function openlistCard() {
          不再散落在各页面 localStorage —— 那样每页各配一份，换浏览器就丢。 */
       publicBase: '',
       savingBase: false,
+      /* 「启用网盘备份」开关（_ARCHIVE_CONFIG.uploadToCloud）——④ 接线选方案 (b)：
+         OpenList 卡自己 GET /archive/config 取 uploadToCloud，save 前重新 GET 最新 cfg、
+         只合并 uploadToCloud 再 POST。禁止拿挂载时的旧 cfg 整份回写（会覆盖归档卡刚保存的设置）。 */
+      uploadToCloud: true,
+      deploymentMode: 'vps',
+      loadUploadFlag: function () {
+        var self = this;
+        fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.ok && d.config) {
+              self.uploadToCloud = !!d.config.uploadToCloud;
+              self.deploymentMode = d.config.deploymentMode || 'vps';
+            }
+          })
+          .catch(function () { /* 合理忽略: 开关预填，失败保默认 */ });
+      },
+      toggleUploadToCloud: function (e) {
+        var want = !!(e && e.target && e.target.checked);
+        var self = this;
+        var inp = e && e.target;
+        fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d || !d.ok || !d.config) throw new Error('read');
+            var cfg = d.config;
+            cfg.uploadToCloud = want;
+            return fetch('/archive/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+              body: JSON.stringify(cfg)
+            }).then(function (r) { return r.json(); });
+          })
+          .then(function (res) {
+            if (res && res.ok) {
+              self.uploadToCloud = want;
+              try { window.dispatchEvent(new CustomEvent('tgb:upload-to-cloud', { detail: { on: want } })); } catch (err) {}
+              if (window.__toast) window.__toast('归档设置已保存', 'success', want ? '已开启上传到网盘，本地文件会同时备份到 OpenList' : 'NAS 本地优先：下载只保存到本地，不上传网盘');
+            } else {
+              if (inp) inp.checked = !want;
+              if (window.__toast) window.__toast('保存失败', 'error', (res && res.message) || '后端返回错误');
+            }
+          })
+          .catch(function () {
+            if (inp) inp.checked = !want;
+            if (window.__toast) window.__toast('保存失败', 'error', '网络错误');
+          });
+      },
       loadPublicBase: function () {
         var self = this;
         fetch('/archive/config', { headers: { 'Accept': 'application/json' } })
@@ -2639,6 +2687,7 @@ window.openlistCard = function openlistCard() {
             self.form.baseUrl = self.st.baseUrl;
             if (self.st.loggedIn) self.form.username = self.st.username;
             self.loadPublicBase();
+            self.loadUploadFlag();
           })
           .catch(function () { self.st.loading = false; self.st.message = '网络错误'; });
       },
@@ -2928,6 +2977,12 @@ window.openlistCard = function openlistCard() {
       },
       load: function () {
         var self = this;
+        if (!this._uploadSyncBound) {
+          this._uploadSyncBound = true;
+          window.addEventListener('tgb:upload-to-cloud', function (ev) {
+            self.cfg.uploadToCloud = !!(ev && ev.detail && ev.detail.on);
+          });
+        }
         // 磁盘水位指标：后端 /api/disk/watermark/status 一直在正确返回占用率与
         // 可用空间，但前端从未调用它 —— cfg.diskUsagePercent 初值是写死的 0，
         // 于是页面恒显「占用 0% · 可用 0 GB」，连高水位告警也永不触发。
@@ -2992,10 +3047,12 @@ window.openlistCard = function openlistCard() {
         if (this.busy) return;
         var self = this;
         this.busy = true;
+        var body = Object.assign({}, this.cfg);
+        delete body.uploadToCloud;  // 开关归 OpenList 卡管，这里不带它（防旧值覆盖）
         fetch('/archive/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
-          body: JSON.stringify(this.cfg)
+          body: JSON.stringify(body)
         }).then(function (r) { return r.json(); }).then(function (d) {
           self.busy = false;
           if (d && d.ok) {

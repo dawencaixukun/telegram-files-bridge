@@ -62,7 +62,7 @@ def _tpl_nas_data_dir() -> str:
 # 两边「资产」组内项数一致（3 项），只差顺序与措辞，侧栏不跳位：
 #   VPS：云端归档在前、本地缓存第二，隔离计数亮 badge danger；
 #   NAS：本地文件在前、云端降级为「网盘备份」，不亮隔离红点；
-#        未配网盘时显示中性「未配置」徽标。
+#        未配置网盘是本地优先下的正常状态，cloud 项不挂任何徽标（owner 验收五条①）。
 # ---------------------------------------------------------------------
 def _nav_item(key: str, label: str, href: str, icon: str, match: str,
               badge_key: str = "", badge_class: str = "accent") -> Dict[str, Any]:
@@ -71,7 +71,7 @@ def _nav_item(key: str, label: str, href: str, icon: str, match: str,
             "badge_key": badge_key, "badge_class": badge_class}
 
 
-def _nav_groups_for(mode: str, openlist_ok: bool) -> List[Dict[str, Any]]:
+def _nav_groups_for(mode: str) -> List[Dict[str, Any]]:
     ops = [
         _nav_item("dashboard", "总览", "/", "ic-grid", "nav"),
         _nav_item("submit", "提交下载", "/submit", "ic-download", "nav"),
@@ -82,8 +82,9 @@ def _nav_groups_for(mode: str, openlist_ok: bool) -> List[Dict[str, Any]]:
     if mode == "nas":
         local_item = _nav_item("local", "本地文件", "/library/local", "ic-hdd",
                                "page", "local_unarchived", "accent")
+        # 未配置网盘在 NAS 本地优先下是正常状态，不是待办：侧栏不挂任何徽标
         cloud_item = _nav_item("cloud", "网盘备份", "/library/cloud", "ic-cloud",
-                               "page", "" if openlist_ok else "cloud_unconfigured", "")
+                               "page", "", "")
         asset_items = [local_item, cloud_item]
     else:
         cloud_item = _nav_item("cloud", "云端归档", "/library/cloud", "ic-cloud",
@@ -108,9 +109,9 @@ def _nav_groups_for(mode: str, openlist_ok: bool) -> List[Dict[str, Any]]:
 def _tpl_nav_groups() -> List[Dict[str, Any]]:
     try:
         mode = _tpl_deployment_mode()
-        return _nav_groups_for(mode, _tpl_openlist_configured())
+        return _nav_groups_for(mode)
     except Exception:
-        return _nav_groups_for("vps", True)
+        return _nav_groups_for("vps")
 
 
 templates.env.globals["deployment_mode"] = _tpl_deployment_mode

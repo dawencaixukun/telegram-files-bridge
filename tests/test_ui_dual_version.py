@@ -5,7 +5,8 @@
 - 导航走 {% for g in nav_groups() %} 配置化循环，不复制页面模板；
 - VPS：资产组「云端归档」在前、「本地缓存」第二，隔离计数 badge danger；
 - NAS：资产组「本地文件」在前、「云端归档」降级为「网盘备份」，不亮红点；
-  未配网盘时显示中性「未配置」；两边组内项数一致（侧栏不跳位）；
+  未配置网盘是正常状态，cloud 项不挂任何徽标（owner 验收五条①）；
+  侧栏底部 .session-admin 两行 NAS 不渲染、.session-status 保留（五条②）；
 - 图标全部复用现有 #ic-*，NAS 不新增图标；
 - 侧栏品牌区环境标识 v0.1.0 · VPS / v0.1.0 · NAS；
 - tokens/main/skin 三份 CSS 不出现模式分支（观感统一，改一处两边生效）。
@@ -36,7 +37,7 @@ class NavConfigTest(unittest.TestCase):
     """core/templates.py 的 nav 配置：两套清单各自长什么样。"""
 
     def test_vps_nav(self):
-        groups = _T._nav_groups_for("vps", True)
+        groups = _T._nav_groups_for("vps")
         self.assertEqual([g["label"] for g in groups], ["操作", "资产", "监控", "系统"])
         asset = groups[1]["items"]
         self.assertEqual([i["href"] for i in asset],
@@ -48,7 +49,7 @@ class NavConfigTest(unittest.TestCase):
         self.assertEqual(asset[1]["badge_key"], "local_unarchived")
 
     def test_nas_nav(self):
-        groups = _T._nav_groups_for("nas", False)
+        groups = _T._nav_groups_for("nas")
         asset = groups[1]["items"]
         self.assertEqual([i["href"] for i in asset],
                          ["/library/local", "/library/cloud", "/rename"])
@@ -56,23 +57,22 @@ class NavConfigTest(unittest.TestCase):
                          ["本地文件", "网盘备份", "批量重命名"])
         # 隔离计数只留 VPS：NAS 不亮红点
         self.assertFalse(any(i["badge_class"] == "danger" for i in asset))
-        # 未配网盘：中性「未配置」徽标（不隐藏、组内项数一致）
-        self.assertEqual(asset[1]["badge_key"], "cloud_unconfigured")
-        # 配了网盘就不再挂「未配置」
-        groups_ok = _T._nav_groups_for("nas", True)
-        self.assertEqual(groups_ok[1]["items"][1]["badge_key"], "")
+        # NAS cloud 项恒无徽标：未配置是正常状态（验收五条①），入口保留可点
+        self.assertEqual(asset[1]["badge_key"], "")
+        self.assertEqual(asset[1]["href"], "/library/cloud")
+        self.assertEqual(asset[1]["label"], "网盘备份")
 
     def test_group_item_counts_identical(self):
         """两边组内项数一致，侧栏不跳位。"""
-        v = _T._nav_groups_for("vps", True)
-        n = _T._nav_groups_for("nas", False)
+        v = _T._nav_groups_for("vps")
+        n = _T._nav_groups_for("nas")
         self.assertEqual([len(g["items"]) for g in v], [len(g["items"]) for g in n])
 
     def test_icons_exist_and_no_new_nas_icon(self):
         base = _read("templates/base.html")
         symbols = set(re.findall(r'<symbol id="(ic-[a-z0-9-]+)"', base))
-        v = _T._nav_groups_for("vps", True)
-        n = _T._nav_groups_for("nas", False)
+        v = _T._nav_groups_for("vps")
+        n = _T._nav_groups_for("nas")
         vi = {i["icon"] for g in v for i in g["items"]}
         ni = {i["icon"] for g in n for i in g["items"]}
         self.assertEqual(vi, ni)  # NAS 不新增图标
@@ -148,9 +148,21 @@ class BaseNavRenderTest(unittest.TestCase):
         self.assertLess(hrefs.index("/library/local"), hrefs.index("/library/cloud"))
         self.assertIn(("/library/local", "本地文件"), labels)
         self.assertIn(("/library/cloud", "网盘备份"), labels)
-        # 未配网盘：中性「未配置」，无 danger 红点
-        self.assertIn('<span class="badge">未配置</span>', html)
+        # 未配网盘：侧栏无任何「未配置」徽标（验收五条①），无 danger 红点
+        self.assertNotIn('<span class="badge">未配置</span>', html)
+        self.assertNotIn("cloud_unconfigured", html)
         self.assertNotIn("badge danger", html.split("</nav>")[0])
+
+    def test_sidebar_bottom_session_admin_only_vps(self):
+        """验收五条②：NAS 不渲染 .session-admin 整块，.session-status 保留；VPS 两者都在。"""
+        nas = self._render("nas", False)
+        self.assertNotIn("session-admin", nas)
+        self.assertIn("session-status", nas)
+        vps = self._render("vps", True)
+        self.assertIn("session-admin", vps)
+        self.assertIn("session-status", vps)
+        # 死分支已删：base 模板不再有 cloud_unconfigured 渲染
+        self.assertNotIn("cloud_unconfigured", _read("templates/base.html"))
 
     def test_nas_nav_configured_cloud_has_no_badge(self):
         html = self._render("nas", True)

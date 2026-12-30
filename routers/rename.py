@@ -10,6 +10,20 @@ from services.task_service import _ctx
 router = APIRouter()
 
 
+def _nas_mode() -> bool:
+    try:
+        from core.state import deployment_mode
+        return deployment_mode() == "nas"
+    except Exception:
+        return False
+
+
+def _effective_source(source: str) -> str:
+    """NAS 藏全部云端入口（验收五条⑤B）：接口兜底强制本地。
+    只影响本次请求的来源，不回写已存的 cloud 来源值——切回 VPS 仍可用旧配置。"""
+    return "local" if _nas_mode() else source
+
+
 @router.get("/rename", response_class=HTMLResponse)
 async def rename_page(request: Request):
     # base.html 需要 alerts/alert_count/会话状态等公共上下文，必须走 _ctx，
@@ -34,10 +48,11 @@ async def rename_config_save(request: Request):
         err = rs.spec_error(name_spec)
         if err:  # 非法命名规格：不保存任何字段，保留旧值
             return {"ok": False, "message": err}
+    # NAS 时 config 端点不接收 source：强制本地靠 scan/dirs 兜底，这里不把 'local' 回写进已存配置
     rs.save_config(_opt("base_url"), _opt("model"), _opt("custom_prompt"),
                    _opt("root"),
                    str(body.get("api_key") or "") or None,
-                   source=_opt("source") or None,
+                   source=None if _nas_mode() else (_opt("source") or None),
                    local_root=_opt("local_root"),
                    name_spec=name_spec)
     return {"ok": True, "message": "已保存（api_key 不回显，留空不改旧 key）"}
@@ -76,7 +91,7 @@ async def rename_scan(request: Request):
         pass
     body = body or {}
     return await rs.scan(str(body.get("root") or ""),
-                         source=str(body.get("source") or ""),
+                         source=_effective_source(str(body.get("source") or "")),
                          local_dir=str(body.get("local_root") or ""))
 
 
@@ -127,5 +142,5 @@ async def rename_dirs(request: Request):
     except Exception:
         pass
     body = body or {}
-    return await rs.list_dirs(str(body.get("source") or ""),
+    return await rs.list_dirs(_effective_source(str(body.get("source") or "")),
                               str(body.get("path") or ""))

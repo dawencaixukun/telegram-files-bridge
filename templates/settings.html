@@ -108,7 +108,7 @@
   .settings-wrap .rn-prompt-row:hover { border-color: var(--border-strong); }
   .settings-wrap .rn-prompt-state { margin-left: auto; }
   /* 深链定位（如乱码页「视觉模型在设置页配置」跳进来）：卡片锚点避开顶栏 + 短暂高亮 */
-  .settings-wrap #set-vision-model, .settings-wrap #archive { scroll-margin-top: 92px; }
+  .settings-wrap #set-vision-model, .settings-wrap #archive, .settings-wrap #openlist-settings { scroll-margin-top: 92px; }
   .settings-wrap .card.set-deep-highlight { box-shadow: 0 0 0 2px var(--brand), 0 0 28px var(--brand-wash); transition: box-shadow .8s ease; }
   .settings-wrap .vm-prompt-body { margin-top: 2px; }
   /* 命名规格 */
@@ -244,10 +244,15 @@
       }
       function applyDeepLink() {
         var h = keyFromHash();
-        if (h !== 'vision-model' && h !== 'archive') return;
+        if (h !== 'vision-model' && h !== 'archive' && h !== 'openlist-settings') return;
         if (h === 'vision-model') {
           activate('naming', false);
           revealDeepCard('set-vision-model');
+          return;
+        }
+        if (h === 'openlist-settings') {
+          activate('storage', false);
+          revealDeepCard('openlist-settings');
           return;
         }
         activate('downloads', false);
@@ -694,23 +699,37 @@
           </div>
         </div>
 
-        <!-- OpenList 云端存储 -->
-        <div class="card" x-data="openlistCard()" x-init="load()">
+        <!-- OpenList 云端存储（NAS 下叫「网盘备份」，#openlist-settings 是网盘页空态按钮的落点） -->
+        <div class="card" id="openlist-settings" x-data="openlistCard()" x-init="load()">
           <div class="set-card-head">
             <span class="icon-orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-cloud"/></svg></span>
             <div class="st-text">
-              <div class="st-title">OpenList 云端存储</div>
-              <div class="st-sub">挂载 OpenList 网盘，配置登录凭证与对外访问域名</div>
+              <div class="st-title">{{ '网盘备份（OpenList）' if deployment_mode() == 'nas' else 'OpenList 云端存储' }}</div>
+              <div class="st-sub">{{ '可选：把本地文件再备份一份到网盘。不配置也不影响本地使用' if deployment_mode() == 'nas' else '挂载 OpenList 网盘，配置登录凭证与对外访问域名' }}</div>
             </div>
             <div class="st-aside">
-              <span class="pill" :class="st.loggedIn ? (st.verified ? 'archived' : 'failed') : 'pending'">
+              <span class="pill" :class="(deploymentMode === 'nas' && !uploadToCloud) ? 'pending' : (st.loggedIn ? (st.verified ? 'archived' : 'failed') : 'pending')">
                 <span class="p-dot"></span>
-                <span x-text="st.loading ? '检查中…' : (st.loggedIn ? (st.verified ? '已连接' : '令牌失效') : '未登录')">检查中…</span>
+                <span x-text="(deploymentMode === 'nas' && !uploadToCloud) ? '未启用' : (st.loading ? '检查中…' : (st.loggedIn ? (st.verified ? '已连接' : '令牌失效') : '未登录'))">检查中…</span>
               </span>
             </div>
           </div>
           <div class="set-list">
-            <div class="set-row">
+            {# NAS 才有「启用网盘备份」主开关（写 _ARCHIVE_CONFIG.uploadToCloud）；VPS 不渲染此行 #}
+            <div class="set-row" x-show="deploymentMode === 'nas'">
+              <div class="sr-info">
+                <div class="sr-label">启用网盘备份</div>
+                <div class="sr-desc">开：本地文件同时备份到 OpenList 网盘；关：只存本地（NAS 默认）</div>
+              </div>
+              <div class="sr-control">
+                <label class="set-switch" title="启用网盘备份">
+                  <span class="switch"><input type="checkbox" :checked="uploadToCloud" @change="toggleUploadToCloud($event)"><span class="track"></span></span>
+                  <span class="sr-only">启用网盘备份</span>
+                </label>
+              </div>
+            </div>
+            <div class="hint" x-show="deploymentMode === 'nas' && !uploadToCloud" style="padding:2px 0 4px;">未启用网盘备份，本地文件不受影响</div>
+            <div class="set-row" x-show="deploymentMode !== 'nas' || uploadToCloud">
               <div class="sr-info">
                 <div class="sr-label">服务器地址</div>
                 <div class="sr-desc">OpenList 服务的访问地址，例如 http://127.0.0.1:5244</div>
@@ -719,7 +738,7 @@
                 <input id="openlistBaseUrl" class="input set-grow" type="url" x-model="form.baseUrl" placeholder="http://127.0.0.1:5244" autocomplete="off" spellcheck="false">
               </div>
             </div>
-            <div class="set-row">
+            <div class="set-row" x-show="deploymentMode !== 'nas' || uploadToCloud">
               <div class="sr-info">
                 <div class="sr-label">账号与密码</div>
                 <div class="sr-desc">OpenList 登录凭证，密码仅用于本次登录且不会回显</div>
@@ -729,7 +748,7 @@
                 <input id="openlistPassword" class="input ol-pass" type="password" x-model="form.password" placeholder="密码" autocomplete="new-password">
               </div>
             </div>
-            <div class="set-row">
+            <div class="set-row" x-show="deploymentMode !== 'nas' || uploadToCloud">
               <div class="sr-info">
                 <div class="sr-label">对外域名</div>
                 <div class="sr-desc">留空则使用服务器地址；用于生成公开访问链接，例如 https://pan.example.com:5244</div>
@@ -747,7 +766,7 @@
               </div>
             </div>
           </div>
-          <div class="set-alerts">
+          <div class="set-alerts" x-show="deploymentMode !== 'nas' || uploadToCloud">
             <div class="alert error" x-show="st.autoReloginStopped" x-cloak style="margin:12px 0 0;">
               <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
               <div>
@@ -770,12 +789,12 @@
               </div>
             </div>
           </div>
-          <div class="hint" x-show="st.loggedIn" style="margin-top:12px;">
+          <div class="hint" x-show="st.loggedIn && (deploymentMode !== 'nas' || uploadToCloud)" style="margin-top:12px;">
             当前连接：<b x-text="st.baseUrl || 'http://127.0.0.1:5244'"></b> · 账号：<b x-text="st.username"></b>
             <span x-show="st.verified"> · 已验证<span x-show="st.loggedAt">（<span x-text="fmtTime(st.loggedAt)"></span>）</span></span>
             <span x-show="!st.verified" style="color:var(--err);"> · <span x-text="st.message || '令牌已失效'"></span></span>
           </div>
-          <div class="row set-actions">
+          <div class="row set-actions" x-show="deploymentMode !== 'nas' || uploadToCloud">
             <button class="btn primary" :disabled="busy" @click="login()">
               <span x-show="busy" class="spinner"></span>
               <span x-text="st.loggedIn ? '重新验证并登录' : '连接并登录'">连接并登录</span>
@@ -979,18 +998,12 @@
             </div>
           </template>
 
-          {# 主开关「上传到网盘」：仅 NAS 出现；关着时下面归档相关行整组收起 #}
+          {# 总开关只有一处：OpenList 卡里的「启用网盘备份」；这里只留一行状态说明防双开关互相覆盖 #}
           <div class="arch-list" x-show="cfg.deploymentMode === 'nas'">
             <div class="set-row">
               <div class="sr-info">
-                <div class="sr-label">上传到网盘</div>
-                <div class="sr-desc">NAS 默认：只保存到本地</div>
-              </div>
-              <div class="sr-control">
-                <label class="set-switch" title="上传到网盘">
-                  <span class="switch"><input type="checkbox" x-model="cfg.uploadToCloud"><span class="track"></span></span>
-                  <span class="sr-only">上传到网盘</span>
-                </label>
+                <div class="sr-label">网盘备份</div>
+                <div class="sr-desc">网盘备份开关在上方「网盘备份（OpenList）」卡里 · 当前：<b x-text="cfg.uploadToCloud ? '已启用' : '未启用'"></b></div>
               </div>
             </div>
           </div>

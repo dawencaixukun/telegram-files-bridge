@@ -191,12 +191,6 @@ code, kbd, samp, pre { font-family: var(--font-mono); }
 .session-status .dot.none { background: var(--text-3); }
 .session-status .label { font-size: 12px; color: var(--text-2); line-height: 1.35; }
 .session-status .label b { color: var(--text-1); display: block; font-weight: 600; font-size: 12.5px; }
-.sidebar .foot .session-admin {
-  font-size: 11px !important;
-  color: var(--text-3) !important;
-  padding: 0 4px !important;
-  gap: 4px !important;
-}
 .sidebar .foot .logout {
   display: flex;
   align-items: center;

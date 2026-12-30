@@ -243,15 +243,15 @@
       {% set _msS = nas_storage() if (nas_storage is defined and nas_storage()) else none %}
       {% if _msS and _msS.configured and (_msS.disks|selectattr('exists')|list|length) > 1 %}
       <!-- 下载目标盘（spec-storage-mode §7.4.3）：默认自动=剩余最多；选择会记住，下次打开仍预选 -->
-      <div class="sl-disk-pick" style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px;flex-wrap:wrap;">
-        <label for="submitDiskPick">下载目标盘：</label>
-        <select id="submitDiskPick" class="input sm" style="max-width:240px;">
+      <div class="disk-pick">
+        <label for="submitDiskPick">新文件下载目标：</label>
+        <select class="select disk-pick-select" id="submitDiskPick">
           <option value="" {% if not last_disk_choice() %}selected{% endif %}>自动（剩余最多的盘）</option>
           {% for d in _msS.disks if d.exists and d.state != 'missing' %}
-          <option value="{{ d.path }}" data-path="{{ d.path }}" data-free-gb="{{ (d.free / 1073741824)|round(0)|int }}" data-total="{{ d.total }}" data-used-pct="{{ (d.usedPct * 100)|round(1) }}" data-state="{{ d.state }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }}（剩 {{ (d.free / 1073741824)|round(1) }} GB{{ ' · 已满' if d.state == 'full' else '' }}）</option>
+          <option value="{{ d.path }}" data-path="{{ d.path }}" data-name="{{ d.name }}" data-free-gb="{{ (d.free / 1073741824)|round(0)|int }}" data-total="{{ d.total }}" data-used-pct="{{ (d.usedPct * 100)|round(1) }}" data-state="{{ d.state }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }} · 剩 {{ (d.free / 1073741824)|round(1) }} GB{{ ' · 已满' if d.state == 'full' else '' }}{{ ' · 预警' if d.state == 'warn' else '' }}</option>
           {% endfor %}
         </select>
-        <span class="hint" id="submitDiskHint"></span>
+        <span class="hint" id="submitDiskHint" aria-live="polite"></span>
       </div>
       <script>
       (function(){
@@ -290,7 +290,9 @@
           fetch('/api/storage/disk-choice', {method:'POST', headers:{'Content-Type':'application/json'},
             body: JSON.stringify({path: sel.value})}).then(function(r){return r.json();}).then(function(d){
               var h = document.getElementById('submitDiskHint');
-              if (h) h.textContent = d && d.ok ? (sel.value ? '已记住：新文件优先落该盘（满了会自动换盘）' : '已切回自动（剩余最多）') : ((d&&d.message)||'保存失败');
+              var o = sel.options[sel.selectedIndex];
+              var nm = (o && o.getAttribute('data-name')) || '';
+              if (h) h.textContent = d && d.ok ? (sel.value ? ('已记住：新文件优先落到「' + nm + '」（满了会自动换盘）') : '已切回自动：新文件落到剩余最多的盘') : ((d&&d.message)||'保存失败');
           }).catch(function(){});
         });
       })();
