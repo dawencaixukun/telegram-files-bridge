@@ -3799,6 +3799,10 @@ details.set-group[open] > summary.set-group-title { margin-bottom: var(--space-4
   .spotlight-tab { min-height: 32px; }
   .icon-btn.xs { min-width: 32px; min-height: 32px; }
 }
+/* 折叠侧栏（768–1199）：底部连接状态文字挤成竖排，整块隐藏只留状态点 */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .sidebar .session-admin { display: none !important; }
+}
 /* 订阅规则表：1024 下操作列被裁出屏需横滚，收窄列宽一屏放下 */
 @media (min-width: 641px) and (max-width: 1279px) {
   .sub-rules-table th, .sub-rules-table td { padding-left: 8px; padding-right: 8px; }
