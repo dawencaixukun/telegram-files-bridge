@@ -2895,6 +2895,9 @@ window.openlistCard = function openlistCard() {
         defaultDir: '',
         policy: 'overwrite',
         deleteLocal: false,
+        uploadToCloud: true,
+        deploymentMode: 'vps',
+        nasLocalFirstPrompt: false,
         cleanFilename: true,
         keywordDirs: [],
         diskWatermarkGB: 5.0,
@@ -2907,6 +2910,7 @@ window.openlistCard = function openlistCard() {
       },
       busy: false,
       sweeping: false,
+      confirmDeleteLocal: false,
       dirOpen: false,
       browsePath: '/',
       dirs: [],
@@ -3001,7 +3005,11 @@ window.openlistCard = function openlistCard() {
               window.__DEFAULT_ARCH_DIR = self.cfg.defaultDir;
               try { localStorage.setItem('tg-archive-last-dir', self.cfg.defaultDir); } catch (e) {}
             }
-            window.__toast('归档设置已保存', 'success', self.cfg.autoArchive ? ('已开启自动归档 → ' + (self.cfg.defaultDir || '未配置目录')) : '已关闭自动归档');
+            if (self.cfg.deploymentMode === 'nas' && !self.cfg.uploadToCloud) {
+              window.__toast('归档设置已保存', 'success', 'NAS 本地优先：下载只保存到本地，不上传网盘');
+            } else {
+              window.__toast('归档设置已保存', 'success', self.cfg.autoArchive ? ('已开启自动归档 → ' + (self.cfg.defaultDir || '未配置目录')) : '已关闭自动归档');
+            }
           } else {
             window.__toast('保存失败', 'error', (d && d.message) || '后端返回错误');
           }
@@ -3036,6 +3044,36 @@ window.openlistCard = function openlistCard() {
           self.sweeping = false;
           window.__toast('扫描失败', 'error', '网络错误');
         });
+      },
+      /* 归档后删本地：NAS 下打开前先展开行内确认（不弹窗）；VPS 维持一键切换 */
+      onDeleteLocalChange: function (e) {
+        var want = !!(e && e.target && e.target.checked);
+        if (this.cfg.deploymentMode === 'nas' && want) {
+          if (e && e.target) e.target.checked = false;
+          this.confirmDeleteLocal = true;
+          return;
+        }
+        this.cfg.deleteLocal = want;
+        this.confirmDeleteLocal = false;
+      },
+      confirmDeleteOn: function () {
+        this.cfg.deleteLocal = true;
+        this.confirmDeleteLocal = false;
+      },
+      cancelDeleteOn: function () {
+        this.cfg.deleteLocal = false;
+        this.confirmDeleteLocal = false;
+      },
+      /* NAS 本地优先一次性收敛提示条：「知道了」→ 服务端记下，之后不再出现 */
+      dismissPrompt: function () {
+        var self = this;
+        fetch('/archive/nas-local-first/dismiss', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
+          body: '{}'
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d && d.ok) { self.cfg.nasLocalFirstPrompt = false; }
+        }).catch(function () { /* 合理忽略: 提示条关闭失败，下次再点 */ });
       },
       toggleDir: function () {
         this.dirOpen = !this.dirOpen;

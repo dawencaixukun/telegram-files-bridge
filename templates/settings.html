@@ -944,8 +944,8 @@
           </div>
         </div>
 
-        <!-- 归档与自动转存 -->
-        <div class="card" x-data="archiveSettingsCard()" x-init="load()">
+        <!-- 归档与自动转存（#archive：提交页「去设置开启 →」跳到这里） -->
+        <div class="card" id="archive" x-data="archiveSettingsCard()" x-init="load()">
           <div class="set-card-head">
             <span class="icon-orb ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-archive"/></svg></span>
             <div class="st-text">
@@ -953,18 +953,42 @@
               <div class="st-sub">配置自动归档、默认目录、同名冲突与磁盘水位保护</div>
             </div>
             <div class="st-aside">
-              <span class="pill u-shrink0" :class="cfg.autoArchive ? (cfg.defaultDir ? 'archived' : 'pending') : 'pending'">
+              <span class="pill u-shrink0" :class="(cfg.deploymentMode === 'nas' && !cfg.uploadToCloud) ? 'pending' : (cfg.autoArchive ? (cfg.defaultDir ? 'archived' : 'pending') : 'pending')">
                 <span class="p-dot"></span>
-                <span x-text="cfg.autoArchive ? (cfg.defaultDir ? '自动归档已开启' : '未指定默认目录') : '自动归档已关闭'"></span>
+                <span x-text="(cfg.deploymentMode === 'nas' && !cfg.uploadToCloud) ? 'NAS 本地优先 · 不上传网盘' : (cfg.autoArchive ? (cfg.defaultDir ? '自动归档已开启' : '未指定默认目录') : '自动归档已关闭')"></span>
               </span>
             </div>
           </div>
 
-          <div class="arch-list">
+          {# NAS 本地优先一次性收敛提示条（不用 toast：关了页面就没了） #}
+          <template x-if="cfg.nasLocalFirstPrompt">
+            <div class="alert" style="margin:0 0 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span>已按 NAS 本地优先关闭自动上传和删除本地（之前是开启的）。旧文件没动，需要时可在下面再打开。</span>
+              <button type="button" class="btn sm ghost" @click="dismissPrompt()">知道了</button>
+            </div>
+          </template>
+
+          {# 主开关「上传到网盘」：仅 NAS 出现；关着时下面归档相关行整组收起 #}
+          <div class="arch-list" x-show="cfg.deploymentMode === 'nas'">
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">上传到网盘</div>
+                <div class="sr-desc">NAS 默认：只保存到本地</div>
+              </div>
+              <div class="sr-control">
+                <label class="set-switch" title="上传到网盘">
+                  <span class="switch"><input type="checkbox" x-model="cfg.uploadToCloud"><span class="track"></span></span>
+                  <span class="sr-only">上传到网盘</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="arch-list" x-show="cfg.deploymentMode !== 'nas' || cfg.uploadToCloud">
             <div class="set-row">
               <div class="sr-info">
                 <div class="sr-label">自动归档</div>
-                <div class="sr-desc">下载完成后自动转存到默认归档目录</div>
+                <div class="sr-desc" x-text="cfg.deploymentMode === 'nas' ? 'NAS 默认：只保存到本地' : '下载完成后自动转存到默认归档目录'"></div>
               </div>
               <div class="sr-control">
                 <label class="set-switch" title="自动归档">
@@ -976,11 +1000,19 @@
             <div class="set-row">
               <div class="sr-info">
                 <div class="sr-label">归档后删本地</div>
-                <div class="sr-desc">文件成功上传至云端后立即释放本地磁盘空间</div>
+                <div class="sr-desc" x-text="cfg.deploymentMode === 'nas' ? 'NAS 默认：只保存到本地' : '文件成功上传至云端后立即释放本地磁盘空间'"></div>
+                {# NAS 下打开此项先在行内确认，不弹窗 #}
+                <template x-if="confirmDeleteLocal">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                    <span style="font-size:12px;">本地这份会被删掉，只留网盘副本。</span>
+                    <button type="button" class="btn sm primary" @click="confirmDeleteOn()">确认开启</button>
+                    <button type="button" class="btn sm ghost" @click="cancelDeleteOn()">取消</button>
+                  </div>
+                </template>
               </div>
               <div class="sr-control">
                 <label class="set-switch" title="归档后删本地">
-                  <span class="switch"><input type="checkbox" x-model="cfg.deleteLocal"><span class="track"></span></span>
+                  <span class="switch"><input type="checkbox" :checked="cfg.deleteLocal" @change="onDeleteLocalChange($event)"><span class="track"></span></span>
                   <span class="sr-only">归档后删本地</span>
                 </label>
               </div>
@@ -1131,7 +1163,7 @@
               </div>
             </div>
           </div>
-          <div class="kw-list">
+          <div class="kw-list" x-show="cfg.deploymentMode !== 'nas' || cfg.uploadToCloud">
             <template x-for="(r, idx) in (cfg.keywordDirs || [])" :key="r.id || idx">
               <div class="kw-row">
                 <input class="input" type="text" x-model="r.keyword" placeholder="关键词，多个用逗号" autocomplete="off" spellcheck="false">
@@ -1143,7 +1175,7 @@
             </template>
           </div>
 
-          <div class="set-stats" x-show="cfg.stats && (cfg.stats.enqueued > 0 || cfg.stats.done > 0)" style="display:none;">
+          <div class="set-stats" x-show="(cfg.deploymentMode !== 'nas' || cfg.uploadToCloud) && cfg.stats && (cfg.stats.enqueued > 0 || cfg.stats.done > 0)" style="display:none;">
             <span class="stat"><span class="stat-label">累计入队</span><b x-text="cfg.stats.enqueued || 0"></b></span>
             <span class="stat"><span class="stat-label">已归档</span><b x-text="cfg.stats.done || 0"></b></span>
             <span class="stat" x-show="cfg.stats.failed > 0"><span class="stat-label">失败</span><b x-text="cfg.stats.failed" style="color:var(--err);"></b></span>

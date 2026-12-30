@@ -54,7 +54,8 @@ async def api_subscriptions_add(request: Request):
         "enabled": True,
         "priority": priority,
         "dirTemplate": tpl,
-        "deleteLocal": bool(body.get("deleteLocal", True)),
+        # NAS 本地优先：新规则默认不删本地（VPS 仍默认 True）；显式给值以请求为准
+        "deleteLocal": bool(body.get("deleteLocal", deployment_mode() != "nas")),
         "policy": "overwrite" if str(body.get("policy") or "") == "overwrite" else "skip",
         # watch：频道监听开关。开启后该会话的新消息会被自动入队下载（默认关，
         # 避免用户没预期地自动下载一堆东西）。

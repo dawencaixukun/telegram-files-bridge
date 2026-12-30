@@ -485,6 +485,10 @@ def _archive_task_files(task: Dict[str, Any]) -> List[str]:
         log.warning("BT 归档依赖导入失败: %s", e)
         return []
 
+    from core.state import upload_to_cloud_enabled
+    if not upload_to_cloud_enabled():
+        log.info("上传到网盘已关闭，跳过 BT 任务 %s", task.get("info_hash", "")[:12])
+        return []
     if not bool(_ARCHIVE_CONFIG.get("autoArchive", True)):
         log.info("自动归档开关已关闭，跳过 BT 任务 %s", task.get("info_hash", "")[:12])
         return []

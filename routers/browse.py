@@ -290,7 +290,7 @@ async def browse_watch_rules_set(request: Request):
             "enabled": True,
             "priority": 0,
             "dirTemplate": base_dir,
-            "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal", True)),
+            "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal", deployment_mode() != "nas")),
             "policy": "skip" if str(_ARCHIVE_CONFIG.get("policy") or "").lower() == "skip" else "overwrite",
             "watch": True,
             "created_at": time.time(),

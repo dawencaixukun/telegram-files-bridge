@@ -970,6 +970,10 @@ def _archive_enqueue_task(task: Dict[str, Any], out_path: str) -> None:
         from core.config import _archive_norm_dir, _archive_join, _archive_unique_name, _keyword_dir_match
         from core.state import _archive_path_owners
 
+        from core.state import upload_to_cloud_enabled
+        if not upload_to_cloud_enabled():
+            log.info("上传到网盘已关闭，跳过 m3u8 任务 %s", task.get("id"))
+            return
         if not bool(_ARCHIVE_CONFIG.get("autoArchive", True)):
             log.info("自动归档开关已关闭，跳过 m3u8 任务 %s", task.get("id"))
             return

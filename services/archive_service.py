@@ -1574,6 +1574,10 @@ async def _auto_archive_sweep() -> int:
 
 
 async def _auto_archive_sweep_impl() -> int:
+    # NAS 本地优先：「上传到网盘」总开关关着时不上传任何东西，整轮 sweep 跳过
+    from core.state import upload_to_cloud_enabled
+    if not upload_to_cloud_enabled():
+        return 0
     has_sub_rules = any(r.get("enabled") for r in _SUB_RULES.values())
     default_enabled = bool(_ARCHIVE_CONFIG.get("autoArchive"))
     default_dir = _archive_norm_dir(str(_ARCHIVE_CONFIG.get("defaultDir") or ""))

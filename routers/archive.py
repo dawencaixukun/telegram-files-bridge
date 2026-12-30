@@ -481,6 +481,9 @@ async def archive_config_post(request: Request):
         _ARCHIVE_CONFIG["publicBaseUrl"] = str(body.get("publicBaseUrl") or body.get("public_base_url") or "").strip().rstrip("/")
     _ARCHIVE_CONFIG["policy"] = "skip" if str(body.get("policy") or "").lower() == "skip" else "overwrite"
     _ARCHIVE_CONFIG["deleteLocal"] = bool(body.get("deleteLocal"))
+    # 「上传到网盘」总开关（spec-nas-local-first §3.4）：未带该键时保持原值不动
+    if "uploadToCloud" in body:
+        _ARCHIVE_CONFIG["uploadToCloud"] = bool(body.get("uploadToCloud"))
     if "cleanFilename" in body:
         _ARCHIVE_CONFIG["cleanFilename"] = bool(body.get("cleanFilename"))
     if "keywordDirs" in body:
@@ -523,15 +526,22 @@ async def archive_config_post(request: Request):
                     sub_changed = True
         if sub_changed:
             _subs_save()
-    log.info("默认归档配置已更新: 自动归档=%s, 目录=%s, 策略=%s, 删本地=%s, 洗文件名=%s, 高水位=%s%%, 低水位=%s%%, 低水位GB=%sGB",
-             _ARCHIVE_CONFIG["autoArchive"], _ARCHIVE_CONFIG["defaultDir"],
+    log.info("默认归档配置已更新: 上传网盘=%s, 自动归档=%s, 目录=%s, 策略=%s, 删本地=%s, 洗文件名=%s, 高水位=%s%%, 低水位=%s%%, 低水位GB=%sGB",
+             upload_to_cloud_enabled(), _ARCHIVE_CONFIG["autoArchive"], _ARCHIVE_CONFIG["defaultDir"],
              _ARCHIVE_CONFIG["policy"], _ARCHIVE_CONFIG["deleteLocal"],
              _ARCHIVE_CONFIG["cleanFilename"], _ARCHIVE_CONFIG.get("diskHighWatermarkPercent", 85.0),
              _ARCHIVE_CONFIG.get("diskLowWatermarkPercent", 75.0), _ARCHIVE_CONFIG["diskWatermarkGB"])
 
-    if _ARCHIVE_CONFIG["autoArchive"] and _ARCHIVE_CONFIG["defaultDir"]:
+    if _ARCHIVE_CONFIG["autoArchive"] and _ARCHIVE_CONFIG["defaultDir"] and upload_to_cloud_enabled():
         asyncio.create_task(_auto_archive_sweep())
 
+    return {"ok": True, "config": _archive_config_public()}
+
+
+@router.post("/archive/nas-local-first/dismiss")
+async def archive_nas_local_first_dismiss():
+    """设置页「知道了」：关掉 NAS 本地优先一次性收敛提示条（以后不再出现）。"""
+    dismiss_nas_local_first_prompt()
     return {"ok": True, "config": _archive_config_public()}
 
 

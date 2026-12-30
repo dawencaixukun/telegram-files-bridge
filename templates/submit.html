@@ -248,7 +248,7 @@
         <select id="submitDiskPick" class="input sm" style="max-width:240px;">
           <option value="" {% if not last_disk_choice() %}selected{% endif %}>自动（剩余最多的盘）</option>
           {% for d in _msS.disks if d.exists and d.state != 'missing' %}
-          <option value="{{ d.path }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }}（剩 {{ (d.free / 1073741824)|round(1) }} GB{{ ' · 已满' if d.state == 'full' else '' }}）</option>
+          <option value="{{ d.path }}" data-path="{{ d.path }}" data-free-gb="{{ (d.free / 1073741824)|round(0)|int }}" data-total="{{ d.total }}" data-used-pct="{{ (d.usedPct * 100)|round(1) }}" data-state="{{ d.state }}" {% if last_disk_choice() == d.path %}selected{% endif %}>{{ d.name }}（剩 {{ (d.free / 1073741824)|round(1) }} GB{{ ' · 已满' if d.state == 'full' else '' }}）</option>
           {% endfor %}
         </select>
         <span class="hint" id="submitDiskHint"></span>
@@ -257,7 +257,36 @@
       (function(){
         var sel = document.getElementById('submitDiskPick');
         if (!sel || !window.fetch) return;
+        function fmtSaveLoc(total, free){
+          var tt = total >= 1099511627776 ? (total / 1099511627776).toFixed(1) + 'T' : Math.round(total / 1073741824) + 'G';
+          return '剩余 ' + Math.round(free / 1073741824) + 'G / 共 ' + tt;
+        }
+        function updSaveLoc(){
+          var opt = sel.options[sel.selectedIndex];
+          if (!opt) return;
+          if (opt.value === '') {  // 自动：取剩余最多的盘
+            var best = -1, bestOpt = null;
+            for (var i = 0; i < sel.options.length; i++) {
+              var o = sel.options[i];
+              if (!o.value) continue;
+              var f = Number(o.getAttribute('data-free-gb') || 0);
+              if (bestOpt === null || f > best) { best = f; bestOpt = o; }
+            }
+            if (bestOpt) opt = bestOpt;
+          }
+          var pEl = document.getElementById('submitSaveLocPath');
+          var nEl = document.getElementById('submitSaveLocNum');
+          var bEl = document.getElementById('submitSaveLocBar');
+          if (pEl) pEl.textContent = opt.getAttribute('data-path') || opt.value || '';
+          if (nEl) nEl.textContent = fmtSaveLoc(Number(opt.getAttribute('data-total') || 0), Number(opt.getAttribute('data-free-gb') || 0) * 1073741824);
+          if (bEl) {
+            bEl.style.width = Math.min(Number(opt.getAttribute('data-used-pct') || 0), 100) + '%';
+            var st = opt.getAttribute('data-state') || '';
+            bEl.style.background = st === 'full' ? 'var(--err)' : (st === 'warn' ? 'var(--warn)' : 'var(--ok)');
+          }
+        }
         sel.addEventListener('change', function(){
+          updSaveLoc();
           fetch('/api/storage/disk-choice', {method:'POST', headers:{'Content-Type':'application/json'},
             body: JSON.stringify({path: sel.value})}).then(function(r){return r.json();}).then(function(d){
               var h = document.getElementById('submitDiskHint');
@@ -266,6 +295,24 @@
         });
       })();
       </script>
+      {% endif %}
+
+      {% if deployment_mode() == 'nas' %}
+      {% set _nsSave = nas_storage() if (nas_storage is defined and nas_storage()) else none %}
+      {% if _nsSave and _nsSave.configured and (_nsSave.disks|selectattr('exists')|list) %}
+      {% set _liveD = _nsSave.disks|selectattr('exists')|list %}
+      {% set _hitD = (_liveD|selectattr('path', 'equalto', last_disk_choice())|list) if last_disk_choice() else [] %}
+      {% set _selD = (_hitD|first) if _hitD else (_liveD|sort(attribute='free', reverse=true)|list|first) %}
+      {# 保存位置 + 磁盘剩余空间：NAS 本地优先的第一行 #}
+      <div class="sl-save-loc" id="submitSaveLoc" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;font-size:13px;">
+        <span class="muted">保存位置</span>
+        <b class="mono" id="submitSaveLocPath">{{ _selD.path }}</b>
+        <span style="flex:1 1 140px;min-width:120px;max-width:260px;height:6px;border-radius:99px;background:var(--glass-bg-strong);overflow:hidden;">
+          <span id="submitSaveLocBar" style="display:block;height:100%;width:{{ [(_selD.usedPct * 100), 100]|min }}%;background:{{ 'var(--err)' if _selD.state == 'full' else ('var(--warn)' if _selD.state == 'warn' else 'var(--ok)') }};"></span>
+        </span>
+        <span class="tnum" id="submitSaveLocNum">剩余 {{ (_selD.free / 1073741824)|round(0)|int }}G / 共 {% if _selD.total >= 1099511627776 %}{{ (_selD.total / 1099511627776)|round(1) }}T{% else %}{{ (_selD.total / 1073741824)|round(0)|int }}G{% endif %}</span>
+      </div>
+      {% endif %}
       {% endif %}
 
       <div class="sl-editor">
@@ -280,7 +327,7 @@
         <div class="sl-cfg-head">
           <span class="sl-cfg-title">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-sliders"/></svg>
-            下载与归档配置
+            {{ '下载配置' if deployment_mode() == 'nas' else '下载与归档配置' }}
           </span>
           <a class="sl-cfg-link" href="/settings">前往系统设置
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-arrow-right"/></svg>
@@ -289,7 +336,15 @@
 
         <!-- 只读展示 GET /archive/config 返回的真实生效配置，不提供假开关 -->
         <template x-if="archiveCfg">
-          <div class="sl-cfg-grid">
+          <div>
+            {# NAS 本地优先：「上传到网盘」关着时归档五格整组收起，只留一行折叠条 #}
+            <div class="sl-cfg-fold" x-show="archiveCfg.deploymentMode === 'nas' && !archiveCfg.uploadToCloud" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:var(--glass-bg-strong);font-size:13px;">
+              <span>上传到网盘：关闭 · 下载完留在本地</span>
+              <a class="sl-cfg-link" href="/settings#archive">去设置开启
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-arrow-right"/></svg>
+              </a>
+            </div>
+            <div class="sl-cfg-grid" x-show="archiveCfg.deploymentMode !== 'nas' || archiveCfg.uploadToCloud">
             <div class="sl-cfg-item span2">
               <span class="sl-cfg-k">归档目标目录</span>
               <span class="sl-cfg-v" :class="archiveCfg.defaultDir ? 'mono' : 'muted'" x-text="archiveCfg.defaultDir || '未设置'"></span>
@@ -312,6 +367,10 @@
             <div class="sl-cfg-item">
               <span class="sl-cfg-k">归档后删除本地</span>
               <span class="sl-cfg-v" x-text="archiveCfg.deleteLocal ? '开启' : '关闭'"></span>
+            </div>
+            <div class="sl-cfg-item span2" x-show="archiveCfg.deleteLocal">
+              <span style="font-size:12px;color:var(--warn);">归档成功后会删掉本地文件，只留网盘副本</span>
+            </div>
             </div>
           </div>
         </template>

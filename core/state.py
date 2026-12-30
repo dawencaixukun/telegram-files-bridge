@@ -85,6 +85,13 @@ _ARCHIVE_CONFIG: Dict[str, Any] = {
     "publicBaseUrl": "",
     "policy": "overwrite",
     "deleteLocal": False,
+    # 「上传到网盘」总开关（spec-nas-local-first §3.4）：None = 未显式设置，
+    # 按部署形态取默认——NAS 默认 false（本地优先），VPS 默认 true（老行为不变）。
+    "uploadToCloud": None,
+    # NAS 本地优先一次性收敛标记（spec-nas-local-first §3.2，存在 .archive_config.json 里）：
+    # nasLocalFirstV1=已跑过一次（之后不再覆盖用户手动值）；nasLocalFirstPrompt=设置页提示条待展示
+    "nasLocalFirstV1": False,
+    "nasLocalFirstPrompt": False,
     "cleanFilename": True,
     # 按文件名关键词分流归档目录：[{id, keyword, dir, enabled}]。
     # 未显式指定目录时生效（插件推送成品、自动归档默认分支）。
@@ -753,10 +760,15 @@ def _archive_save() -> None:
         log.warning("归档日志持久化失败: %s", e)
 
 
+_ARCHIVE_CONFIG_ON_DISK = False  # 磁盘上是否已有 .archive_config.json（全新装为 False）
+
+
 def _archive_config_load() -> None:
+    global _ARCHIVE_CONFIG_ON_DISK
     try:
         d = load_json(_ARCHIVE_CONFIG_FILE)
         if isinstance(d, dict):
+            _ARCHIVE_CONFIG_ON_DISK = True
             if "autoArchive" in d:
                 _ARCHIVE_CONFIG["autoArchive"] = bool(d["autoArchive"])
             if "defaultDir" in d:
@@ -769,6 +781,12 @@ def _archive_config_load() -> None:
                 _ARCHIVE_CONFIG["policy"] = "skip" if str(d["policy"]).lower() == "skip" else "overwrite"
             if "deleteLocal" in d:
                 _ARCHIVE_CONFIG["deleteLocal"] = bool(d["deleteLocal"])
+            if "uploadToCloud" in d:
+                _ARCHIVE_CONFIG["uploadToCloud"] = bool(d["uploadToCloud"])
+            if "nasLocalFirstV1" in d:
+                _ARCHIVE_CONFIG["nasLocalFirstV1"] = bool(d["nasLocalFirstV1"])
+            if "nasLocalFirstPrompt" in d:
+                _ARCHIVE_CONFIG["nasLocalFirstPrompt"] = bool(d["nasLocalFirstPrompt"])
             if "cleanFilename" in d:
                 _ARCHIVE_CONFIG["cleanFilename"] = bool(d["cleanFilename"])
             if "keywordDirs" in d:
@@ -808,6 +826,10 @@ def _archive_config_public() -> Dict[str, Any]:
         "publicBaseUrl": str(_ARCHIVE_CONFIG.get("publicBaseUrl") or ""),
         "policy": str(_ARCHIVE_CONFIG.get("policy") or "overwrite"),
         "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal")),
+        # 网盘上传总开关（NAS 本地优先）：按部署形态给默认值，见 upload_to_cloud_enabled()
+        "uploadToCloud": upload_to_cloud_enabled(),
+        "deploymentMode": deployment_mode(),
+        "nasLocalFirstPrompt": bool(_ARCHIVE_CONFIG.get("nasLocalFirstPrompt")),
         "cleanFilename": bool(_ARCHIVE_CONFIG.get("cleanFilename", True)),
         # 关键词分流规则（前端列表编辑器直接读写，需原样返回）
         "keywordDirs": _keyword_dirs_clean(_ARCHIVE_CONFIG.get("keywordDirs")),
@@ -826,6 +848,18 @@ def _archive_config_public() -> Dict[str, Any]:
             "lastHitAt": float(stats.get("lastHitAt") or 0.0),
         }
     }
+
+
+def upload_to_cloud_enabled() -> bool:
+    """「上传到网盘」总开关（spec-nas-local-first §3.4）。
+
+    未显式设置（None）时按部署形态取默认：NAS 默认关（本地优先，网盘是可选插件），
+    VPS 默认开（与现有行为完全一致，老配置里没有这个键也照旧上传）。
+    """
+    v = _ARCHIVE_CONFIG.get("uploadToCloud")
+    if v is None:
+        return deployment_mode() != "nas"
+    return bool(v)
 
 
 def _subs_load() -> None:
@@ -1027,6 +1061,37 @@ def quiet_mask_enabled() -> bool:
 def deployment_mode() -> str:
     """当前部署形态：'vps'（默认）或 'nas'。决定默认 UI、云端预热与体检项裁剪。"""
     return "nas" if _UI_CONFIG.get("deployment_mode") == "nas" else "vps"
+
+
+def _nas_local_first_migrate() -> bool:
+    """NAS 本地优先一次性收敛（spec-nas-local-first §3.2）。
+
+    只在 NAS 且没跑过时执行一次：把 autoArchive / deleteLocal / uploadToCloud 置关闭，
+    记录是否需要给设置页提示条（只有「老实例原来开着」才提示，全新装不提示）。
+    之后用户手动打开的值不会再被覆盖（标记已存在）；VPS 完全不触发。
+    """
+    if deployment_mode() != "nas":
+        return False
+    if _ARCHIVE_CONFIG.get("nasLocalFirstV1"):
+        return False
+    was_auto = bool(_ARCHIVE_CONFIG.get("autoArchive"))
+    was_del = bool(_ARCHIVE_CONFIG.get("deleteLocal"))
+    legacy = bool(_ARCHIVE_CONFIG_ON_DISK)
+    _ARCHIVE_CONFIG["autoArchive"] = False
+    _ARCHIVE_CONFIG["deleteLocal"] = False
+    _ARCHIVE_CONFIG["uploadToCloud"] = False
+    _ARCHIVE_CONFIG["nasLocalFirstV1"] = True
+    _ARCHIVE_CONFIG["nasLocalFirstPrompt"] = bool(legacy and (was_auto or was_del))
+    _archive_config_save()
+    log.info("NAS 本地优先收敛（一次性）：autoArchive %s→关闭, deleteLocal %s→关闭, uploadToCloud→关闭（旧配置=%s, 提示条=%s）",
+             was_auto, was_del, legacy, _ARCHIVE_CONFIG["nasLocalFirstPrompt"])
+    return True
+
+
+def dismiss_nas_local_first_prompt() -> None:
+    """设置页「知道了」：关掉一次性收敛提示条，之后不再出现。"""
+    _ARCHIVE_CONFIG["nasLocalFirstPrompt"] = False
+    _archive_config_save()
 
 
 def nas_data_dir() -> str:
@@ -1503,6 +1568,7 @@ _subs_load()
 _watch_seen_load()
 _notify_config_load()
 _ui_config_load()
+_nas_local_first_migrate()  # 必须在 _ui_config_load() 之后：deployment_mode() 方能判定 NAS
 _openlist_load()
 _custom_notes_load()
 _downloaded_registry_load()
