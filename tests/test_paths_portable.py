@@ -118,3 +118,25 @@ class LauncherSidecarTest(unittest.TestCase):
             self.assertNotEqual(got, taken)
         finally:
             s.close()
+
+
+class M3u8FfmpegResolverTest(unittest.TestCase):
+    """m3u8 合并必须走统一 ffmpeg 解析（便携包 bin/ffmpeg.exe），不能写死 /usr/bin/ffmpeg。"""
+
+    def test_m3u8_uses_bundled_resolver(self):
+        src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "services", "m3u8_service.py"), encoding="utf-8").read()
+        self.assertNotIn('"/usr/bin/ffmpeg"', src)
+        self.assertIn("from services.thumb_common import ffmpeg_bin as _ffmpeg_tool", src)
+        self.assertGreaterEqual(src.count("ffmpeg_bin = _ffmpeg_tool()"), 2)
+        self.assertIn("未找到 ffmpeg", src)
+
+    def test_package_guide_present(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        guide = os.path.join(root, "packaging", "使用说明.txt")
+        txt = open(guide, encoding="utf-8-sig").read()
+        for kw in ("ffmpeg.exe", "ffprobe.exe", "抽帧", "重命名", "m3u8", "data"):
+            self.assertIn(kw, txt)
+        build = open(os.path.join(root, "packaging", "build_win_poc.ps1"),
+                     encoding="utf-8-sig").read()
+        self.assertIn("使用说明.txt", build)

@@ -61,6 +61,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $out 'bin') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'data') | Out-Null
 Set-Content -Encoding UTF8 (Join-Path $out 'data\.keep') -Value '便携数据目录：首次双击 tgb.exe 后自动在此落盘（data/logs/launcher.log 等）。'
 Copy-Item (Join-Path $binDir '*') (Join-Path $out 'bin') -Force -Recurse
+Copy-Item (Join-Path $root 'packaging\使用说明.txt') (Join-Path $out '使用说明.txt') -Force
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 @"
 tgb 便携包出包清单（$stamp 构建）
@@ -69,6 +70,7 @@ tgb 便携包出包清单（$stamp 构建）
 - rqbit: 官方 v9.1.0 rqbit.exe（ikatson/rqbit，与 docker-compose 钉版一致）
 - ffmpeg/ffprobe: gyan.dev essentials_build（ffmpeg.org 官方推荐）
 运行：双击 tgb.exe（无控制台窗口），自动开浏览器进 /init；数据落同目录 data\，日志 data\logs\launcher.log。
+使用说明：包根目录 使用说明.txt（组件用途、端口、日志、升级办法）。
 升级组件：替换 bin\ 里对应 exe 即可，版本号以官方发布为准。
 "@ | Set-Content -Encoding UTF8 (Join-Path $out 'bin\VERSIONS.txt')
 Write-Host "产物: $out（双击 tgb.exe；bin\ 已捆官方 OpenList/rqbit/ffmpeg）"

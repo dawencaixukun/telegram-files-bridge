@@ -28,6 +28,7 @@ from core.config import BASE_DIR
 from core import paths
 from core.state_io import load_json, save_json
 from services.proxy_service import httpx_kwargs_for_url as _proxy_kw
+from services.thumb_common import ffmpeg_bin as _ffmpeg_tool
 
 log = logging.getLogger("m3u8_service")
 
@@ -834,7 +835,12 @@ async def _download_worker(task_id: str) -> None:
                         sfile = os.path.join(tmp_dir, f"seg_{s['idx']:06d}.ts")
                         with open(sfile, "rb") as sf:
                             shutil.copyfileobj(sf, out_f)
-                ffmpeg_bin = "/usr/bin/ffmpeg" if os.path.exists("/usr/bin/ffmpeg") else "ffmpeg"
+                # ffmpeg 统一走 thumb_common.ffmpeg_bin()：FFMPEG_BIN > 便携包 bin/ > 系统路径
+                # （原来写死 /usr/bin/ffmpeg 或 PATH，Windows 便携包里找不到捆绑的 ffmpeg.exe）
+                ffmpeg_bin = _ffmpeg_tool()
+                if not ffmpeg_bin:
+                    raise RuntimeError("未找到 ffmpeg：请确认便携包 bin/ 里有 ffmpeg.exe，"
+                                       "或设置环境变量 FFMPEG_BIN")
                 cmd = [
                     ffmpeg_bin, "-y",
                     "-i", frag_path,
@@ -864,7 +870,10 @@ async def _download_worker(task_id: str) -> None:
                         sname = f"seg_{s['idx']:06d}.ts"
                         cf.write(f"file '{sname}'\n")
 
-                ffmpeg_bin = "/usr/bin/ffmpeg" if os.path.exists("/usr/bin/ffmpeg") else "ffmpeg"
+                ffmpeg_bin = _ffmpeg_tool()
+                if not ffmpeg_bin:
+                    raise RuntimeError("未找到 ffmpeg：请确认便携包 bin/ 里有 ffmpeg.exe，"
+                                       "或设置环境变量 FFMPEG_BIN")
                 cmd = [
                     ffmpeg_bin, "-y",
                     "-f", "concat",
