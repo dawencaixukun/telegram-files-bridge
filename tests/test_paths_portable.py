@@ -140,3 +140,47 @@ class M3u8FfmpegResolverTest(unittest.TestCase):
         build = open(os.path.join(root, "packaging", "build_win_poc.ps1"),
                      encoding="utf-8-sig").read()
         self.assertIn("使用说明.txt", build)
+
+
+class LauncherTrayTest(unittest.TestCase):
+    """托盘退出入口 + 单实例（gtask_51eef4932f）：无控制台窗口下必须有能退出的路。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cls.root = root
+        spec = importlib.util.spec_from_file_location(
+            "win_launcher_t", os.path.join(root, "packaging", "win_launcher.py"))
+        cls.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launcher)
+        cls.tray_src = open(os.path.join(root, "packaging", "win_tray.py"), encoding="utf-8").read()
+        cls.guide = open(os.path.join(root, "packaging", "使用说明.txt"), encoding="utf-8-sig").read()
+
+    def test_tray_menu_items_present(self):
+        self.assertIn("打开页面", self.tray_src)
+        self.assertIn("退出", self.tray_src)
+        self.assertIn('s.Shell_NotifyIconW(NIM_ADD', self.tray_src)
+
+    def test_launcher_wires_tray_and_graceful_quit(self):
+        src = open(os.path.join(self.root, "packaging", "win_launcher.py"), encoding="utf-8").read()
+        for marker in ("_start_tray", "should_exit", "stop_sidecars(procs)",
+                       "_running_instance_port", "_write_instance", "TGB_AUTOQUIT_SEC"):
+            self.assertIn(marker, src)
+
+    def test_single_instance_helper(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(self.launcher._running_instance_port(td))
+            self.launcher._write_instance(td, 8123)
+            with mock.patch.object(self.launcher, "_health_ok", return_value=True):
+                self.assertEqual(self.launcher._running_instance_port(td), 8123)
+            with mock.patch.object(self.launcher, "_health_ok", return_value=False):
+                self.assertIsNone(self.launcher._running_instance_port(td))  # 过期文件不算
+            self.launcher._clear_instance(td, 8123)
+            with mock.patch.object(self.launcher, "_health_ok", return_value=True):
+                self.assertIsNone(self.launcher._running_instance_port(td))
+
+    def test_guide_exit_wording_fixed(self):
+        self.assertIn("托盘", self.guide)
+        self.assertIn("右键 → 退出", self.guide)
+        self.assertNotIn("关掉托盘/命令行窗口即停止", self.guide)

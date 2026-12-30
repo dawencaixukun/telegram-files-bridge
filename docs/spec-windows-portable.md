@@ -36,6 +36,10 @@
     环境变量 `FFMPEG_BIN`/`FFPROBE_BIN` > 程序旁 `bin/` > PATH。
   - 包目录布局一眼可懂：`tgb.exe` 同级 `data/`（配置/下载/日志全在这）+ `bin/`（工具）；
     `bin/VERSIONS.txt` 是出包清单，升级组件只换 `bin/` 里的 exe。
+"- 托盘退出入口（gtask_51eef4932f）：`packaging/win_tray.py` 纯 ctypes（无第三方依赖）托盘图标，
+  右键菜单「打开页面 / 退出」；退出走 uvicorn `should_exit` 优雅停服务 → 收 OpenList/rqbit →
+  删 `data/state/launcher.json`，不留后台进程。单实例：再双击 `tgb.exe` 发现已有实例在跑
+  （launcher.json + `/health` 验真）就直接开已有页面并退出，不报端口占用。
 - 实测（2026-12-30，干净目录）：windowed 启动 → `/health` 200、`/init` 200；
   捆绑 OpenList 5244 与 rqbit 3030 均 200；杀掉进程后三端口全关、无残留进程；
   `data/state` 跨重启保留。ffmpeg 为 gyan essentials 9.1（本机下载后放入并验证可执行）。

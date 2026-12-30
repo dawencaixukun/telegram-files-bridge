@@ -1,16 +1,21 @@
 # -*- coding: utf-8 -*-
 """Windows 便携 exe 启动器（PyInstaller 入口，windowed 无控制台）。
 
-双击 tgb.exe 的行为（designer 三点口径，其他平台不适用）：
+双击 tgb.exe 的行为（designer 口径 + 托盘退出入口，其他平台不适用）：
 1. 不弹黑控制台、不要求管理员权限；日志落 data/logs/launcher.log；
-2. 端口：BRIDGE_PORT 显式指定且被占 → 弹窗说明港口可能被占用，给「换空闲端口」或退出；
-   未指定时自动挑 8000 起的空闲端口。服务就绪后自动开浏览器进 /init；
-3. bin/ 里捆了官方现成组件（OpenList / rqbit / ffmpeg）的，端口空闲时顺手拉起
+2. 单实例：已有实例在跑时，直接把浏览器开到那个实例的页面然后退出，
+   不再报端口占用（实例端口记在 data/state/launcher.json）；
+3. 无显式 BRIDGE_PORT 时自动挑空闲端口（8000 起顺延）；显式端口被别的程序占了才弹窗
+   「端口可能被占用」，给「重试（换空闲端口）/取消」+ 日志位置；
+4. 系统托盘图标（右下角）：右键菜单「打开页面 / 退出」——退出会先停服务、再收掉捆绑的
+   OpenList / rqbit，不留后台进程；
+5. bin/ 里捆了官方现成组件（OpenList / rqbit / ffmpeg）的，端口空闲时顺手拉起
    （隐藏窗口、日志进 data/logs/），关 exe 时一并收掉；缺了就跳过、不报错。
 
 Linux/NAS 继续 uvicorn bridge_server:app 老路子，与此文件无关。
 """
 import ctypes
+import json
 import os
 import socket
 import subprocess
@@ -20,7 +25,6 @@ import time
 import urllib.request
 import webbrowser
 
-# 便携模式显式标定（冻结态本就自动，此处防源码随手双击测试时落错地方）
 os.environ.setdefault("TGB_PORTABLE", "1")
 
 
@@ -46,6 +50,18 @@ def _free_port(preferred: int) -> int:
     return port
 
 
+def _health_ok(port: int, timeout: float = 1.5) -> bool:
+    """该端口上是不是我们自己的 tgb 服务（/health 200 且返回 ok）。"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/health", timeout=timeout) as r:
+            if r.status != 200:
+                return False
+            body = r.read(4096).decode("utf-8", "replace")
+            return '"ok":true' in body.replace(" ", "")
+    except Exception:
+        return False
+
+
 def _wait_ready(url: str, timeout: float = 60.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -59,19 +75,54 @@ def _wait_ready(url: str, timeout: float = 60.0) -> bool:
 
 
 def _msgbox(text: str, title: str, retry_cancel: bool = False) -> int:
-    """Windows 消息框（无控制台模式下 print 看不见，失败必须弹窗说清）。返回值同 MessageBoxW。"""
+    """Windows 消息框（无控制台模式下 print 看不见，失败必须弹窗说清）。"""
     try:
-        flags = 0x30  # MB_ICONWARNING | MB_OK
-        if retry_cancel:
-            flags = 0x35  # MB_RETRYCANCEL | MB_ICONWARNING
+        flags = 0x35 if retry_cancel else 0x30
         return ctypes.windll.user32.MessageBoxW(None, text, title, flags)
     except Exception:
         return 2
 
 
-# ----------------------------------------------------------------------
-# 捆绑组件（bin/）：官方现成二进制，只认端口空闲 + 文件存在，拉起失败不阻主服务
-# ----------------------------------------------------------------------
+# ---- 单实例记号：data/state/launcher.json {port, pid} ----
+
+def _instance_file(data_dir: str) -> str:
+    return os.path.join(data_dir, "state", "launcher.json")
+
+
+def _running_instance_port(data_dir: str):
+    """已有实例在跑则返回它的端口（/health 验真，不信过期文件）；否则 None。"""
+    try:
+        with open(_instance_file(data_dir), encoding="utf-8") as f:
+            doc = json.load(f) or {}
+        port = int(doc.get("port") or 0)
+    except Exception:
+        return None
+    if port and _health_ok(port):
+        return port
+    return None
+
+
+def _write_instance(data_dir: str, port: int) -> None:
+    try:
+        path = _instance_file(data_dir)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"port": int(port), "pid": os.getpid()}, f)
+    except Exception:
+        pass
+
+
+def _clear_instance(data_dir: str, port: int) -> None:
+    try:
+        with open(_instance_file(data_dir), encoding="utf-8") as f:
+            doc = json.load(f) or {}
+        if int(doc.get("port") or 0) == int(port):
+            os.remove(_instance_file(data_dir))
+    except Exception:
+        pass
+
+
+# ---- 捆绑组件（bin/）：官方现成二进制，只在端口空闲时拉起 ----
 
 def sidecar_commands(program_dir: str, data_dir: str):
     """(name, port, [args], log_name, [dirs]) 列表：命令构造纯函数，方便单测。"""
@@ -132,6 +183,23 @@ def stop_sidecars(procs: list) -> None:
             pass
 
 
+def _start_tray(tip: str, on_open, on_quit):
+    """拉起托盘（Windows only）；失败返回 None，不影响主服务。"""
+    try:
+        if os.name != "nt":
+            return None
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        from win_tray import TrayIcon
+        tray = TrayIcon(tip, on_open, on_quit)
+        if tray.start():
+            return tray
+    except Exception as e:  # noqa: BLE001
+        print(f"[tgb] 托盘图标启动失败（不影响使用）：{e}", flush=True)
+    return None
+
+
 def main() -> int:
     os.environ.setdefault("BRIDGE_HOST", "127.0.0.1")
 
@@ -146,6 +214,13 @@ def main() -> int:
         sys.stderr = log_fh
     except Exception:
         log_fh = None
+
+    # 单实例：已有实例在跑 → 直接开它的页面，然后本进程退出（不报端口占用）
+    running_port = _running_instance_port(data_dir)
+    if running_port:
+        print(f"[tgb] 已有实例在跑（端口 {running_port}），直接打开页面", flush=True)
+        webbrowser.open(f"http://127.0.0.1:{running_port}/init")
+        return 0
 
     explicit = bool(os.environ.get("BRIDGE_PORT"))
     try:
@@ -166,9 +241,36 @@ def main() -> int:
     os.environ["BRIDGE_PORT"] = str(port)
     base = f"http://127.0.0.1:{port}"
     print(f"[tgb] 便携版启动中：{base}（日志 data/logs/launcher.log）", flush=True)
+    _write_instance(data_dir, port)
 
     procs: list = []
     start_sidecars(program_dir, data_dir, log_dir, procs)
+
+    state = {"server": None, "tray": None, "quitting": False}
+
+    def _open_page() -> None:
+        webbrowser.open(base + "/init")
+
+    def _quit() -> None:
+        if state["quitting"]:
+            return
+        state["quitting"] = True
+        print("[tgb] 托盘退出：正在停服务…", flush=True)
+        try:
+            if state["server"] is not None:
+                state["server"].should_exit = True  # uvicorn 主循环检测后优雅退出
+        except Exception:
+            pass
+
+    state["tray"] = _start_tray(f"tgb 便携版 · 端口 {port}", _open_page, _quit)
+
+    # 测试钩子：设 TGB_AUTOQUIT_SEC=N（秒）后自动走一遍「退出」，用来验退出路径会停服务+收组件
+    _auto = os.environ.get("TGB_AUTOQUIT_SEC", "").strip()
+    if _auto:
+        try:
+            threading.Timer(float(_auto), _quit).start()
+        except ValueError:
+            pass
 
     def _open_browser() -> None:
         if _wait_ready(base, timeout=60.0):
@@ -178,15 +280,26 @@ def main() -> int:
                     f"请看日志：{log_dir} 的 launcher.log，"
                     f"把最后几十行发出来就能定位。",
                     "tgb 便携版")
+            _quit()
 
     threading.Thread(target=_open_browser, daemon=True).start()
 
     import uvicorn
-    import bridge_server  # 直接引用 app 对象：冻结时字符串导入找不到模块，必须显式拉起分析
+    import bridge_server  # 直接引用 app 对象：冻结时字符串导入找不到模块
     try:
-        uvicorn.run(bridge_server.app, host="127.0.0.1", port=port, reload=False)
+        cfg = uvicorn.Config(bridge_server.app, host="127.0.0.1", port=port, log_level="info")
+        server = uvicorn.Server(cfg)
+        state["server"] = server
+        server.run()
     finally:
+        try:
+            if state["tray"] is not None:
+                state["tray"].stop()
+        except Exception:
+            pass
         stop_sidecars(procs)
+        _clear_instance(data_dir, port)
+        print("[tgb] 已退出：服务已停、组件已收", flush=True)
         if log_fh is not None:
             try:
                 log_fh.close()

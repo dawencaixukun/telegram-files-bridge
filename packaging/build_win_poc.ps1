@@ -51,6 +51,7 @@ if (-not (Test-Path (Join-Path $binDir 'ffmpeg.exe'))) {
   --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto `
   --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto `
   --hidden-import uvicorn.lifespan.on `
+  --hidden-import win_tray --paths packaging `
   --collect-submodules core --collect-submodules services --collect-submodules routers `
   packaging\win_launcher.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller 失败" }
