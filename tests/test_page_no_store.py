@@ -37,6 +37,32 @@ class PageNoStoreTest(unittest.TestCase):
             self.assertEqual(r.status_code, 200, p)
             self.assertEqual(r.headers.get("cache-control"), "no-store", p)
 
+    def test_all_html_pages_no_store(self):
+        """任意服务端渲染的 HTML 页面都带 no-store（/submit、/settings 等同样不能被缓存）。"""
+        from fastapi.responses import HTMLResponse
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def _mw(request, call_next):
+            return await security_headers(request, call_next)
+
+        @app.get("/page")
+        async def _page():
+            return HTMLResponse("<!doctype html><title>x</title>")
+
+        @app.get("/asset.css")
+        async def _css():
+            from fastapi.responses import PlainTextResponse as _P
+            return _P("body{}", media_type="text/css",
+                      headers={"Cache-Control": "public, max-age=86400"})
+
+        c = TestClient(app)
+        r = c.get("/page")
+        self.assertEqual(r.headers.get("cache-control"), "no-store")
+        # 非 HTML 的缓存策略不被覆盖
+        r2 = c.get("/asset.css")
+        self.assertEqual(r2.headers.get("cache-control"), "public, max-age=86400")
+
     def test_other_pages_untouched(self):
         c = _client()
         r = c.get("/")

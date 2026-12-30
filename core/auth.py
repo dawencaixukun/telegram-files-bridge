@@ -251,6 +251,11 @@ async def security_headers(request: Request, call_next):
     p = request.url.path
     if p in _NO_STORE_PAGES or p.startswith(("/init/", "/onboarding/")):
         resp.headers["Cache-Control"] = "no-store"
+    # 服务端渲染的 HTML 页面一律不缓存：改版后浏览器拿旧 HTML 会按旧分支文案/旧配置
+    # 渲染（owner 在飞牛上看到的还是 VPS 文案的「下载与归档配置」就是浏览器缓存了旧页）。
+    # 静态资源（css/js/图片）不是 text/html，各有自己的版本戳/缓存策略，不受影响。
+    elif str(resp.headers.get("content-type", "")).lower().startswith("text/html"):
+        resp.headers["Cache-Control"] = "no-store"
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
