@@ -9,25 +9,31 @@ from unittest import mock
 from core import paths
 
 
+def _fake_exe() -> str:
+    return os.path.join(tempfile.gettempdir(), "tgb-poc", "tgb.exe")
+
+
 class DefaultRootTest(unittest.TestCase):
     def test_env_wins_over_everything(self):
         with mock.patch.dict(os.environ, {"TG_DATA_DIR": "/somewhere/custom"}):
             self.assertEqual(paths.default_root(), "/somewhere/custom")
         with mock.patch.dict(os.environ, {"TG_DATA_DIR": "/somewhere/custom"}), \
              mock.patch.object(sys, "frozen", True, create=True), \
-             mock.patch.object(sys, "executable", r"C:\tgb\tgb.exe"):
+             mock.patch.object(sys, "executable", _fake_exe()):
             self.assertEqual(paths.default_root(), "/somewhere/custom")
 
     def test_frozen_defaults_beside_exe(self):
+        exe = _fake_exe()
         with mock.patch.dict(os.environ, {"TG_DATA_DIR": ""}), \
              mock.patch.object(sys, "frozen", True, create=True), \
-             mock.patch.object(sys, "executable", r"C:\tgb\tgb.exe"):
+             mock.patch.object(sys, "executable", exe):
             self.assertTrue(paths.is_portable_mode())
-            self.assertEqual(paths.default_root(), os.path.join(r"C:\tgb", "data"))
+            self.assertEqual(paths.default_root(),
+                             os.path.join(os.path.dirname(exe), "data"))
 
     def test_portable_env_defaults_beside_program(self):
         with mock.patch.dict(os.environ, {"TG_DATA_DIR": "", "TGB_PORTABLE": "1"}):
-            self.assertFalse(hasattr(sys, "frozen") and getattr(sys, "frozen", False))
+            self.assertFalse(getattr(sys, "frozen", False))
             got = paths.default_root()
             self.assertTrue(got.endswith("data"))
             self.assertEqual(os.path.dirname(got), paths.program_dir())
@@ -45,10 +51,6 @@ class DefaultRootTest(unittest.TestCase):
         self.assertEqual(paths.program_dir(), expected)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BundledBinTest(unittest.TestCase):
     """便携包 bin/ 捆绑工具解析：FFMPEG_BIN/FFPROBE_BIN > 捆绑 bin/ > PATH。"""
 
@@ -57,12 +59,13 @@ class BundledBinTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bindir = os.path.join(td, "bin")
             os.makedirs(bindir)
-            fake = os.path.join(bindir, "ffprobe.exe")
+            fake = os.path.join(bindir, "ffprobe.exe" if os.name == "nt" else "ffprobe")
             with open(fake, "wb") as f:
                 f.write(b"MZ")
             fake_mod = os.path.join(td, "services", "thumb_common.py")
             os.makedirs(os.path.dirname(fake_mod))
             with mock.patch.object(tc, "__file__", fake_mod), \
+                 mock.patch.object(tc.shutil, "which", return_value=""), \
                  mock.patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(tc.ffprobe_bin(), fake)
                 env_bin = os.path.join(td, "myffprobe.exe")
@@ -70,3 +73,7 @@ class BundledBinTest(unittest.TestCase):
                     f.write(b"MZ")
                 with mock.patch.dict(os.environ, {"FFPROBE_BIN": env_bin}):
                     self.assertEqual(tc.ffprobe_bin(), env_bin)
+
+
+if __name__ == "__main__":
+    unittest.main()
