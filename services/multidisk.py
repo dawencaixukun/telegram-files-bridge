@@ -99,7 +99,11 @@ def local_data_roots() -> List[str]:
     roots = [os.path.normpath(p.strip()) for p in raw.split(",") if p.strip()] if raw else []
     if roots:
         return roots
-    return [os.path.normpath(os.environ.get("TG_DATA_DIR", "/root/tg-files/app-data"))]
+    env = os.environ.get("TG_DATA_DIR", "").strip()
+    if env:
+        return [os.path.normpath(env)]
+    from core import paths as _paths
+    return [os.path.normpath(_paths.root())]
 
 
 def _raw_roots() -> List[str]:

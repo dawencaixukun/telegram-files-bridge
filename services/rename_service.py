@@ -823,7 +823,8 @@ async def scan(root: str = "", source: str = "",
 # ---------------- 抽帧与模型 ----------------
 
 async def _duration(bin_path: str, src: str) -> float:
-    probe = shutil.which("ffprobe") or ""
+    from services.thumb_common import ffprobe_bin as _ffprobe_bin
+    probe = _ffprobe_bin()
     if not probe:
         return 0.0
     try:

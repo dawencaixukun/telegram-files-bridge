@@ -36,3 +36,12 @@ htmlcov/
 *.session
 *.session-journal
 kurigram_poc.session*
+
+# Windows 便携构建产物与虚拟环境
+.venv-win-poc/
+dist/
+build/
+data/
+bin/
+tgb.spec
+buildpyi/

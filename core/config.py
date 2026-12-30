@@ -60,7 +60,9 @@ def _normalize_socks_proxy_scheme() -> None:
 _normalize_socks_proxy_scheme()
 _LOGIN_FAILURE_MAX = 10000
 
-APP_ROOT_DIR = os.environ.get("TG_DATA_DIR", "/root/tg-files/app-data")
+# 数据目录唯一入口在 core.paths.default_root()：TG_DATA_DIR > 便携模式（冻结 exe /
+# TGB_PORTABLE=1）程序旁 data/ > /root/tg-files/app-data（Linux/NAS/Docker 现状不变）
+APP_ROOT_DIR = paths.default_root()
 
 # ---------------------------------------------------------------------
 # pm-010：数据目录启动自检（NAS 批次 1）
@@ -81,7 +83,7 @@ def _check_data_dir(base: str) -> None:
     problems = []
     if not os.path.isdir(base):
         # 父目录不可写时 makedirs 会连父目录一起造，失败信息反而误导 —— 先探父级
-        parent = os.path.dirname(base.rstrip("/")) or "/"
+        parent = os.path.dirname(base.rstrip("/\\")) or ("/" if os.name != "nt" else os.path.splitdrive(base)[0] + "\\")
         if not os.access(parent, os.W_OK):
             problems.append(
                 f"数据目录的上级不可写：{parent}（NAS 上请把共享文件夹权限给到 docker 用户，"

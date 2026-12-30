@@ -693,7 +693,8 @@ def candidate_seek_points(duration: Any, batch: int = 0,
 
 async def probe_duration(src: str, timeout: float = 25.0) -> float:
     """ffprobe 探时长（本地文件/HTTP 直链 Range 读元数据，不整下）。"""
-    probe = shutil.which("ffprobe") or ""
+    from services.thumb_common import ffprobe_bin as _ffprobe_bin
+    probe = _ffprobe_bin()
     if not probe or not src:
         return 0.0
     try:

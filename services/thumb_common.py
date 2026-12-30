@@ -6,6 +6,7 @@ local_thumb（本地成品抽帧）与 thumb_frame（白/黑废图检测+云端�
 """
 import asyncio
 import os
+import sys
 import shutil
 import time
 from typing import Dict, Optional, Union
@@ -16,8 +17,36 @@ VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".flv", ".avi",
 _FFMPEG_CACHE: Dict[str, object] = {"bin": None, "checked": 0.0}
 
 
+def _bundled_bin(name: str) -> str:
+    """便携包捆绑的工具路径：exe 同目录 bin/（冻结）或仓库根 bin/（源码试跑）。"""
+    names = [name]
+    if os.name == "nt" and not name.endswith(".exe"):
+        names.append(name + ".exe")
+    roots = []
+    if getattr(sys, "frozen", False):
+        roots.append(os.path.dirname(os.path.abspath(sys.executable)))
+    roots.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for root in roots:
+        for cand_name in names:
+            cand = os.path.join(root, "bin", cand_name)
+            if os.path.exists(cand):
+                return cand
+    return ""
+
+
+def ffprobe_bin() -> str:
+    """ffprobe 路径（FFPROBE_BIN > 捆绑 bin/ > PATH），与 ffmpeg_bin 同一口径。"""
+    cand = str(os.environ.get("FFPROBE_BIN") or "").strip()
+    if cand and os.path.exists(cand):
+        return cand
+    bundled = _bundled_bin("ffprobe")
+    if bundled:
+        return bundled
+    return shutil.which("ffprobe") or ""
+
+
 def ffmpeg_bin() -> str:
-    """ffmpeg 可执行文件路径（FFMPEG_BIN 环境变量 > PATH > 常见绝对路径）。"""
+    """ffmpeg 可执行文件路径（FFMPEG_BIN 环境变量 > 捆绑 bin/ > PATH > 常见绝对路径）。"""
     now = time.monotonic()
     checked = float(_FFMPEG_CACHE.get("checked") or 0.0)
     if checked and now - checked < 60.0:
@@ -26,7 +55,7 @@ def ffmpeg_bin() -> str:
     if cand and os.path.exists(cand):
         found = cand
     else:
-        found = shutil.which("ffmpeg") or ""
+        found = _bundled_bin("ffmpeg") or shutil.which("ffmpeg") or ""
         if not found:
             for p in ("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg",
                       "/opt/homebrew/bin/ffmpeg"):

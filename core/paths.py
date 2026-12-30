@@ -17,10 +17,37 @@ unit 等外部引用继续可用），下一版本再清软链。
 import os
 import shutil
 import logging
+import sys
 
 log = logging.getLogger("bridge.paths")
 
 _DEFAULT_ROOT = "/root/tg-files/app-data"
+
+
+def program_dir() -> str:
+    """程序所在目录：冻结包（PyInstaller）取 exe 同目录，源码运行取仓库根。"""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def is_portable_mode() -> bool:
+    """便携模式：冻结成 exe，或显式 TGB_PORTABLE=1（Windows 上先 `python bridge_server.py`
+    试跑也能落点）。普通源码运行（Linux/NAS/Docker）不是便携模式，默认路径完全不变。"""
+    if getattr(sys, "frozen", False):
+        return True
+    return os.environ.get("TGB_PORTABLE", "").strip().lower() in ("1", "true", "yes")
+
+
+def default_root() -> str:
+    """数据目录默认值（唯一入口）：TG_DATA_DIR > 便携模式程序旁 data/ > 现网默认。
+    优先级与 docs/spec-windows-portable.md 一致：显式配置永远盖过自动落点。"""
+    env = os.environ.get("TG_DATA_DIR", "").strip()
+    if env:
+        return env
+    if is_portable_mode():
+        return os.path.join(program_dir(), "data")
+    return _DEFAULT_ROOT
 
 CATEGORIES = ("state", "secrets", "cache", "downloads", "logs", "backends")
 
@@ -68,7 +95,7 @@ def root() -> str:
     cfg = sys.modules.get("core.config")
     if cfg is not None and getattr(cfg, "APP_ROOT_DIR", ""):
         return cfg.APP_ROOT_DIR
-    return os.environ.get("TG_DATA_DIR", _DEFAULT_ROOT)
+    return default_root()
 
 
 def _join(cat: str, name: str = "") -> str:
