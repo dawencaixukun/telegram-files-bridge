@@ -12,7 +12,7 @@
 ## 0. 目标环境
 
 - **vps1（唯一真实验收环境）**：`<vps1-ip>`，SSH 端口 22，账号 `root`，本地 SSH 私钥登录。
-  本机 `~/.ssh/config` 里 `Host vps1 vps3` 都指向它；旧的 `vps1`（<old-vps-ip>）已改名 `vps-old-gcp`，`vps2` 不动。
+  本机 `~/.ssh/config` 里 `Host vps1 vps3` 都指向它；旧的 `vps1`（`<old-vps-ip>`）已改名 `vps-old-gcp`，`vps2` 不动。
   实机已装 `/usr/bin/ffmpeg` 与 `ffprobe`。
 - 服务：systemd 单元 `tg-bridge`（`scripts/pre_deploy.py` Stage 4 会部署并 `systemctl restart tg-bridge`）。
 - **Windows 本地 = 开发机**：没装 ffmpeg（也别为了本地全绿去装），`pytest` 的 9 skipped 是预期值不是缺陷；本地没有跑 tgb 服务（8000 不监听、无 uvicorn 进程），只是源码工作区 + 标成 dev 的 pytest。Windows 专属适配（POSIX 权限位 skip、WinError 32）不是核心目标；但 `paths.py` 软链那条跨平台 bug 已修，不因「真机是 Linux」改回去。
