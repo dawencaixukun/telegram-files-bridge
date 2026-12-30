@@ -284,6 +284,18 @@ class TemplateWiringTest(unittest.TestCase):
         self.assertIn("onDeleteLocalChange", t)
         self.assertIn("/archive/nas-local-first/dismiss", t)
 
+    def test_settings_archive_deeplink_switches_to_downloads_tab(self):
+        """提交页折叠条 → /settings#archive：hash 是卡片名，必须先切到 downloads 分类再定位卡片。"""
+        t = self._read("templates/settings.html")
+        self.assertIn("h !== 'vision-model' && h !== 'archive'", t)
+        self.assertIn("activate('downloads', false)", t)
+        self.assertIn("revealDeepCard('archive')", t)
+        self.assertIn("activate('naming', false)", t)  # 视觉模型深链原样保留
+        # #archive 卡片确实在 downloads 面板里，且不是某个分类 key
+        panel = t[t.index('data-set-panel="downloads"'):t.index('data-set-panel="naming"')]
+        self.assertIn('id="archive"', panel)
+        self.assertNotIn('data-set-tab="archive"', t)
+
 
 if __name__ == "__main__":
     unittest.main()
