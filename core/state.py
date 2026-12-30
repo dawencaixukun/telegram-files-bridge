@@ -1127,6 +1127,10 @@ def set_deployment_mode(mode: str, data_dir: Optional[str] = None) -> str:
         _UI_CONFIG["nas_data_dir"] = str(data_dir).strip()
     _ui_config_save()
     log.info("部署形态已切换为 %s（数据目录: %r）", m, _UI_CONFIG["nas_data_dir"])
+    if m == "nas":
+        # 切到 NAS 的当下就做一次性收敛（首次 /init 选 NAS、或运行期从 VPS 切过来）；
+        # 否则全新装要等下次重启，这期间 autoArchive 还是 VPS 默认的 True
+        _nas_local_first_migrate()
     return m
 
 

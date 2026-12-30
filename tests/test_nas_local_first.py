@@ -145,6 +145,27 @@ class NasLocalFirstMigrationTest(_Base):
         self.assertIsNone(state._ARCHIVE_CONFIG["uploadToCloud"])
         self.assertEqual(open(self.file, encoding="utf-8").read(), before)
 
+    def test_set_deployment_mode_nas_converges_immediately(self):
+        """首次 /init 选 NAS（或运行期切到 NAS）立刻收敛，不用等重启。"""
+        self._orig_ui_file = state._UI_CONFIG_FILE
+        state._UI_CONFIG_FILE = os.path.join(self.tmp, ".ui_config.json")
+        try:
+            state._UI_CONFIG["deployment_mode"] = "vps"
+            self.assertTrue(state._ARCHIVE_CONFIG["autoArchive"])
+            state.set_deployment_mode("nas", "/vol1/docker/tgb")
+            self.assertFalse(state._ARCHIVE_CONFIG["autoArchive"])
+            self.assertFalse(state._ARCHIVE_CONFIG["deleteLocal"])
+            self.assertIs(state._ARCHIVE_CONFIG["uploadToCloud"], False)
+            self.assertTrue(state._ARCHIVE_CONFIG["nasLocalFirstV1"])
+            self.assertFalse(state._ARCHIVE_CONFIG["nasLocalFirstPrompt"])  # 全新装不提示
+            # 手动重开后，再切一次模式也不会被覆盖
+            state._ARCHIVE_CONFIG["uploadToCloud"] = True
+            state.set_deployment_mode("vps", "")
+            state.set_deployment_mode("nas", "/vol1/docker/tgb")
+            self.assertIs(state._ARCHIVE_CONFIG["uploadToCloud"], True)
+        finally:
+            state._UI_CONFIG_FILE = self._orig_ui_file
+
     def test_dismiss_prompt_persists(self):
         state._ARCHIVE_CONFIG["nasLocalFirstPrompt"] = True
         state._archive_config_save()
