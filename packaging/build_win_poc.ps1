@@ -1,4 +1,4 @@
-# Windows 便携 exe PoC 构建（onedir + windowed 无控制台）：产物 dist\tgb\ 整夹拷走双击即可。
+﻿# Windows 便携 exe PoC 构建（onedir + windowed 无控制台）：产物 dist\tgb\ 整夹拷走双击即可。
 # 用法（仓库根目录）: powershell -ExecutionPolicy Bypass -File packaging\build_win_poc.ps1
 # 前置：.venv-win-poc（requirements + pyinstaller）。依赖组件全部用官方现成包放进 bin\：
 #   OpenList v4.2.10 官方 openlist-windows-amd64.zip（md5.txt 校验）
@@ -57,6 +57,9 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller 失败" }
 
 # ---- 3) 拷 bin\ + 出包清单 ----
 $out = Join-Path $root 'dist\tgb'
+New-Item -ItemType Directory -Force -Path (Join-Path $out 'bin') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $out 'data') | Out-Null
+Set-Content -Encoding UTF8 (Join-Path $out 'data\.keep') -Value '便携数据目录：首次双击 tgb.exe 后自动在此落盘（data/logs/launcher.log 等）。'
 Copy-Item (Join-Path $binDir '*') (Join-Path $out 'bin') -Force -Recurse
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 @"
