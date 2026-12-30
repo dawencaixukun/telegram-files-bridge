@@ -297,5 +297,34 @@ class TemplateWiringTest(unittest.TestCase):
         self.assertNotIn('data-set-tab="archive"', t)
 
 
+class InlineScriptSyntaxTest(unittest.TestCase):
+    """页面内联 <script> 的语法必须能被 JS 引擎解析（d132b14 曾把 settings.html 的脚本写坏，
+    单测只查字符串没发现，整段脚本被浏览器拒绝执行）。node 不在时跳过。"""
+    _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def test_inline_scripts_parse(self):
+        import re
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not available")
+        for rel in ("templates/settings.html", "templates/submit.html"):
+            html = open(os.path.join(self._ROOT, rel), encoding="utf-8").read()
+            for i, sc in enumerate(re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)):
+                if not sc.strip():
+                    continue
+                sc2 = re.sub(r"\{\{.*?\}\}", "0", sc, flags=re.S)
+                sc2 = re.sub(r"\{%.*?%\}", "", sc2, flags=re.S)
+                fd, tmp = tempfile.mkstemp(suffix=".js")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        f.write(sc2)
+                    r = subprocess.run([node, "--check", tmp], capture_output=True, text=True)
+                finally:
+                    os.unlink(tmp)
+                self.assertEqual(r.returncode, 0, "%s script #%d 语法错误: %s" % (rel, i, r.stderr[:300]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -228,11 +228,11 @@
         return h;
       }
 
-      /* 卡片级深链：hash 是卡片名而不是分类 key → 先切到它所在的分类，再定位高亮该卡。
+      /* 卡片级深链：hash 是卡片名而不是分类 key → 先切到它所在的分类再定位高亮该卡。
          只切分类的话卡片还藏在面板里，owner 实测「点了没反应」就是这个原因。
          · #set-vision-model / #vision-model → naming 分类的视觉模型卡；
-         · #archive → downloads 分类的「归档与自动转存」卡（提交页折叠条「去设置开启 →」的落点；
-           之前 archive 不认识，落回第一个「电报」页签，卡被藏起来到不了「上传到网盘」）。 */
+         · #archive → downloads 分类的「归档与自动转存」卡（提交页折叠条「去设置开启 →」的落点，
+           以前不认识 archive，会落回第一个「电报」页签，卡被藏起来到不了「上传到网盘」）。 */
       function revealDeepCard(elId) {
         var el = document.getElementById(elId);
         if (!el) return;
@@ -252,50 +252,6 @@
         }
         activate('downloads', false);
         revealDeepCard('archive');
-      }
-
-      items.forEach(function (b) {
-          var on = b.getAttribute('data-set-tab') === key;
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-selected', on ? 'true' : 'false');
-          b.tabIndex = on ? 0 : -1;
-        });
-        panels.forEach(function (p) {
-          var on = p.getAttribute('data-set-panel') === key;
-          p.classList.toggle('active', on);
-          if (on) p.removeAttribute('hidden'); else p.setAttribute('hidden', '');
-        });
-        if (updateHash) {
-          try { history.replaceState(null, '', '#' + key); }
-          catch (e) { location.hash = key; }
-        }
-      }
-
-      function keyFromHash() {
-        var h = (location.hash || '').replace(/^#/, '');
-        if (h.indexOf('set-') === 0) h = h.slice(4);
-        return h;
-      }
-
-      /* 卡片级深链：hash 是卡片名而不是分类 key → 先切到它所在的分类，再定位高亮该卡。
-         #set-vision-model / #vision-model → naming 分类的视觉模型卡；
-         #archive → downloads 分类的「归档与自动转存」卡（提交页折叠条「去设置开启 →」的落点，
-         之前只认分类 key，archive 不认识就落回第一个「电报」页签，卡被藏起来了）。 */
-      var DEEP_LINKS = {
-        'vision-model': { panel: 'naming', elId: 'set-vision-model' },
-        'archive': { panel: 'downloads', elId: 'archive' }
-      };
-      function applyDeepLink() {
-        var dl = DEEP_LINKS[keyFromHash()];
-        if (!dl) return;
-        activate(dl.panel, false);
-        var el = document.getElementById(dl.elId);
-        if (!el) return;
-        setTimeout(function () {
-          el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-          el.classList.add('set-deep-highlight');
-          setTimeout(function () { el.classList.remove('set-deep-highlight'); }, 1600);  // 1.6 秒后淡掉（.8s 过渡），不留残影
-        }, 60);
       }
 
       items.forEach(function (b) {
