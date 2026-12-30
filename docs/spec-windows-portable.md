@@ -18,13 +18,24 @@
 
 ## exe PoC（gtask_1468650e1d，已落地）
 
-- 构建：`packaging/build_win_poc.ps1`（需先备 `.venv-win-poc`：requirements + pyinstaller；
-  本机无 ffmpeg 时脚本只警告不中断）。产物 `dist/tgb/`（`tgb.exe` + `_internal/`），整夹拷走即用。
-- 启动器 `packaging/win_launcher.py`：挑空闲端口（8000 起顺延，`BRIDGE_PORT` 可指定）、
-  等 `/health` 后自动开浏览器进 `/init`（已初始化时它自己跳首页）；直接引用 `bridge_server.app`
-  对象起 uvicorn（字符串导入在冻结包里找不到模块）。
-- ffmpeg/ffprobe：解析顺序 环境变量 `FFMPEG_BIN`/`FFPROBE_BIN` > 程序旁 `bin/` 捆绑 >
-  PATH（`services.thumb_common.ffmpeg_bin/ffprobe_bin` 双入口；便携包把工具放 `bin/`）。
-- 实测（2026-12-30）：干净目录双击式启动 → `/health` 200、`/init` 200、`data/` 分类目录
-  建在 exe 旁；杀掉重开第二次仍 200 且 `data/state` 保留。本机未装 ffmpeg，`bin/` 为空目录，
-  抽帧类功能需另一台装有 ffmpeg 的机器再捆或手放——复验卡按此口径核。
+- 构建：`packaging/build_win_poc.ps1`（需先备 `.venv-win-poc`：requirements + pyinstaller）。
+  产物 `dist/tgb/`（`tgb.exe` + `_internal/` + `bin/`），整夹拷走即用，约 450MB（含组件）。
+- 启动器 `packaging/win_launcher.py`（**windowed 无黑控制台、不索要管理员权限**）：
+  - 无显式 `BRIDGE_PORT` 时自动挑空闲端口（8000 起顺延）；显式端口被占 → 弹窗说明
+    「端口可能被占用」并给「重试（换空闲端口）/取消」，附日志位置；
+  - 日志全部落 `data/logs/launcher.log`（含主服务输出的那部分看文件）；
+  - 就绪后自动开浏览器进 `/init`（已初始化时它自己跳首页）；直接引用 `bridge_server.app`
+    对象起 uvicorn（字符串导入在冻结包里找不到模块）。
+- 捆绑组件（官方现成包，脚本自动下载校验后放 `bin/`，不自编译）：
+  - OpenList 官方 v4.2.10 `openlist-windows-amd64.zip`（md5.txt 校验）→ `bin/openlist.exe`，
+    端口空闲时隐藏窗口拉起（`--data data/openlist`），日志 `data/logs/openlist.log`；
+  - rqbit 官方 v9.1.0 单文件 `rqbit.exe`（与 compose 钉版一致）→ 端口空闲时拉起
+    （`--persistence-location data/backends/rqbit-session`、落盘 `data/downloads/tg`），
+    日志 `data/logs/rqbit.log`；关 exe 时一并收掉，端口已被占则跳过不抢；
+  - ffmpeg/ffprobe：gyan.dev essentials_build → `bin/`；代码侧解析顺序
+    环境变量 `FFMPEG_BIN`/`FFPROBE_BIN` > 程序旁 `bin/` > PATH。
+  - 包目录布局一眼可懂：`tgb.exe` 同级 `data/`（配置/下载/日志全在这）+ `bin/`（工具）；
+    `bin/VERSIONS.txt` 是出包清单，升级组件只换 `bin/` 里的 exe。
+- 实测（2026-12-30，干净目录）：windowed 启动 → `/health` 200、`/init` 200；
+  捆绑 OpenList 5244 与 rqbit 3030 均 200；杀掉进程后三端口全关、无残留进程；
+  `data/state` 跨重启保留。ffmpeg 为 gyan essentials 9.1（本机下载后放入并验证可执行）。

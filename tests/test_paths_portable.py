@@ -77,3 +77,44 @@ class BundledBinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LauncherSidecarTest(unittest.TestCase):
+    """便携启动器：官方组件命令构造（designer/owner 口径：现成包、日志落盘、端口空闲才拉）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spec = importlib.util.spec_from_file_location(
+            "win_launcher", os.path.join(root, "packaging", "win_launcher.py"))
+        cls.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launcher)
+
+    def test_sidecar_commands_only_when_bundled(self):
+        with tempfile.TemporaryDirectory() as td:
+            prog = os.path.join(td, "prog")
+            data = os.path.join(td, "data")
+            self.assertEqual(self.launcher.sidecar_commands(prog, data), [])
+            os.makedirs(os.path.join(prog, "bin"))
+            for name in ("openlist.exe", "rqbit.exe"):
+                with open(os.path.join(prog, "bin", name), "wb") as f:
+                    f.write(b"MZ")
+            cmds = {c[0]: c for c in self.launcher.sidecar_commands(prog, data)}
+            self.assertEqual(set(cmds), {"OpenList", "rqbit"})
+            self.assertEqual(cmds["OpenList"][1], 5244)
+            self.assertIn("--data", cmds["OpenList"][2])
+            self.assertEqual(cmds["rqbit"][1], 3030)
+            self.assertIn("127.0.0.1:3030", cmds["rqbit"][2])
+            self.assertTrue(cmds["rqbit"][4])  # 待建目录清单非空
+
+    def test_free_port_skips_occupied(self):
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        taken = s.getsockname()[1]
+        try:
+            got = self.launcher._free_port(taken)
+            self.assertNotEqual(got, taken)
+        finally:
+            s.close()
