@@ -87,9 +87,11 @@ valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,   // 
 - `st-text` 内：标题行包一层 flex：`<div class="st-title">命名规格</div>` + 状态 pill
   `<span class="pill ns-status" id="ns-spec-status" :class="statusClass()" x-text="statusText()"></span>`
   （pill 紧跟标题，图二位置）。**不再用现 `.pill.archived/.pending` 绑 `active`**——那是已存态，
-  会与下述编辑态打架。pill 三态按**编辑态**：`!valid` → `格式有误`（`st-error`：`--err` 字/`--err-bg` 底）；
-  有效模板 ≥1 → `配置中`（`st-configuring`：`--amber` 字/`--amber-wash` 底/`--amber-line` 边）；
-  有效模板 =0 → `使用内置规则`（`st-builtin`：`--text-3` 字/`--border` 边）。与开关永远同向（§3.4）。
+  会与下述编辑态打架。**pill 只跟开关 `builtin` 走，不跟有效模板数走**（2026-12-31 20:04 裁决，修「拨关空态」开关关而 pill 说使用内置的撞车）：
+  `!valid` → `格式有误`（`st-error`：`--err` 字/`--err-bg` 底）；
+  `valid && !builtin`（开关关）→ `配置中`（`st-configuring`：`--amber` 字/`--amber-wash` 底/`--amber-line` 边）；
+  `valid && builtin`（开关开）→ `使用内置规则`（`st-builtin`：`--text-3` 字/`--border` 边）。
+  即 pill 与开关永远同向；「拨关但还没打字」（`allowEmptyOff=true`，有效模板 0）时显示 `配置中`。
 - `.st-aside`（右侧槽位不变，移动端已有 `width:100%` 规则可直接吃，见 §7）：开关组
   `<span class="ns-switch-wrap">使用内置乱码判定规则 <label class="switch"><input type="checkbox" role="switch" id="ns-spec-switch" x-model="builtin" @change="onSwitchToggle()"><span class="track"></span></label> <button type="button" class="ns-help-btn" title="…" aria-label="使用内置乱码判定规则说明">?</button></span>`。
   tooltip 全文与 rename §3 逐字一致：`开：只用内置乱码判定规则（下方模板不生效，保存后清空自定义模板）。关：内置明确乱名仍优先列为异类，其余文件按下方模板判定，不符合模板的交给 AI。`
@@ -119,8 +121,9 @@ valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,   // 
   - 列表框内下沿计数行（右对齐一行，`--text-3` 12px，顶边 `--border-subtle`）：
     左 `已输入 <span x-text="effectiveCount()"></span> 条模板`（N=0 显示 `已输入 0 条模板`）；
     右 `<span id="ns-spec-format" :class="formatClass()" x-text="formatText()"></span>`：
-    N=0 → `使用内置规则`（中性，不带 ✓ 不算错误）；N≥1 且 `valid` → `✓ 格式正确`（`--ok`，`fmt-ok`）；
-    `!valid` → `✗ 格式有误`（`--err`，`fmt-err`）。N 为前端对 rows 的计数（允许），合法性只认服务端（§4）。
+    与 pill 同源按 `builtin`：`!valid` → `✗ 格式有误`（`--err`，`fmt-err`）；`valid && builtin` → `使用内置规则`（中性，不带 ✓ 不算错误）；
+    `valid && !builtin` → `✓ 格式正确`（`--ok`，`fmt-ok`）——拨关空态（N=0 且开关关）显示 `已输入 0 条模板` + `✓ 格式正确`（临时态，允许且不算错）。
+    N 为前端对 rows 的计数（允许），合法性只认服务端（§4）。
 
 ### 3.4 开关语义（等价关系写死，单一事实源 = rows）
 - **开（`builtin=true`）⇔ `serialize()===""` ⇔ 保存得 `name_spec=""`**。关 ⇔ 有效模板 ≥1。
@@ -133,6 +136,7 @@ valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,   // 
 - 打字派生：`afterEdit()`——有效数 >0 → `builtin=false, allowEmptyOff=false`；=0 且 `!allowEmptyOff`
   → `builtin=true`。删空所有行自动变开，与手动拨开同一终态。
 - 保存永远发 `serialize()`，不许写 `builtin ? '' : serialize()`（开时 rows 已空、serialize 恒空串）。
+- 保存成功收尾：`savedTpl` 更新为已存串；**若存的是空串（含拨关空态直接保存），保存后把 `builtin=true, allowEmptyOff=false, rows=['']`**——与重新进页面看到的状态一致（开关开、pill `使用内置规则`），不许留「开关关 + 已存空串」的悬空态。
 
 ### 3.5 点击插入占位符（落点口径同 rename §2.5，Alpine 落法见 §2 红线 3）
 `insertToken(tok)` 在 `@mousedown.prevent` 时按序定目标行与选区：
@@ -271,6 +275,7 @@ valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,   // 
 - [ ] 逐行：点添加行聚焦新行；行内 Enter 新增并聚焦；空行 Backspace 回上一行行尾；删行尾 `×` 无确认焦点不丢；打字时光标不跳（不整列表重挂）。
 - [ ] 插入占位符（Alpine 专项）：聚焦行点 `{描述}` 落当前行光标处（先选一段文字再点 → 替换选区）；点页面别处失焦后再点 → 落最后聚焦行末尾；rows 全空时点 → 先建行再插入；插入后光标在 token 后、不自动保存；Network 见 preview body 的 `template` 已含新 token。实现须用 `@mousedown.prevent`+`selectionStart`（grep 证据）。
 - [ ] 开关等价：拨开 → 模板区不可编辑且置灰、pill `使用内置规则`、计数 `已输入 0 条模板`；保存 → `name_spec=""`，重进页面开关开。拨关 → 可编辑聚焦空行。带未保存修改拨开再关不假装恢复旧编辑；删空所有行自动开（与手动拨开同终态）；开关与 pill 永远同向。
+- [ ] **拨关空态**：开关关着、未输入任何模板时 → pill `配置中`、计数 `已输入 0 条模板`、格式位 `✓ 格式正确`（不是 `使用内置规则`）；此时直接点 `保存配置` → 存 `name_spec=""`，保存后开关自动回开、pill `使用内置规则`，重进页面一致。
 - [ ] 高亮：`{作者}`/`{描述}` 行内 token 色、其余普通色，深浅两主题可读；复制文本无富文本残留。
 - [ ] 校验与标红：写 `{名名}` → 红字错误行显示服务端原文（含有效序行号）、`✗ 格式有误`、`保存配置` 禁用、对应有效行红边（只认 `errorRow`）；模板含空行时行号为有效序（空行不占号）；前端无解析 error 文案行号代码（grep 证据）；网络失败红字+保存禁用、不显示 ✓。
 - [ ] 计数：空行不计数/不报错/保存串中不存在；行内空格不丢（`{作者} {描述}`）；重复行不去重。
