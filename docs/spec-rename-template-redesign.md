@@ -235,3 +235,83 @@ evaluator 实测发现本规格两处自相矛盾，现裁决如下（developer/
 - [ ] 深、浅两主题截图：无浅色稿硬编码色、绿/黄/灰三态两主题可读，开关样式与站内一致。
 - [ ] 窄屏（<720px）标题/测试/按钮不重叠不溢出；键盘 Tab 可达所有行与按钮、focus 环可见。
 - [ ] `tests/test_rename.py` 全绿（新单测 + 改过的旧断言），设置页预览回归绿；VPS 形态先验、NAS 形态同 DOM 抽查一致。
+
+## 11. 「撤销上一次」按钮防误触（2026-12-31 owner 验收，只改 rename 页布局/样式）
+
+### 11.1 现行问题（`templates/rename.html:406-415`、`:191-199`）
+
+- `#rn-undo-btn` 与主按钮 `#rn-apply-btn` 同在右侧 `.rn-sticky-actions` 里相邻排列（撤销在左、执行在右），容器 `gap:8px`。
+- 两钮同档同形：均为 `.btn.sm`（`main.css:451`，padding 6×12 / 13px / 图标 18px，桌面 `min-height:34px`、≤640px `38px`；圆角均 `--radius-control`），仅靠实心/透明区分，滑手点主按钮时极易命中左邻的撤销钮（owner 截图 c0074550…）。
+
+### 11.2 改法：二选一已裁定——「左侧隔离区 ＋ 降级样式」，不采用「右侧拉大间距＋分隔线」
+
+理由：窄屏（≤767px）`.rn-sticky-actions` 整行右对齐（`:215`），右侧方案在窄屏换行后两钮仍同行相邻、隔离失效；左侧隔离区则宽窄两态都与主按钮分处 bar 两端、且窄屏自动上下分行。只搬位置＋降样式，不双轨。
+
+- **位置**：`#rn-undo-btn` 移出 `.rn-sticky-actions`，放进左侧 `.rn-sticky-info` 末尾（`#rn-sticky-hint` 之后），左对齐自成一行。bar 本就是 `space-between` 两端布局（`:190`），撤销与主按钮就此分处最左/最右，正常宽度下间距 ≥ 数百 px，不再需要分隔线（不加竖线、不加gap hack）。
+- **样式降级**：`btn sm ghost` → `btn xs ghost rn-undo-btn`（去 `sm`、加页内类），视觉上比主按钮小一号：12px 字、13px 图标（`.btn.xs` 既有档，`main.css:454-455`）、无边框裸文字感、灰字（见 §11.4 CSS）。触控高度仍吃 `.btn.xs` 全站档（桌面 ≥28px、≤640px ≥32px），**不许再往小压**——防误触靠离主按钮远，不靠难点击。
+- 主按钮 `#rn-apply-btn` 原样不动（仍是 `.rn-sticky-actions` 里唯一按钮，`btn sm primary`）。
+
+### 11.3 DOM 落点（developer 照此改 `templates/rename.html`，仅此两处）
+
+改前（`:406-415`）：
+
+```html
+<div class="rn-sticky-bar" id="rn-sticky-bar">
+  <div class="rn-sticky-info">
+    <span class="rn-sel-summary" id="rn-sel-summary">…</span>
+    <span class="rn-sticky-hint" id="rn-sticky-hint"></span>
+  </div>
+  <div class="rn-sticky-actions">
+    <button class="btn sm ghost" type="button" id="rn-undo-btn" onclick="rnUndo()" hidden>…</button>
+    <button class="btn sm primary" type="button" id="rn-apply-btn" onclick="rnApply()" disabled>…</button>
+  </div>
+</div>
+```
+
+改后：
+
+```html
+<div class="rn-sticky-bar" id="rn-sticky-bar">
+  <div class="rn-sticky-info">
+    <span class="rn-sel-summary" id="rn-sel-summary">…</span>
+    <span class="rn-sticky-hint" id="rn-sticky-hint"></span>
+    <button class="btn xs ghost rn-undo-btn" type="button" id="rn-undo-btn" onclick="rnUndo()" hidden><svg class="icon"><use href="#ic-undo"/></svg><span id="rn-undo-label">撤销上一次</span></button>
+  </div>
+  <div class="rn-sticky-actions">
+    <button class="btn sm primary" type="button" id="rn-apply-btn" onclick="rnApply()" disabled><svg class="icon"><use href="#ic-check"/></svg><span id="rn-apply-label">执行重命名</span></button>
+  </div>
+</div>
+```
+
+- `#rn-undo-btn`、`#rn-undo-label`、`onclick="rnUndo()"`、`hidden` 属性逐字保留；JS `rnUpdateBar()`（`:1111-1117`）按 id 取钮/改文案/切 `hidden`/`disabled`，不依赖父容器，**零 JS 改动**。
+- `hidden` 语义保留：无可撤销时 `display:none` 不渲染不占位（hidden 时左侧少一行，不会留空行——CSS §11.4 第 3 条保证）。
+
+### 11.4 CSS 落点（rename 页内 `<style>`，`:191-199` 附近，只动/加这三条既有选择器附近规则，不要新增弹窗/分隔样式）
+
+```css
+.rn-sticky-info > .rn-undo-btn { align-self: flex-start; margin-top: 2px; padding-left: 2px; border-color: transparent; color: var(--text-3); font-weight: 500; }
+.rn-sticky-info > .rn-undo-btn:hover { color: var(--text-1); transform: none; box-shadow: none; border-color: transparent; }
+.rn-sticky-bar .btn[hidden] { display: none; }
+```
+
+1. 第 1 条：贴左对齐（与上方已选计数文字同左缘，`padding-left:2px` 收掉 xs 的 9px 左内距使其文字左缘对齐）、去边框、灰字 `text-3`、500 字重——与主按钮（实心渐变、600 字重）形态完全拉开。颜色全用 token，深浅主题自适应，不写 Hex。
+2. 第 2 条：hover 只提亮到 `text-1`，关掉 `.btn:hover` 的上浮+阴影（降级钮不做"要被点"的动效），悬停时边框仍透明。
+3. 第 3 条：现有 `.rn-sticky-actions .btn[hidden]{display:none}`（`:199`）改为 `.rn-sticky-bar .btn[hidden]`——撤销钮搬出 actions 后原选择器盖不到它，不改这条的话 hidden 可能被 `.btn` 的 `inline-flex` 压过而漏出来。这是本节唯一的既有规则修改，必改。
+4. 不加竖分隔线、不加新类容器、不改 `.rn-sticky-actions` 的 `gap:8px`（其内只剩主按钮，gap 无实际内容）。
+
+窄屏（≤767px）：bar 已是 wrap 两行——上行 `.rn-sticky-info`（含撤销钮）、下行 `.rn-sticky-actions` 右对齐主按钮（`:214-215` 既有规则不动），两钮上下分行天然隔离，无需额外媒体查询。
+
+### 11.5 逻辑红线（本节不许动）
+
+- `rnUndo()`（`:1218-1239`）整函数不动：含 `window.confirm('撤销上一次重命名，把 N 项恢复成原名？')`（`:1222`）二次确认、`rnApplying` 时直返、`/api/rename/undo` 接口。降级样式不许拿走 confirm（误触防线＝位置隔离＋样式降级＋原 confirm 三重，少一重都不行）。
+- 撤销文案仍由 `rnUpdateBar()` 拼 `撤销上一次（N 项）`；可用性仍读 `rnUndoInfo.available`（`:442`、`/api/rename/items` 的 `undo` 字段），后端零改动。
+- 不新增任何弹窗/mask/提示组件；冲突、禁用态（`nConf>0` 时主钮 disabled＋title）、hint 文案行为不变。
+
+### 11.6 Evaluator 验收清单（逐条勾，验证顺序 VPS ＞ NAS ＞ Windows）
+
+- [ ] DOM：`#rn-undo-btn` 的父链为 `.rn-sticky-info`（grep/DevTools 证据），不再出现在 `.rn-sticky-actions` 内；`.rn-sticky-actions` 内只剩 `#rn-apply-btn` 一个按钮。
+- [ ] 样式档：撤销钮 class 为 `btn xs ghost rn-undo-btn`（无 `sm`），与主钮 `btn sm primary` 不同尺寸/不同形（无边框、无底色、灰字、12px）；截图对比两钮大小肉眼可辨。
+- [ ] 间距：桌面宽下撤销钮左缘与主钮左缘相距 ≥200px（量截图即可）；≤767px 窄屏两钮分行、不相邻。
+- [ ] hidden：无可撤销快照时撤销钮不显示、不占位（左栏不高出空行）；执行过一次重命名后撤销钮出现于左栏并带 `（N 项）`。
+- [ ] 触达与交互：点撤销仍弹原生 confirm（写明恢复项数），取消即停、不发 `/api/rename/undo` 请求；确认后恢复原名、summary 刷新；执行中（`rnApplying`）撤销钮 disabled。键盘 Tab 可达且 focus 环可见。
+- [ ] 回归：主按钮文案/计数/disabled 逻辑、冲突 hint、深浅两主题截图均无变化；`tests/test_rename.py` 全绿（grep `rn-undo` 旧断言如有则同步新父链/class，不许为过测试保留旧 DOM）。

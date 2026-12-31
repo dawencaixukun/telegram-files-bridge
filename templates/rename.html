@@ -196,7 +196,10 @@ button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration
 .rn-sticky-hint { font-size: 12px; color: var(--text-3); }
 .rn-sticky-hint:empty { display: none; }
 .rn-sticky-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
-.rn-sticky-actions .btn[hidden] { display: none; }
+.rn-sticky-bar .btn[hidden] { display: none; }
+/* 撤销钮防误触（spec §11.4）：左栏自成一行、降级裸文字灰字，hover 不上浮 */
+.rn-sticky-info > .rn-undo-btn { align-self: flex-start; margin-top: 2px; padding-left: 2px; border-color: transparent; color: var(--text-3); font-weight: 500; }
+.rn-sticky-info > .rn-undo-btn:hover { color: var(--text-1); transform: none; box-shadow: none; border-color: transparent; }
 
 /* 目录选择弹窗 */
 .rn-dir-modal { max-width: 560px; }
@@ -407,9 +410,9 @@ button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration
     <div class="rn-sticky-info">
       <span class="rn-sel-summary" id="rn-sel-summary">已选 <b class="tnum">0</b> 项 · <b class="tnum">0</b> 项冲突</span>
       <span class="rn-sticky-hint" id="rn-sticky-hint"></span>
+      <button class="btn xs ghost rn-undo-btn" type="button" id="rn-undo-btn" onclick="rnUndo()" hidden><svg class="icon"><use href="#ic-undo"/></svg><span id="rn-undo-label">撤销上一次</span></button>
     </div>
     <div class="rn-sticky-actions">
-      <button class="btn sm ghost" type="button" id="rn-undo-btn" onclick="rnUndo()" hidden><svg class="icon"><use href="#ic-undo"/></svg><span id="rn-undo-label">撤销上一次</span></button>
       <button class="btn sm primary" type="button" id="rn-apply-btn" onclick="rnApply()" disabled><svg class="icon"><use href="#ic-check"/></svg><span id="rn-apply-label">执行重命名</span></button>
     </div>
   </div>
