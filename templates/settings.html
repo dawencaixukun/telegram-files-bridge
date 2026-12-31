@@ -111,15 +111,76 @@
   .settings-wrap #set-vision-model, .settings-wrap #archive, .settings-wrap #openlist-settings { scroll-margin-top: 92px; }
   .settings-wrap .card.set-deep-highlight { box-shadow: 0 0 0 2px var(--brand), 0 0 28px var(--brand-wash); transition: box-shadow .8s ease; }
   .settings-wrap .vm-prompt-body { margin-top: 2px; }
-  /* 命名规格 */
-  .settings-wrap .ns-field { width: 100%; margin-bottom: 0; }
-  .settings-wrap .ns-field .hint { color: var(--text-3); }
-  .settings-wrap .ns-field .rn-error { margin: 2px 0 0; padding: 8px 12px; }
-  .settings-wrap .ns-samples { margin: 2px 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+  /* 命名规格（图二重做，docs/spec-settings-namespec-redesign.md）：移植 rename 页同名规则改 ns- 前缀，只用现有 token */
+  .settings-wrap .ns-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .settings-wrap #ns-spec-status.st-configuring { color: var(--amber); background: var(--amber-wash); border-color: var(--amber-line); }
+  .settings-wrap #ns-spec-status.st-builtin { color: var(--text-3); border-color: var(--border); }
+  .settings-wrap #ns-spec-status.st-error { color: var(--err); background: var(--err-bg); }
+  .settings-wrap .ns-switch-wrap { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+  .settings-wrap .ns-help-btn { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-3); font-size: 11px; line-height: 1; cursor: pointer; padding: 0; flex: none; }
+  .settings-wrap .ns-help-btn:hover, .settings-wrap .ns-help-btn:focus-visible { color: var(--text-1); border-color: var(--border-hover); }
+  .settings-wrap .ns-spec-field-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .settings-wrap .ns-spec-field-head .sr-label { font-size: 13px; font-weight: 600; color: var(--text-1); line-height: 1.45; }
+  .settings-wrap .ns-spec-desc { margin-top: 2px; font-size: 12px; color: var(--text-3); line-height: 1.55; }
+  .settings-wrap .ns-insert-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 8px 10px; margin-top: 10px; }
+  .settings-wrap .ns-insert-label { font-size: 12px; color: var(--text-3); }
+  .settings-wrap .ns-insert-note { font-size: 12px; color: var(--text-3); }
+  .settings-wrap button.ns-token-chip { cursor: pointer; font-family: var(--font-mono); }
+  .settings-wrap button.ns-token-chip:hover, .settings-wrap button.ns-token-chip:focus-visible { text-decoration: underline; }
+  .settings-wrap .ns-token-author { color: var(--brand); background: var(--brand-wash); }
+  .settings-wrap .ns-token-desc { color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); }
+  .settings-wrap .ns-spec-area.is-builtin .ns-insert-bar { opacity: .55; }
+  .settings-wrap .ns-tpl-box { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); margin-top: 10px; overflow: hidden; background: var(--surface-1); }
+  .settings-wrap .ns-tpl-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--border-subtle); }
+  .settings-wrap .ns-tpl-row:last-child { border-bottom: 0; }
+  .settings-wrap .ns-tpl-row.focused { background: var(--brand-wash); }
+  .settings-wrap .ns-tpl-row.err { box-shadow: inset 0 0 0 1px var(--err); }
+  .settings-wrap .ns-spec-area.is-builtin .ns-tpl-row { opacity: .55; }
+  .settings-wrap .ns-tpl-no { width: 30px; flex: none; text-align: right; font-size: 12px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-3); }
+  .settings-wrap .ns-tpl-field { position: relative; flex: 1; min-width: 0; }
+  .settings-wrap .ns-tpl-input.input { width: 100%; color: transparent; caret-color: var(--text-1); background: transparent; position: relative; z-index: 1; font-family: var(--font-mono); font-size: 13px; line-height: 1.45; padding: 9px 12px; border: 0; border-radius: 0; box-shadow: none; }
+  .settings-wrap .ns-tpl-input.input:hover { border-color: transparent; }
+  .settings-wrap .ns-tpl-input.input:focus { background: transparent; border-color: transparent; box-shadow: none; outline: none; }
+  .settings-wrap .ns-tpl-input::selection { color: transparent; }
+  .settings-wrap .ns-tpl-mirror { position: absolute; inset: 0; display: block; overflow: hidden; white-space: pre; font-family: var(--font-mono); font-size: 13px; line-height: 1.45; padding: 9px 12px; color: var(--text-1); pointer-events: none; }
+  .settings-wrap .ns-tpl-mirror .tok-author { color: var(--brand); background: var(--brand-wash); border-radius: 4px; }
+  .settings-wrap .ns-tpl-mirror .tok-desc { color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); border-radius: 4px; }
+  .settings-wrap .ns-tpl-del { flex: none; width: 26px; height: 26px; border-radius: 8px; border: 0; background: transparent; color: var(--text-3); font-size: 15px; line-height: 1; cursor: pointer; opacity: 0; }
+  .settings-wrap .ns-tpl-row:hover .ns-tpl-del, .settings-wrap .ns-tpl-row:focus-within .ns-tpl-del { opacity: 1; }
+  .settings-wrap .ns-tpl-del:hover, .settings-wrap .ns-tpl-del:focus-visible { color: var(--err); background: var(--hover-bg); }
+  @media (hover: none) { .settings-wrap .ns-tpl-del { opacity: 1; } }
+  .settings-wrap .ns-tpl-add { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 8px 8px 0; cursor: pointer; color: var(--text-3); font-size: 13px; background: transparent; border: 0; font-family: inherit; text-align: left; }
+  .settings-wrap .ns-tpl-add:hover { color: var(--text-1); }
+  .settings-wrap .ns-tpl-add:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+  .settings-wrap .ns-tpl-add:disabled { cursor: default; opacity: .55; }
+  .settings-wrap .ns-spec-area.is-builtin .ns-tpl-add { cursor: default; pointer-events: none; }
+  .settings-wrap .ns-spec-footline { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--border-subtle); font-size: 12px; }
+  .settings-wrap #ns-spec-count { color: var(--text-3); }
+  .settings-wrap #ns-spec-format { color: var(--text-3); }
+  .settings-wrap #ns-spec-format.fmt-ok { color: var(--ok); }
+  .settings-wrap #ns-spec-format.fmt-err { color: var(--err); }
+  .settings-wrap .ns-error { margin: 2px 0 0; padding: 8px 12px; }
+  .settings-wrap .ns-spec-guide { background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px 12px; margin-top: 12px; }
+  .settings-wrap .ns-spec-guide-title { font-size: 13px; font-weight: 600; color: var(--text-1); margin-bottom: 6px; }
+  .settings-wrap .ns-spec-guide ul { margin: 0; padding-left: 18px; }
+  .settings-wrap .ns-spec-guide li { font-size: 12px; color: var(--text-2); line-height: 1.7; }
+  .settings-wrap .ns-test-block { margin-top: 14px; }
+  .settings-wrap .ns-test-title { font-size: 13px; font-weight: 600; color: var(--text-1); }
+  .settings-wrap .ns-test-block .hint { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; }
+  .settings-wrap .ns-test-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; margin-top: 8px; }
+  .settings-wrap .ns-test-row .input { flex: 1 1 260px; min-width: 0; }
+  .settings-wrap .ns-test-result { flex: 1 1 260px; min-height: 38px; display: flex; align-items: center; padding: 8px 12px; border-radius: var(--radius-md); font-size: 13px; color: var(--text-3); border: 1px solid transparent; overflow-wrap: anywhere; }
+  .settings-wrap .ns-test-result.res-ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-bg); }
+  .settings-wrap .ns-test-result.res-warn { color: var(--warn); background: var(--amber-wash); border-color: var(--amber-line); }
+  .settings-wrap .ns-test-result.res-err { color: var(--err); background: var(--err-bg); }
+  .settings-wrap .ns-samples { margin: 14px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
   .settings-wrap .ns-samples-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
   .settings-wrap .ns-sample { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; flex-wrap: wrap; }
-  .settings-wrap .ns-sample-name { flex: 1 1 200px; min-width: 0; font-size: 12.5px; color: var(--text-1); overflow-wrap: anywhere; }
+  .settings-wrap .ns-sample-name { flex: 1 1 200px; min-width: 0; font-size: 12.5px; color: var(--text-1); overflow-wrap: anywhere; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font-family: inherit; }
+  .settings-wrap .ns-sample-name:hover, .settings-wrap .ns-sample-name:focus-visible { color: var(--brand); text-decoration: underline; }
   .settings-wrap .ns-empty { margin: 0 0 14px; }
+  .settings-wrap .ns-spec-actions-row { justify-content: space-between; }
+  .settings-wrap .ns-spec-btns { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   /* 网络代理 */
   .settings-wrap .px-cands { margin: 2px 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
   .settings-wrap .px-cands-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
@@ -188,6 +249,9 @@
     .settings-wrap .kw-row .kw-arrow { display: none; }
     .settings-wrap .kw-row > .input { grid-column: 1 / -1; }
     .settings-wrap .kw-row .kw-on { justify-self: start; }
+    .settings-wrap .ns-test-row { flex-direction: column; }
+    .settings-wrap .ns-test-result { flex: none; }
+    .settings-wrap .ns-spec-btns { flex: 1 1 100%; justify-content: flex-start; }
   }
 </style>
 <script>
@@ -1600,51 +1664,86 @@
           <div class="set-card-head">
             <span class="icon-orb amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-check"/></svg></span>
             <div class="st-text">
-              <div class="st-title">命名规格</div>
+              <div class="ns-title-row">
+                <div class="st-title">命名规格</div>
+                <span class="pill ns-status" id="ns-spec-status" :class="statusClass()" x-text="statusText()"></span>
+              </div>
               <div class="st-sub">内置明确乱名优先判为异类；其余不符合规格的也算异类，交给 AI 按规格拟名</div>
             </div>
             <div class="st-aside">
-              <span class="pill u-shrink0" :class="active ? 'archived' : 'pending'">
-                <span class="p-dot"></span><span x-text="active ? '已启用自定义规格' : '使用内置乱码判定规则'"></span>
-              </span>
+              <span class="ns-switch-wrap">使用内置乱码判定规则 <label class="switch"><input type="checkbox" role="switch" id="ns-spec-switch" x-model="builtin" @change="onSwitchToggle($event)"><span class="track"></span></label> <button type="button" class="ns-help-btn" title="开：只用内置乱码判定规则（下方模板不生效，保存后清空自定义模板）。关：内置明确乱名仍优先列为异类，其余文件按下方模板判定，不符合模板的交给 AI。" aria-label="使用内置乱码判定规则说明">?</button></span>
             </div>
           </div>
-          <div class="set-list">
-            <div class="set-row">
-              <div class="sr-info">
-                <label class="sr-label" for="vm-name-spec">命名规格模板</label>
-                <div class="sr-desc">留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过、全不符才判异类交给 AI。可用占位符 {作者} {描述}，其余字符（含固定前缀、分隔符）原样匹配</div>
-              </div>
-              <div class="sr-control grow" style="flex-direction:column; align-items:stretch">
-                <div class="field ns-field">
-                  <textarea id="vm-name-spec" class="input" rows="3" x-model="template" @input="onInput()" placeholder="一行一个模板，如：&#10;{作者}-{描述}&#10;优优-{描述}，留空用内置规则" autocomplete="off" spellcheck="false"></textarea>
-                  <span class="hint">一行一个模板，符合任意一个就跳过。可用占位符 {作者} {描述}，其余字符原样匹配；例：优优-{描述}</span>
-                  <div class="rn-error ns-error" x-show="error" x-cloak>
-                    <svg class="icon"><use href="#ic-alert"/></svg>
-                    <span x-text="error"></span>
+          <div class="ns-spec-area" :class="{ 'is-builtin': builtin }">
+            <div class="ns-spec-field-head">
+              <label class="sr-label">命名规格模板</label>
+              <span class="chip">多模板支持</span>
+              <button type="button" class="ns-help-btn" title="留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过，全不符才判异类交给 AI。" aria-label="多模板支持说明">?</button>
+            </div>
+            <div class="sr-desc ns-spec-desc">留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过、全不符才判异类交给 AI。可用占位符 {作者} {描述}，其余字符（含固定前缀、分隔符）原样匹配</div>
+            <div class="ns-insert-bar">
+              <span class="ns-insert-label">点击插入占位符：</span>
+              <button type="button" class="chip ns-token-chip ns-token-author" :disabled="builtin" @mousedown.prevent="insertToken('{作者}')">{作者}</button>
+              <button type="button" class="chip ns-token-chip ns-token-desc" :disabled="builtin" @mousedown.prevent="insertToken('{描述}')">{描述}</button>
+              <span class="ns-insert-note">支持字符原样匹配（含固定前缀、分隔符）</span>
+            </div>
+            <div class="ns-tpl-box">
+              <div x-ref="nsTplList">
+                <template x-for="(row, idx) in rows" :key="idx">
+                  <div class="ns-tpl-row" :class="{ 'focused': focusedIdx === idx, 'err': errVisualIdx() === idx }">
+                    <span class="ns-tpl-no" x-text="idx + 1"></span>
+                    <span class="ns-tpl-field">
+                      <input class="input ns-tpl-input" x-model="rows[idx]" @input="onRowInput(idx)" @focus="focusedIdx = idx" @scroll="syncMirror($event)" @keydown="onRowKeydown($event, idx)" :disabled="builtin" :aria-label="'第' + (idx + 1) + '条模板'" autocomplete="off" spellcheck="false">
+                      <code class="ns-tpl-mirror" aria-hidden="true" x-html="highlightHtml(row) + ' '"></code>
+                    </span>
+                    <button type="button" class="ns-tpl-del" @click="deleteRow(idx)" :disabled="builtin" :aria-label="'删除第' + (idx + 1) + '条模板'">×</button>
                   </div>
-                </div>
+                </template>
+                <button type="button" class="ns-tpl-add" id="ns-tpl-add" :disabled="builtin" @click="addRow()"><span style="width:30px;flex:none;text-align:right;">+</span><span>点击添加新模板规则…</span></button>
               </div>
+              <div class="ns-spec-footline">
+                <span id="ns-spec-count">已输入 <span x-text="effectiveCount()"></span> 条模板</span>
+                <span id="ns-spec-format" :class="formatClass()" x-text="formatText()"></span>
+              </div>
+            </div>
+          </div>
+          <div class="rn-error ns-error" id="vm-name-spec-err" role="alert" x-show="error" x-cloak>
+            <svg class="icon"><use href="#ic-alert"/></svg>
+            <span x-text="error"></span>
+          </div>
+          <div class="ns-spec-guide">
+            <div class="ns-spec-guide-title">模板匹配规则与示例</div>
+            <ul>
+              <li>多行匹配：一行一个模板，符合任意一个规则即视为合规（跳过 AI 重命名）</li>
+              <li>占位符规则：{作者}、{描述} 会自动识别对应字段，其他字符（如连字符、固定前缀等）原样严格匹配</li>
+              <li>示例：输入‘优优-{描述}’，将匹配‘优优-风景照’、‘优优-人像’等名称</li>
+            </ul>
+          </div>
+          <div class="ns-test-block">
+            <div class="ns-test-title">规则测试</div>
+            <div class="hint">输入测试文本，实时验证匹配效果</div>
+            <div class="ns-test-row">
+              <input class="input" id="ns-test-input" x-model="testName" @input="onInput()" placeholder="如：优优-夏日海滩.jpg" aria-label="规则测试文本" autocomplete="off" spellcheck="false">
+              <div id="ns-test-result" class="ns-test-result" :class="testClass()" aria-live="polite" x-text="testText()"></div>
             </div>
           </div>
           <div class="ns-samples" x-show="samples.length" x-cloak>
             <div class="ns-samples-title">用最近一次扫描的真实文件名试一下</div>
             <template x-for="s in samples" :key="s.name">
               <div class="ns-sample">
-                <span class="ns-sample-name" x-text="s.name"></span>
+                <button type="button" class="ns-sample-name" @click="fillTest(s.name)" x-text="s.name" title="填入规则测试"></button>
                 <span class="chip ok u-shrink0" x-show="s.match">✓ 符合规格，跳过</span>
                 <span class="chip amber u-shrink0" x-show="!s.match">✗ 异类，交给 AI</span>
               </div>
             </template>
           </div>
           <p class="hint ns-empty" x-show="!samples.length && valid" x-cloak>先到「乱码重命名」页扫描一次，这里会用本次扫描的真实文件名给示例</p>
-          <div class="row set-actions">
-            <button class="btn primary" type="button" :disabled="saving || !valid" @click="save()">
-              <span x-show="saving" class="spinner"></span>
-              <svg x-show="!saving" class="icon"><use href="#ic-check"/></svg>
-              保存命名规格
-            </button>
+          <div class="row set-actions ns-spec-actions-row">
             <span class="set-mini">保存后不自动重新扫描，重新扫描后生效</span>
+            <span class="ns-spec-btns">
+              <button class="btn sm ghost" type="button" id="ns-spec-cancel" @click="cancel()">取消</button>
+              <button class="btn sm primary" type="button" id="ns-spec-save" :disabled="saving || !valid" @click="save()"><span x-show="saving" class="spinner"></span><svg x-show="!saving" class="icon"><use href="#ic-check"/></svg>保存配置</button>
+            </span>
           </div>
         </div>
       </section>
@@ -2190,11 +2289,13 @@
     };
   }
 
-  /* 命名规格卡片（独立组件，不动视觉模型卡片）：模板校验 + 实时示例（最近扫描真实文件名） */
+  /* 命名规格卡片（独立组件，不动视觉模型卡片）：逐行模板编辑 + 校验/规则测试/样例一次 preview 三用。
+     口径见 docs/spec-settings-namespec-redesign.md；判定只认后端 valid/error/errorRow/test/samples。 */
   function nameSpecCard() {
     return {
-      template: '', error: '', valid: true, active: false,
-      samples: [], saving: false, _seq: 0, _timer: null,
+      rows: [''], savedTpl: '', builtin: true, allowEmptyOff: false, focusedIdx: -1,
+      errRow: 0, testName: '', test: null,
+      valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,
       post: function (url, body) {
         return fetch(url, { method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
@@ -2205,45 +2306,244 @@
         fetch('/api/rename/config', { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) { var c = (d && d.config) || {};
-            self.template = c.name_spec || '';
+            self.savedTpl = c.name_spec || '';
+            self.rows = self.savedTpl ? self.savedTpl.split('\n') : [''];
+            self.builtin = !self.effectiveCount();
             self.preview();
           }).catch(function () { self.preview(); });
       },
+      /* ---- 派生态（只读 rows，不另存副本） ---- */
+      serialize: function () {
+        return this.effectiveRows().map(function (r) { return r.text; }).join('\n');
+      },
+      effectiveRows: function () {
+        var out = [];
+        for (var i = 0; i < this.rows.length; i++) {
+          var t = String(this.rows[i] || '').trim();
+          if (t) out.push({ idx: i, text: t });
+        }
+        return out;
+      },
+      effectiveCount: function () { return this.effectiveRows().length; },
+      errVisualIdx: function () {
+        if (!this.errRow) return -1;
+        var eff = this.effectiveRows();
+        return (this.errRow >= 1 && this.errRow <= eff.length) ? eff[this.errRow - 1].idx : -1;
+      },
+      statusText: function () {
+        if (!this.valid) return '格式有误';
+        return this.effectiveCount() > 0 ? '配置中' : '使用内置规则';
+      },
+      statusClass: function () {
+        if (!this.valid) return 'st-error';
+        return this.effectiveCount() > 0 ? 'st-configuring' : 'st-builtin';
+      },
+      formatText: function () {
+        if (!this.valid) return '✗ 格式有误';
+        return this.effectiveCount() === 0 ? '使用内置规则' : '✓ 格式正确';
+      },
+      formatClass: function () {
+        if (!this.valid) return 'fmt-err';
+        return this.effectiveCount() > 0 ? 'fmt-ok' : '';
+      },
+      /* ---- 规则测试结果位（只读后端 test.result 枚举渲染，绝不前端自判） ---- */
+      testText: function () {
+        if (!(this.testName || '').trim()) return '输入文件名后实时显示判定结果';
+        if (!this.valid) return '请先修正模板格式';
+        if (!this.test) return '暂无判定结果';
+        var t = this.test;
+        if (t.result === 'match') return '✓ 匹配成功（符合模板 ' + t.matchedIndex + '：' + t.matchedTemplate + '）';
+        if (t.result === 'builtin_clean') return '✓ 内置规则未命中 · 正常文件名（不交 AI）';
+        if (t.result === 'builtin_hit') return '⚠ 判定为异类 → 将交由 AI 处理（内置乱名命中）';
+        return '⚠ 判定为异类 → 将交由 AI 处理';
+      },
+      testClass: function () {
+        if (!(this.testName || '').trim()) return '';
+        if (!this.valid || !this.test) return 'res-err';
+        return (this.test.result === 'match' || this.test.result === 'builtin_clean') ? 'res-ok' : 'res-warn';
+      },
+      /* ---- 焦点/光标（统一走容器 ref，不用逐行动态 x-ref） ---- */
+      rowInputs: function () {
+        var list = this.$refs && this.$refs.nsTplList;
+        return list ? list.querySelectorAll('.ns-tpl-input') : [];
+      },
+      defer: function (fn) {
+        if (typeof this.$nextTick === 'function') this.$nextTick(fn);
+        else setTimeout(fn, 0);
+      },
+      focusRow: function (idx, caretEnd) {
+        var inp = this.rowInputs()[idx];
+        if (!inp) return;
+        try {
+          inp.focus();
+          if (caretEnd) inp.setSelectionRange(inp.value.length, inp.value.length);
+        } catch (e) { /* 忽略 */ }
+      },
+      syncMirror: function (ev) {
+        var inp = ev && ev.target;
+        var field = inp && inp.parentNode;
+        var mir = field && field.querySelector ? field.querySelector('.ns-tpl-mirror') : null;
+        if (mir && inp) mir.scrollLeft = inp.scrollLeft;
+      },
+      /* ---- 镜面高亮（纯渲染：转义后成对 {作者}/{描述} 包 span，不参与判定） ---- */
+      highlightHtml: function (v) {
+        var esc = function (s) {
+          return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        };
+        var A = '{作者}', D = '{描述}', out = '', i = 0;
+        v = String(v || '');
+        while (i < v.length) {
+          if (v.slice(i, i + A.length) === A) { out += '<span class="tok-author">' + esc(A) + '</span>'; i += A.length; }
+          else if (v.slice(i, i + D.length) === D) { out += '<span class="tok-desc">' + esc(D) + '</span>'; i += D.length; }
+          else { out += esc(v.charAt(i)); i++; }
+        }
+        return out;
+      },
+      /* ---- 编辑 ---- */
+      afterEdit: function () {
+        if (this.effectiveCount() > 0) { this.builtin = false; this.allowEmptyOff = false; }
+        else if (!this.allowEmptyOff) this.builtin = true;
+      },
+      onRowInput: function (idx) {
+        this.focusedIdx = idx;
+        this.afterEdit();
+        this.onInput();
+      },
       onInput: function () {
-        // 防抖 250ms：输入停顿后再刷新示例
         var self = this;
         if (this._timer) clearTimeout(this._timer);
         this._timer = setTimeout(function () { self.preview(); }, 250);
       },
+      onRowKeydown: function (ev, idx) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          this.rows.splice(idx + 1, 0, '');
+          var self = this;
+          this.defer(function () { self.focusRow(idx + 1, false); });
+        } else if (ev.key === 'Backspace' && !String(this.rows[idx] || '')) {
+          ev.preventDefault();
+          if (this.rows.length > 1) this.deleteRow(idx);
+        }
+      },
+      addRow: function () {
+        if (this.builtin) return;
+        this.rows.push('');
+        var self = this, at = this.rows.length - 1;
+        this.defer(function () { self.focusRow(at, false); });
+      },
+      deleteRow: function (idx) {
+        if (this.builtin) return;
+        if (this.rows.length <= 1) { this.rows = ['']; this.focusedIdx = 0; return; }
+        this.rows.splice(idx, 1);
+        this.allowEmptyOff = false;
+        var target = idx > 0 ? idx - 1 : 0;
+        this.focusedIdx = target;
+        var self = this;
+        this.defer(function () { self.focusRow(target, true); });
+        this.afterEdit();
+        this.onInput();
+      },
+      insertToken: function (tok) {
+        if (this.builtin) return;
+        var inputs = this.rowInputs();
+        var active = document.activeElement;
+        var idx = -1, inp = null;
+        if (active && active.classList && active.classList.contains('ns-tpl-input')) {
+          for (var i = 0; i < inputs.length; i++) { if (inputs[i] === active) { idx = i; inp = active; break; } }
+        }
+        if (idx < 0 && this.focusedIdx >= 0 && this.focusedIdx < this.rows.length) {
+          idx = this.focusedIdx;
+          inp = inputs[idx] || null;
+        }
+        if (idx < 0) {
+          for (var j = 0; j < this.rows.length; j++) { if (!String(this.rows[j] || '').trim()) { idx = j; break; } }
+        }
+        if (idx < 0) idx = this.rows.length - 1;
+        if (idx < 0) { this.rows = ['']; idx = 0; }
+        if (!inp) inp = inputs[idx] || null;
+        var v = String(this.rows[idx] || '');
+        var s = v.length, e = v.length;
+        if (inp && document.activeElement === inp && typeof inp.selectionStart === 'number') {
+          s = inp.selectionStart; e = inp.selectionEnd;
+        }
+        this.rows[idx] = v.slice(0, s) + tok + v.slice(e);
+        this.focusedIdx = idx;
+        var self = this, caret = s + tok.length;
+        this.defer(function () {
+          var el = self.rowInputs()[idx];
+          if (!el) return;
+          try { el.focus(); el.setSelectionRange(caret, caret); } catch (err) { /* 忽略 */ }
+        });
+        this.afterEdit();
+ut();
+      },
+      onSwitchToggle: function (ev) {
+        var on = ev && ev.target ? !!ev.target.checked : !!this.builtin;
+        if (on) {
+          this.builtin = true;
+          this.allowEmptyOff = false;
+          this.rows = [''];
+          this.focusedIdx = -1;
+          this.errRow = 0;
+        } else {
+          this.builtin = false;
+          this.allowEmptyOff = true;
+          var fIdx = 0;
+          for (var i = 0; i < this.rows.length; i++) { if (!String(this.rows[i] || '').trim()) { fIdx = i; break; } }
+          this.focusedIdx = fIdx;
+          var self = this;
+          this.defer(function () { self.focusRow(fIdx, false); });
+        }
+        this.onInput();
+      },
       preview: function () {
-        var self = this, seq = ++this._seq, tpl = this.template || '';
-        this.post('/api/rename/spec/preview', { template: tpl })
+        var self = this, seq = ++this._seq;
+        this.post('/api/rename/spec/preview', { template: this.serialize(), name: (this.testName || '').trim() })
           .then(function (d) {
-            if (seq !== self._seq) return;  // 只认最后一次请求的结果
+            if (seq !== self._seq) return;
             d = d || {};
             self.valid = !!d.valid;
-            self.active = !!d.active;
             self.error = d.valid ? '' : (d.error || '模板不合法');
+            self.errRow = d.valid ? 0 : (parseInt(d.errorRow, 10) || 0);
             self.samples = (d.valid && d.samples) ? d.samples : [];
+            self.test = d.test || null;
           }).catch(function (e) {
             if (seq !== self._seq) return;
-            self.valid = false; self.active = false;
-            self.error = '校验失败：网络错误 ' + e; self.samples = [];
+            self.valid = false;
+            self.error = '校验失败：网络错误 ' + e; self.samples = []; self.test = null;
           });
+      },
+      fillTest: function (name) {
+        this.testName = name;
+        this.onInput();
+      },
+      cancel: function () {
+        this.rows = this.savedTpl ? this.savedTpl.split('\n') : [''];
+        this.builtin = this.effectiveCount() === 0;
+        this.allowEmptyOff = false;
+        this.focusedIdx = -1;
+        this.errRow = 0;
+        this.error = '';
+        this.valid = true;
+        this.testName = '';
+        this.test = null;
+        this.preview();
       },
       save: function () {
         var self = this;
         if (this.saving || !this.valid) return;
         this.saving = true;
-        // 只传 name_spec，其它配置字段不覆盖；不自动触发重新扫描
-        this.post('/api/rename/config', { name_spec: this.template || '' })
+        this.post('/api/rename/config', { name_spec: this.serialize() })
           .then(function (d) {
             self.saving = false;
             if (d && d.ok) {
+              self.savedTpl = self.serialize();
               window.__toast('规格已更新，重新扫描后生效', 'success');
               self.preview();
             } else {
               self.error = (d && d.message) || '保存失败';
+              self.valid = false;
+              self.errRow = 0;
               window.__toast('保存失败', 'error', (d && d.message) || '');
             }
           }).catch(function (e) {

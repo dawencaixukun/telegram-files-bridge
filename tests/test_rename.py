@@ -1417,13 +1417,21 @@ class NameSpecApiTest(unittest.TestCase):
     def test_settings_has_name_spec_card_and_rename_has_spec_label(self):
         root = pathlib.Path(__file__).parent.parent
         settings = (root / "templates/settings.html").read_text(encoding="utf-8")
-        for label in ("nameSpecCard()", 'id="vm-name-spec"', '<textarea id="vm-name-spec"',
+        for label in ("nameSpecCard()", 'id="ns-spec-status"', 'id="ns-spec-switch"',
+                      'id="ns-tpl-add"', 'id="ns-test-input"', 'id="ns-test-result"',
+                      'id="vm-name-spec-err"', 'id="ns-spec-cancel"', 'id="ns-spec-save"',
                       "一行一个模板", "符合任意一个就跳过", "命名规格",
-                      "保存命名规格", "/api/rename/spec/preview",
+                      "多模板支持", "点击插入占位符", "模板匹配规则与示例",
+                      "规则测试", "fillTest(s.name)", "@mousedown.prevent",
+                      "errorRow", "保存配置", "/api/rename/spec/preview",
                       "规格已更新，重新扫描后生效",
                       "✓ 符合规格，跳过", "✗ 异类，交给 AI",
                       "先到「乱码重命名」页扫描一次"):
             self.assertIn(label, settings)
+        # 图二重做后旧 textarea 与旧保存文案不得残留；前端只认后端 errorRow，不解析 error 文案行号
+        self.assertNotIn('id="vm-name-spec"', settings)
+        self.assertNotIn("保存命名规格", settings)
+        self.assertNotIn("用户信息规则", settings)
         rename = (root / "templates/rename.html").read_text(encoding="utf-8")
         # 异类标签表（designer 03:35 定稿）：细分原因统一挂「异类」badge 下
         for label in ("numeric: '数字名'", "tg_file_id: 'TG 文件无扩展名'",
