@@ -339,25 +339,9 @@ evaluator 实测发现本规格两处自相矛盾，现裁决如下（developer/
 - [ ] 全量 pytest 报数；`tests/test_rename.py` 等若断言旧 `#vm-name-spec` / `nameSpecCard`，同步更新到新结构，不许删覆盖。
 
 
-## 14. 合并裁决：命名规格配置只留设置页一份（2026-12-31 20:01 owner）
+## 14.（已作废）合并裁决 —— 以设置页规格 §12.4/§12.5 为准
 
-owner：「两边内容重复，把图一功能全部放到设置里，把设置里原有的都换成图 1 功能」。所以重命名页不再保留自己那份命名规格编辑器，配置只在设置页（见 `docs/spec-settings-namespec-redesign.md` 顶部合并裁决）。§1~§13 中凡说「命名规格块在重命名页」的落点，一律改成「在设置页」；行为/文案/判定口径不变。
+本节 2026-12-31 20:04 写的「删处理流程行 / 改卡标题 / 加只读摘要 + `#name-spec` 深链」**全部作废**（与 `docs/spec-settings-namespec-redesign.md` §12.4/§12.5 直接矛盾，evaluator 已指出）。最终口径：
 
-**重命名页照做（只在 `templates/rename.html`）**
-1. **删**：`#rnSpecBlock` 整块（.rn-spec-block 及它专用的 CSS `.rn-spec-*` / `.rn-tpl-*` / `.rn-test-*` / `.rn-token-*` / `.rn-spec-guide` 等，若别处无引用一并删），以及 `rnSpec*` 全部 JS（`rnSpecRows/rnSpecSaved/rnSpecBuiltin/rnSpecAllowEmptyOff/rnSpecValid/rnSpecErrLine/rnSpecSeq/rnSpecTimer/rnSpecLastFocusIdx`、`rnSpecSerialize/rnSpecPreview/rnSpecSave/rnSpecCancel/rnSpecInsertToken/rnSpecToggleSwitch/...`）。
-2. **删**：`rn-mode-row` 那排静态「处理流程：乱码编码修复 → 抽 4 帧拼图拟名 → 逐个确认（不删文件）」+「视觉模型在设置页配置」chip（它已随图一搬去设置页）。
-3. **留**：扫描来源（VPS radio / NAS 静态「扫描来源：本地下载目录」）、扫描目录字段 + hint、底部 `保存目录` 钮、`rnScan()/rnStart()/rnPick()/rnSave()` 等与扫描有关的逻辑与测试、待重命名表、sticky bar（执行重命名 + 撤销）。
-4. **新增一行只读摘要**（放在扫描目录字段下方、`rn-config-foot` 上方，或卡头右侧，二选一写死）：
-   `命名规则：{内置规则 | 已自定义 N 条模板} · 视觉模型：{已配置 | 未配置}` + 链接 `去设置修改 →`（`href="/settings#name-spec"`）
-   - 数据：现有 `GET /api/rename/config` 的 `name_spec`（按行 trim 非空计数 N）与 `has_api_key`（现 `rnLoadCfg()` 已在读，见 `rnKeyState()`）；不新增接口。
-   - 摘要随 `rnLoadCfg()` 刷新（从设置页回来/保存目录后重读即可），不需要实时联动。
-5. **处理流程说明去哪**：搬到设置页规则配置卡（见 settings 规格顶部裁决）。若 owner 之后要求重命名页也保留那行文字，单行加回即可，默认不加。
-6. 卡片标题从「规则配置 / 扫描来源目录与视觉模型拟名配置」改成「扫描范围 / 扫描来源目录」，副文案不许再提「视觉模型」（那是设置页的事）。
-
-**设置页侧（配合项，见 settings 规格）**：卡容器 `id="name-spec-config"`；`applyDeepLink()` 加 `#name-spec` 分支（`activate('naming', false)` + 滚到该卡并高亮）；不要动现有 `#vision-model`、`#archive` 两个分支。
-
-**验收**
-- [ ] 重命名页 HTML 里搜不到 `rn-spec`、`rnSpecRows`、`使用内置乱码判定规则`、`点击插入占位符`、`规则测试`（整块已删）；仍有 扫描来源/扫描目录/保存目录/待重命名表/sticky bar，`重新扫描`「`开始拟名` 各 1 个。
-- [ ] 重命名页摘要：设了 `name_spec` 两行时显示「已自定义 2 条模板」，空则为「内置规则」；点「去设置修改 →」→ `/settings#name-spec` 落在 naming 页签并滚到规则配置卡。
-- [ ] 设置页规则配置卡有处理流程行 + 命名规格整块，无样例区；保存后回重命名页摘要数字更新（刷新或 rnLoadCfg）。
-- [ ] 全量 pytest 报数，旧断言更新不删覆盖。
+- rename 页**只删 `#rnSpecBlock`**（命名规格整块 + 专属 CSS/JS，见 settings 规格 §12.4）；**处理流程行 `.rn-mode-row` 原位保留**，卡标题「规则配置 / 扫描来源目录与视觉模型拟名配置」不改，**不加**摘要行、**不加**跳转链接、**不做** `#name-spec` 深链（§12.4「入口缺口 明示接受」，以后单独立项）。
+- 设置页那张卡的最终结构按 settings 规格 §12.2（命名规格编辑器整块，无样例区、无处理流程行）。
