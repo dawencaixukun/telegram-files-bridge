@@ -102,15 +102,18 @@ class RenameCustomSpecAndNasHideCloudTest(_ModeCase):
     """⑤ 重命名页：自定义命名规则区块（两形态都有）+ NAS 藏全部云端入口。"""
 
     def test_rename_spec_block_present_both_modes(self):
-        # 图二重做（spec-rename-template-redesign）：逐行列表替代 textarea，两形态同 DOM
+        # §12 去重（2026-12-31 20:01 owner）：命名规格编辑只在设置页；rename 页两形态都无该块，
+        # 设置页两形态都有（无 _nas 分叉）
         for m in ("nas", "vps"):
             h = self._render("rename.html", m)
-            self.assertIn('id="rn-tpl-list"', h, m)
-            self.assertIn('id="rn-spec-status"', h, m)
-            self.assertIn('id="rn-spec-switch"', h, m)
-            self.assertIn('id="rn-test-input"', h, m)
-            self.assertIn("保存配置", h, m)
-            self.assertIn("留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过，全不符才判异类交给 AI。", h, m)
+            self.assertNotIn('id="rn-tpl-list"', h, m)
+            self.assertNotIn('id="rn-spec-switch"', h, m)
+            self.assertNotIn("命名规格模板", h, m)
+            s = self._render("settings.html", m)
+            self.assertIn('id="ns-tpl-add"', s, m)
+            self.assertIn('id="ns-spec-switch"', s, m)
+            self.assertIn('id="ns-test-input"', s, m)
+            self.assertIn("保存配置", s, m)
 
     def test_nas_hides_all_cloud_source_entries(self):
         nas = self._render("rename.html", "nas")

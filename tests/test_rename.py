@@ -663,19 +663,21 @@ class NasRenameAcceptanceTest(unittest.TestCase):
     """验收五条⑤：重命名页命名规则区块 + NAS 藏 cloud 入口 + 接口兜底强制本地。"""
 
     def test_rename_page_has_spec_block(self):
-        rename = (pathlib.Path(__file__).parent.parent
-                  / "templates/rename.html").read_text(encoding="utf-8")
-        # 图二重做后：旧 textarea/pill/两按钮删除，新 DOM（逐行列表/开关/测试区）就位
-        for label in ('id="rn-tpl-list"', 'id="rn-spec-status"', 'id="rn-spec-switch"',
-                      'id="rn-test-input"', 'id="rn-test-result"', 'id="rn-spec-cancel"',
+        # 2026-12-31 20:01 owner 裁决去重：命名规格编辑只留设置页，rename 页整块删除（§12.4）
+        root = pathlib.Path(__file__).parent.parent
+        rename = (root / "templates/rename.html").read_text(encoding="utf-8")
+        for gone in ("rnSpec", "rn-spec-block", "rn-tpl-", "rn-test-", "rn-token",
+                     "点击插入占位符", "id=\"rn-spec", 'id="rn-spec'):
+            self.assertNotIn(gone, rename)
+        # 处理流程行 / 扫描目录 / 保存目录钮 / RN_FORCE_LOCAL 等 rename 自身功能仍在
+        for keep in ("RN_FORCE_LOCAL", "rn-mode-line", "保存目录", "rn-root"):
+            self.assertIn(keep, rename)
+        settings = (root / "templates/settings.html").read_text(encoding="utf-8")
+        for label in ('id="ns-tpl-add"', 'id="ns-spec-switch"', 'id="ns-spec-status"',
+                      'id="ns-test-input"', 'id="ns-test-result"',
                       "使用内置乱码判定规则", "点击插入占位符", "规则测试",
-                      "保存配置", "模板匹配规则与示例",
-                      "/api/rename/spec/preview",
-                      "RN_FORCE_LOCAL", "命名规格已更新，重新扫描后生效"):
-            self.assertIn(label, rename)
-        self.assertNotIn('id="rn-spec"', rename)
-        self.assertNotIn("保存命名规则", rename)
-        self.assertNotIn("还原内置规则", rename)
+                      "保存配置", "模板匹配规则与示例", "/api/rename/spec/preview"):
+            self.assertIn(label, settings)
 
     def test_router_forces_local_in_nas(self):
         from routers import rename as r
@@ -1422,16 +1424,16 @@ class NameSpecApiTest(unittest.TestCase):
                       'id="vm-name-spec-err"', 'id="ns-spec-cancel"', 'id="ns-spec-save"',
                       "一行一个模板", "符合任意一个就跳过", "命名规格",
                       "多模板支持", "点击插入占位符", "模板匹配规则与示例",
-                      "规则测试", "fillTest(s.name)", "@mousedown.prevent",
+                      "规则测试", "@mousedown.prevent",
                       "errorRow", "保存配置", "/api/rename/spec/preview",
-                      "规格已更新，重新扫描后生效",
-                      "✓ 符合规格，跳过", "✗ 异类，交给 AI",
-                      "先到「乱码重命名」页扫描一次"):
+                      "规格已更新，重新扫描后生效"):
             self.assertIn(label, settings)
-        # 图二重做后旧 textarea 与旧保存文案不得残留；前端只认后端 errorRow，不解析 error 文案行号
+        # 图二重做后旧 textarea 与旧保存文案不得残留；§12 去重后样例区也删了
         self.assertNotIn('id="vm-name-spec"', settings)
         self.assertNotIn("保存命名规格", settings)
-        self.assertNotIn("用户信息规则", settings)
+        self.assertNotIn("ns-samples", settings)
+        self.assertNotIn("fillTest", settings)
+        self.assertNotIn("先到「乱码重命名」页扫描一次", settings)
         rename = (root / "templates/rename.html").read_text(encoding="utf-8")
         # 异类标签表（designer 03:35 定稿）：细分原因统一挂「异类」badge 下
         for label in ("numeric: '数字名'", "tg_file_id: 'TG 文件无扩展名'",

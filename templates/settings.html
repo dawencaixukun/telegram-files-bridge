@@ -173,13 +173,7 @@
   .settings-wrap .ns-test-result.res-ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-bg); }
   .settings-wrap .ns-test-result.res-warn { color: var(--warn); background: var(--amber-wash); border-color: var(--amber-line); }
   .settings-wrap .ns-test-result.res-err { color: var(--err); background: var(--err-bg); }
-  .settings-wrap .ns-samples { margin: 14px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
-  .settings-wrap .ns-samples-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
-  .settings-wrap .ns-sample { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; flex-wrap: wrap; }
-  .settings-wrap .ns-sample-name { flex: 1 1 200px; min-width: 0; font-size: 12.5px; color: var(--text-1); overflow-wrap: anywhere; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font-family: inherit; }
-  .settings-wrap .ns-sample-name:hover, .settings-wrap .ns-sample-name:focus-visible { color: var(--brand); text-decoration: underline; }
-  .settings-wrap .ns-empty { margin: 0 0 14px; }
-  .settings-wrap .ns-spec-actions-row { justify-content: space-between; }
+              .settings-wrap .ns-spec-actions-row { justify-content: space-between; }
   .settings-wrap .ns-spec-btns { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   /* 网络代理 */
   .settings-wrap .px-cands { margin: 2px 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
@@ -1727,17 +1721,6 @@
               <div id="ns-test-result" class="ns-test-result" :class="testClass()" aria-live="polite" x-text="testText()"></div>
             </div>
           </div>
-          <div class="ns-samples" x-show="samples.length" x-cloak>
-            <div class="ns-samples-title">用最近一次扫描的真实文件名试一下</div>
-            <template x-for="s in samples" :key="s.name">
-              <div class="ns-sample">
-                <button type="button" class="ns-sample-name" @click="fillTest(s.name)" x-text="s.name" title="填入规则测试"></button>
-                <span class="chip ok u-shrink0" x-show="s.match">✓ 符合规格，跳过</span>
-                <span class="chip amber u-shrink0" x-show="!s.match">✗ 异类，交给 AI</span>
-              </div>
-            </template>
-          </div>
-          <p class="hint ns-empty" x-show="!samples.length && valid" x-cloak>先到「乱码重命名」页扫描一次，这里会用本次扫描的真实文件名给示例</p>
           <div class="row set-actions ns-spec-actions-row">
             <span class="set-mini">保存后不自动重新扫描，重新扫描后生效</span>
             <span class="ns-spec-btns">
@@ -2290,12 +2273,12 @@
   }
 
   /* 命名规格卡片（独立组件，不动视觉模型卡片）：逐行模板编辑 + 校验/规则测试/样例一次 preview 三用。
-     口径见 docs/spec-settings-namespec-redesign.md；判定只认后端 valid/error/errorRow/test/samples。 */
+     口径见 docs/spec-settings-namespec-redesign.md；判定只认后端 valid/error/errorRow/test（samples 前端不再渲染，§12.3）。 */
   function nameSpecCard() {
     return {
       rows: [''], savedTpl: '', builtin: true, allowEmptyOff: false, focusedIdx: -1,
       errRow: 0, testName: '', test: null,
-      valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,
+      valid: true, error: '', saving: false, _seq: 0, _timer: null,
       post: function (url, body) {
         return fetch(url, { method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.__csrfToken ? window.__csrfToken() : '' },
@@ -2330,21 +2313,21 @@
         var eff = this.effectiveRows();
         return (this.errRow >= 1 && this.errRow <= eff.length) ? eff[this.errRow - 1].idx : -1;
       },
-      statusText: function () {
+      statusText: function () {   // pill 只跟开关 builtin 走（§12.1）：拨关空态也算 配置中
         if (!this.valid) return '格式有误';
-        return this.effectiveCount() > 0 ? '配置中' : '使用内置规则';
+        return this.builtin ? '使用内置规则' : '配置中';
       },
       statusClass: function () {
         if (!this.valid) return 'st-error';
-        return this.effectiveCount() > 0 ? 'st-configuring' : 'st-builtin';
+        return this.builtin ? 'st-builtin' : 'st-configuring';
       },
       formatText: function () {
         if (!this.valid) return '✗ 格式有误';
-        return this.effectiveCount() === 0 ? '使用内置规则' : '✓ 格式正确';
+        return this.builtin ? '使用内置规则' : '✓ 格式正确';
       },
       formatClass: function () {
         if (!this.valid) return 'fmt-err';
-        return this.effectiveCount() > 0 ? 'fmt-ok' : '';
+        return this.builtin ? '' : 'fmt-ok';
       },
       /* ---- 规则测试结果位（只读后端 test.result 枚举渲染，绝不前端自判） ---- */
       testText: function () {
@@ -2475,7 +2458,7 @@
           try { el.focus(); el.setSelectionRange(caret, caret); } catch (err) { /* 忽略 */ }
         });
         this.afterEdit();
-ut();
+        this.onInput();
       },
       onSwitchToggle: function (ev) {
         var on = ev && ev.target ? !!ev.target.checked : !!this.builtin;
@@ -2505,17 +2488,12 @@ ut();
             self.valid = !!d.valid;
             self.error = d.valid ? '' : (d.error || '模板不合法');
             self.errRow = d.valid ? 0 : (parseInt(d.errorRow, 10) || 0);
-            self.samples = (d.valid && d.samples) ? d.samples : [];
             self.test = d.test || null;
           }).catch(function (e) {
             if (seq !== self._seq) return;
             self.valid = false;
-            self.error = '校验失败：网络错误 ' + e; self.samples = []; self.test = null;
+            self.error = '校验失败：网络错误 ' + e; self.test = null;
           });
-      },
-      fillTest: function (name) {
-        this.testName = name;
-        this.onInput();
       },
       cancel: function () {
         this.rows = this.savedTpl ? this.savedTpl.split('\n') : [''];
@@ -2538,6 +2516,9 @@ ut();
             self.saving = false;
             if (d && d.ok) {
               self.savedTpl = self.serialize();
+              if (!self.savedTpl) {  // 存的是空串（含拨关空态直接保存）：回到重进页面看到的状态（§3.4）
+                self.builtin = true; self.allowEmptyOff = false; self.rows = ['']; self.focusedIdx = -1;
+              }
               window.__toast('规格已更新，重新扫描后生效', 'success');
               self.preview();
             } else {

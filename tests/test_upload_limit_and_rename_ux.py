@@ -136,21 +136,22 @@ class RenameUxTemplateTest(unittest.TestCase):
         return _ENV.get_template("rename.html").render(**self._CTX)
 
     def test_placeholder_single_line(self):
-        # 图二重做取代旧 textarea：说明行在字段头下，textarea 与旧 hint 不再存在
-        t = _read("templates/rename.html")
-        self.assertNotIn('id="rn-spec"', t)
+        # 图二编辑器 §12 后只在设置页（rename 页整块删）；说明行在字段头下、无旧 textarea
+        t = _read("templates/settings.html")
+        self.assertNotIn('id="vm-name-spec"', t)
         self.assertNotIn("一行一个模板，如：", t)
         self.assertIn("命名规格模板", t)
         self.assertIn("留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过，全不符才判异类交给 AI。", t)
         self.assertIn("支持字符原样匹配（含固定前缀、分隔符）", t)
 
     def test_chip_inserts_at_cursor(self):
-        # 图二：只剩 {作者}/{描述} token chip，插入走 rnSpecInsertToken（光标处替换选区）
-        t = _read("templates/rename.html")
+        # 图二：只剩 {作者}/{描述} token chip，插入走 insertToken（光标处替换选区，mousedown 防抢焦点）
+        t = _read("templates/settings.html")
         self.assertIn("点击插入占位符：", t)
-        self.assertIn("rnSpecInsertToken", t)
-        self.assertIn("setSelectionRange(c, c)", t)   # 光标处插入，不是整串覆盖
-        self.assertIn("rn-spec-insert-bar", t)
+        self.assertIn("insertToken", t)
+        self.assertIn("@mousedown.prevent", t)
+        self.assertIn("setSelectionRange(caret, caret)", t)   # 光标处插入，不是整串覆盖
+        self.assertIn("ns-insert-bar", t)
 
     def test_static_process_line(self):
         t = _read("templates/rename.html")
