@@ -149,7 +149,15 @@ async def api_media_sign(request: Request):
     if kind not in ("thumb", "preview", "download"):
         return _fail(400, "kind 只能是 thumb / preview / download")
     ttl = body.get("ttl")
-    links = [dict(sign_media_url(kind, uid, int(ttl) if ttl else None), uniqueId=uid)
+    ttl_secs = None
+    if ttl not in (None, ""):
+        try:
+            ttl_secs = int(ttl)
+        except (TypeError, ValueError, OverflowError):
+            return _fail(400, "ttl 必须是整数秒")
+        if ttl_secs < 0:
+            return _fail(400, "ttl 不能为负数")
+    links = [dict(sign_media_url(kind, uid, ttl_secs), uniqueId=uid)
              for uid in ids]
     return {"ok": True, "kind": kind, "count": len(links), "links": links}
 

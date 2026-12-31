@@ -1280,23 +1280,36 @@ window.cloudLibrary = function cloudLibrary() {
     if (tries >= MAX_TRIES) { markExhausted(); return; }
     timer = setTimeout(tick, INTERVAL);
   }
+  function compData() {
+    try {
+      var rootEl = document.querySelector('.cloud-library');
+      return (rootEl && window.Alpine && window.Alpine.$data) ? window.Alpine.$data(rootEl) : null;
+    } catch (e) { return null; }
+  }
+  function searchActive() {
+    var cd = compData();
+    return !!(cd && (((cd.q || '').trim()) || cd.searchQ));
+  }
   function tick() {
     timer = null;
     if (pageLeft) return;
     var cur = area();
     if (!cur || !pendingPills().length) return;
     if (inFrameSelect()) { schedule(); return; }  /* 勾选模式暂停（不消耗次数） */
-    try {
-      var rootEl = document.querySelector('.cloud-library');
-      var compData = (rootEl && window.Alpine && window.Alpine.$data) ? window.Alpine.$data(rootEl) : null;
-      if (compData && ((compData.q || '').trim() || compData.searchQ)) { schedule(); return; }  /* ⑧ 搜索中别用整区刷新冲掉结果 */
-    } catch (e) {}
+    if (searchActive()) { schedule(); return; }  /* ⑧ 搜索中别用整区刷新冲掉结果 */
+    /* 发起时的搜索序号：响应回来时复查——期间一旦启动过搜索（序号前进或已进入搜索态），
+       本次整区刷新就作废（搜索结果自己会落地），不能盖在它上面。 */
+    var cd0 = compData();
+    var startSeq = cd0 ? cd0._searchSeq : undefined;
     tries += 1;
     fetch('/partials/library-cloud-cards', { headers: { 'HX-Request': 'true' }, credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
       .then(function (html) {
         var el = area();
         if (!el || pageLeft) return;
+        if (searchActive()) { schedule(); return; }  /* 响应前复查：搜索已启动则让位 */
+        var cd1 = compData();
+        if (cd1 && startSeq !== undefined && cd1._searchSeq !== startSeq) { schedule(); return; }
         /* 保留用户折叠起来的网盘分组 */
         var closed = {};
         var olds = el.querySelectorAll('details.archived-folder[data-drive-group]');

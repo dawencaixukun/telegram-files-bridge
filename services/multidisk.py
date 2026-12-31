@@ -532,32 +532,37 @@ def is_lost(uid: Any) -> bool:
     return str(uid or "") in lost_files()
 
 
+def _save_lost(items: Dict[str, Any]) -> None:
+    """原子写丢失台账（走 core.state_io.save_json：唯一 tmp + fsync + os.replace）。"""
+    from core.state_io import save_json
+    save_json(_lost_file(), {"items": items})
+
+
 def mark_lost(uid: str, filename: str = "", path: str = "") -> None:
     uid = str(uid or "").strip()
     if not uid:
         return
-    items = lost_files()
-    items[uid] = {"filename": str(filename or ""), "path": str(path or ""), "at": int(time.time())}
-    try:
-        p = _lost_file()
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"items": items}, f, ensure_ascii=False)
-        os.replace(tmp, p)
-    except Exception:
-        pass
+    # 读-改-写整文件须串行：_LOCK 与迁移线程共用同一把已模块级锁（RLock 允许嵌套）。
+    with _LOCK:
+        items = lost_files()
+        items[uid] = {"filename": str(filename or ""), "path": str(path or ""), "at": int(time.time())}
+        try:
+            _save_lost(items)
+        except Exception:
+            pass
 
 
 def clear_lost(uid: str) -> None:
     uid = str(uid or "").strip()
-    items = lost_files()
-    if uid and items.pop(uid, None) is not None:
-        try:
-            with open(_lost_file(), "w", encoding="utf-8") as f:
-                json.dump({"items": items}, f, ensure_ascii=False)
-        except Exception:
-            pass
+    if not uid:
+        return
+    with _LOCK:
+        items = lost_files()
+        if items.pop(uid, None) is not None:
+            try:
+                _save_lost(items)  # 原子替换：读者永不见半截 JSON
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------

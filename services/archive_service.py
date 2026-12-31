@@ -23,7 +23,7 @@ from core.config import (
 )
 from core.state import (
     _ARCHIVE_JOBS, _ARCHIVE_CONFIG, _DELETED_LOCAL_UIDS, _QUICK_ARCHIVE_REGISTRY, _SUB_RULES, _archive_save, _archive_config_save, _archive_sem, _archive_registry_lookup, _archive_public, _archive_state_of, _archive_latest_raw_of,
-    _archive_path_owners, _archive_upload_lock, _ARCHIVE_CONCURRENCY, _TASKS_CACHE,
+    _archive_path_owners, _archive_upload_lock_ctx, _ARCHIVE_CONCURRENCY, _TASKS_CACHE,
     _downloaded_registry_get,
 )
 from core.backend import BACKEND
@@ -248,7 +248,7 @@ async def _archive_worker(job: Dict[str, Any]) -> None:
             # 不撞车，但历史遗留 / 重试任务仍可能指向同一路径。两个上传并发写同一
             # 路径时 OneDrive 返回 resourceModified（eTag mismatch），多轮重试全灭
             # （实测日志 30 次）；顺利时则静默覆盖。这里按路径加锁串行化。
-            async with _archive_upload_lock(str(job.get("remote_path") or "")):
+            async with _archive_upload_lock_ctx(str(job.get("remote_path") or "")):
                 try:
                     await _openlist_put_once(token, job)
                 except _OpenListAuthErr:

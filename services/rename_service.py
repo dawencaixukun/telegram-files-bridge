@@ -367,7 +367,11 @@ def sanitize_suggestion(raw: str, ext: str) -> str:
 
 
 def dedupe_name(name: str, taken: set) -> str:
-    """与已有文件名冲突时加 -2/-3…，不覆盖。"""
+    """与已有文件名冲突时加 -2/-3…，不覆盖。
+
+    穷举（-2..-999）全被占用时抛 ValueError 而非静默返回原名——返回会撞车的名字
+    会让调用方（如 _vision_one 已在 try 内，条目判 failed 并提示）无声覆盖同名文件。
+    """
     if name.lower() not in taken:
         return name
     stem, ext = posixpath.splitext(name)
@@ -375,7 +379,7 @@ def dedupe_name(name: str, taken: set) -> str:
         cand = f"{stem}-{i}{ext}"
         if cand.lower() not in taken:
             return cand
-    return name
+    raise ValueError(f"同名文件过多（-2..-999 均被占用），无法生成不冲突的新名：{name}")
 
 
 def spec_instruction(spec: Any) -> str:
@@ -1282,16 +1286,40 @@ def _confirm_local(item: Dict[str, Any], clean: str) -> Dict[str, Any]:
         return {"ok": False, "message": "本地文件已不存在，请重新扫描"}
     parent = os.path.dirname(old_path)
     new_path = os.path.join(parent, clean)
-    if os.path.normcase(new_path) == os.path.normcase(old_path):
+    # 精确字符串判同名（不用 normcase）：纯大小写改名（A.mp4→a.mp4）在大小写敏感的
+    # Linux 卷上是真实改名，不应被误杀；Windows 上 os.rename 同路径大小写切换
+    # 由下行单独处理。
+    if new_path == old_path:
         return {"ok": False, "message": "新名与原名相同"}
     try:
-        taken = {n.lower() for n in os.listdir(parent)}
+        # 冲突集合排除「自己」（按精确名）：大小写-only 改名时 clean.lower() 必然
+        # 命中自己，放行它但不放行任何其它同折叠名文件（Linux 上 A.mp4→a.mp4
+        # 若另有 a.MP4 仍必须拦，POSIX rename 会覆盖它）。
+        own_name = os.path.basename(old_path)
+        taken = {n.lower() for n in os.listdir(parent) if n != own_name}
     except OSError as e:
         return {"ok": False, "message": f"改名失败: {e}"}
     if clean.lower() in taken:
         return {"ok": False, "message": f"同目录已有「{clean}」，请换名"}
     try:
-        os.rename(old_path, new_path)
+        if os.path.normcase(new_path) == os.path.normcase(old_path):
+            # 大小写-only：同卷临时名中转再落位，避免 Windows 同名 no-op。
+            # 临时名带 pid+随机后缀且落位前复查不存在，仍满足「绝不覆盖」。
+            import secrets as _secrets
+            tmp_path = os.path.join(
+                parent, f".tgb-case-{os.getpid()}-{_secrets.token_hex(4)}.tmp")
+            os.rename(old_path, tmp_path)
+            try:
+                os.rename(tmp_path, new_path)
+            except OSError:
+                os.rename(tmp_path, old_path)  # 回滚，源文件复位
+                raise
+        else:
+            # POSIX 上 os.rename 会覆盖已存在目标：落位前再复查一次目标不存在
+            # （预检到执行之间的 TOCTOU 收窄到最后时刻；极端竞态仍属残余风险）。
+            if os.path.lexists(new_path):
+                return {"ok": False, "message": f"同目录已有「{clean}」，请换名"}
+            os.rename(old_path, new_path)
     except OSError as e:
         return {"ok": False, "message": f"改名失败: {e}"}
     jobs, index = sync_ledger(old_path, new_path, clean, "local")

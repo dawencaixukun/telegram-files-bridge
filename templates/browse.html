@@ -572,6 +572,13 @@
   };
 
   /* ---------------- 管理会话弹窗 ---------------- */
+  /* 转义兜底（与 app.js escHtml 同口径）：app.js 未加载（被拦/失败）时，
+     聊天标题里的 <img onerror> 也绝不允许原样进 innerHTML。 */
+  function __browseEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
   window.__BROWSE_MANAGE = { tree: [], hidden: {}, q: '' };
   /* 转发即下载状态：watchRules = chatKey("tg:chat") -> 规则信息；
      watchOn = chatKey -> 开关是否打开（渲染与失败回滚共用）。 */
@@ -596,7 +603,7 @@
     var box = document.getElementById('browseWatchList');
     if (!box) return;
     var q = (window.__BROWSE_MANAGE.q || '').toLowerCase();
-    var esc = window.__escHtml || function (s) { return String(s); };
+    var esc = window.__escHtml || __browseEsc;
     /* 只列出两类会话的开关，其它会话不出现：
        1. 收藏（saved）—— 转发即下载的主入口，恒显示；
        2. 已在订阅页手动开了监听（watch）的会话 —— 让用户能在面板里关掉它。 */
@@ -713,7 +720,7 @@
       window.__browseManageCount();
     })
     .catch(function (e) {
-      var msg = window.__escHtml ? window.__escHtml(String(e.message || e)) : String(e.message || e);
+      var msg = (window.__escHtml || __browseEsc)(String(e.message || e));
       if (list) list.innerHTML = '<div class="alert error" style="margin:12px 0;">加载会话失败：' + msg + '</div>';
       if (watchBox) watchBox.innerHTML = '<div class="alert error" style="margin:12px 0;">加载失败：' + msg + '</div>';
     });
@@ -723,7 +730,7 @@
     var list = document.getElementById('browseManageList');
     if (!list) return;
     var q = (window.__BROWSE_MANAGE.q || '').toLowerCase();
-    var esc = window.__escHtml || function (s) { return String(s); };
+    var esc = window.__escHtml || __browseEsc;
     var html = '';
     var shown = 0;
     (window.__BROWSE_MANAGE.tree || []).forEach(function (acc) {

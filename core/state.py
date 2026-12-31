@@ -11,6 +11,7 @@ import time
 import math
 import posixpath
 import asyncio
+import contextlib
 from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
@@ -195,8 +196,10 @@ _ARCHIVE_CONCURRENCY_DEFAULT = 2
 _ARCHIVE_CONCURRENCY = max(1, int(os.environ.get(
     "BRIDGE_ARCHIVE_CONCURRENCY", str(_ARCHIVE_CONCURRENCY_DEFAULT)) or _ARCHIVE_CONCURRENCY_DEFAULT))
 _archive_sem = asyncio.Semaphore(_ARCHIVE_CONCURRENCY)
-# 同一 remote_path 的上传串行锁（见 _archive_upload_lock）。
-_ARCHIVE_UPLOAD_LOCKS: Dict[str, asyncio.Lock] = {}
+# 同一 remote_path 的上传串行锁（见 _archive_upload_lock_ctx）：key -> [Lock, 引用数]。
+# 引用归零且未锁定时立即淘汰，字典另设上限兜底，老「用完即弃」注释名实相符。
+_ARCHIVE_UPLOAD_LOCKS: Dict[str, List[Any]] = {}
+_ARCHIVE_UPLOAD_LOCKS_MAX = 512
 _subs_lock = asyncio.Lock()
 _disk_lock = asyncio.Lock()
 _openlist_lock = asyncio.Lock()
@@ -1343,20 +1346,44 @@ def _archive_path_owners() -> Dict[str, set]:
     return owners
 
 
-def _archive_upload_lock(remote_path: str) -> "asyncio.Lock":
+def _archive_upload_lock_prune() -> None:
+    """淘汰零引用且未锁定的锁条目（字典超上限时从最旧开始逐条淘汰）。"""
+    if len(_ARCHIVE_UPLOAD_LOCKS) < _ARCHIVE_UPLOAD_LOCKS_MAX:
+        return
+    for key in list(_ARCHIVE_UPLOAD_LOCKS):
+        if len(_ARCHIVE_UPLOAD_LOCKS) < _ARCHIVE_UPLOAD_LOCKS_MAX:
+            break
+        entry = _ARCHIVE_UPLOAD_LOCKS.get(key)
+        if entry is not None and entry[1] <= 0 and not entry[0].locked():
+            del _ARCHIVE_UPLOAD_LOCKS[key]
+
+
+@contextlib.asynccontextmanager
+async def _archive_upload_lock_ctx(remote_path: str):
     """同一 remote_path 的串行上传锁（消灭同路径并发写的 eTag 冲突）。
 
     为什么不能只靠文件名唯一化：唯一化让**新任务**不再撞车，但历史遗留的、
     或经 `/archive/retry` 重放的任务仍可能指向同一路径。两个上传同时写同一路径
     时 OneDrive 报 `resourceModified`，多轮重试全灭（实测日志 30 次）。
-    锁按路径懒创建、用完即弃，避免长期持有大量锁对象。
+    锁按路径懒创建、引用计数淘汰：with 退出且无等待者时条目即删，字典另有上限
+    _ARCHIVE_UPLOAD_LOCKS_MAX 兜底（全部条目在用时短暂超限，正确性优先）。
     """
     key = str(remote_path or "").lower()
-    lk = _ARCHIVE_UPLOAD_LOCKS.get(key)
-    if lk is None:
-        lk = asyncio.Lock()
-        _ARCHIVE_UPLOAD_LOCKS[key] = lk
-    return lk
+    entry = _ARCHIVE_UPLOAD_LOCKS.get(key)
+    if entry is None:
+        _archive_upload_lock_prune()
+        entry = [asyncio.Lock(), 0]
+        _ARCHIVE_UPLOAD_LOCKS[key] = entry
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            yield entry[0]
+    finally:
+        entry[1] -= 1
+        if entry[1] <= 0 and not entry[0].locked():
+            # 仅当字典里仍是同一个条目时删（防淘汰/重建后误删新条目）
+            if _ARCHIVE_UPLOAD_LOCKS.get(key) is entry:
+                del _ARCHIVE_UPLOAD_LOCKS[key]
 
 
 def _archive_active_of(unique_id: str) -> Optional[Dict[str, Any]]:

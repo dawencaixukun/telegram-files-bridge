@@ -1031,6 +1031,7 @@ window.__csrfToken = csrfToken;
   /* ---------------- 归档进度轮询 ---------------- */
   var archTimer = null;
   var archIdleCount = 0;
+  var archPollSeq = 0;   /* 轮询请求序号：后发先至时旧响应不得覆盖新状态 */
   function archApplyButton(btn, j) {
     var st = j.state;
     if (st === 'uploading') { btn.textContent = '归档中 ' + (j.progress || 0) + '%'; btn.disabled = true; btn.title = j.remotePath || ''; }
@@ -1075,9 +1076,11 @@ window.__csrfToken = csrfToken;
   }
   function __archPollTick() {
     if (!__pollAllowed()) return;   // 后台标签页不轮询
+    var seq = ++archPollSeq;
     fetch('/archive/status', { headers: { 'Accept': 'application/json' } })
       .then(function (r) { return r.json(); })
       .then(function (d) {
+        if (seq !== archPollSeq) return null;   // 已有更新的一跳在途/已落地，丢弃旧响应
         if (!d || !d.ok) return null;
         var jobs = d.jobs || [];
         var byUid = {};
@@ -1125,6 +1128,7 @@ window.__csrfToken = csrfToken;
   window.__archPollStart = __archPollStart;
   // boost 切页离开时停掉轮询，避免长寿命文档里定时器泄漏
   window.__pageOnLeave(function () {
+    archPollSeq++;   // 作废在途响应，切回时不被离开前的慢响应覆盖
     if (archTimer) { clearInterval(archTimer); archTimer = null; }
   });
 
@@ -4375,7 +4379,7 @@ window.openlistCard = function openlistCard() {
       tasks.forEach(function (t) {
         var statusLabel = t.status === 'completed' ? '已完成' : (t.status === 'downloading' ? '下载中 ' + Number(t.progress || 0) + '%' : escHtml(t.status));
         var tUrl = escHtml(t.actionUrl);
-        html += '<div class="spotlight-item" data-index="' + (itemIndex++) + '" data-url="' + tUrl + '" onclick="location.href=\'' + tUrl + '\'">';
+        html += '<div class="spotlight-item" data-index="' + (itemIndex++) + '" data-url="' + tUrl + '">';
         html += '  <div class="spotlight-item-left">';
         html += '    <span class="spotlight-item-icon">⏳</span>';
         html += '    <div class="spotlight-item-text">';
@@ -4384,7 +4388,7 @@ window.openlistCard = function openlistCard() {
         html += '    </div>';
         html += '  </div>';
         html += '  <div class="spotlight-item-right">';
-        html += '    <button type="button" class="btn xs ghost" onclick="event.stopPropagation(); location.href=\'' + tUrl + '\'">查看任务</button>';
+        html += '    <button type="button" class="btn xs ghost spotlight-open-btn" data-url="' + tUrl + '">查看任务</button>';
         html += '  </div>';
         html += '</div>';
       });
@@ -4397,7 +4401,7 @@ window.openlistCard = function openlistCard() {
       html += '<div class="spotlight-section-head"><span>本地在存资产 (' + local.length + ')</span></div>';
       local.forEach(function (l) {
         var lUrl = escHtml(l.actionUrl);
-        html += '<div class="spotlight-item" data-index="' + (itemIndex++) + '" data-url="' + lUrl + '" onclick="location.href=\'' + lUrl + '\'">';
+        html += '<div class="spotlight-item" data-index="' + (itemIndex++) + '" data-url="' + lUrl + '">';
         html += '  <div class="spotlight-item-left">';
         html += '    <span class="spotlight-item-icon">💾</span>';
         html += '    <div class="spotlight-item-text">';
@@ -4419,7 +4423,7 @@ window.openlistCard = function openlistCard() {
       html += '<div class="spotlight-section-head"><span>云端网盘归档 (' + cloud.length + ')</span></div>';
       cloud.forEach(function (c) {
         var targetUrl = escHtml(c.openlistUrl || c.actionUrl);
-        html += '<div class="spotlight-item" data-index="' + (itemIndex++) + '" data-url="' + targetUrl + '" onclick="window.open(\'' + targetUrl + '\', \'_blank\')">';
+        html += '<div class="spotlight-item" data-index="' + (itemIndex++) + '" data-url="' + targetUrl + '" data-openlist="1">';
         html += '  <div class="spotlight-item-left">';
         html += '    <span class="spotlight-item-icon">☁️</span>';
         html += '    <div class="spotlight-item-text">';
@@ -4429,7 +4433,7 @@ window.openlistCard = function openlistCard() {
         html += '  </div>';
         html += '  <div class="spotlight-item-right">';
         if (c.openlistUrl) {
-          html += '    <button type="button" class="btn xs" onclick="event.stopPropagation(); window.open(\'' + targetUrl + '\', \'_blank\')">直达网盘</button>';
+          html += '    <button type="button" class="btn xs spotlight-open-btn" data-url="' + targetUrl + '" data-openlist="1">直达网盘</button>';
         }
         html += '    <button type="button" class="btn xs ghost" onclick="event.stopPropagation(); location.href=\'/library/cloud\'">云端中心</button>';
         html += '  </div>';
@@ -4441,6 +4445,24 @@ window.openlistCard = function openlistCard() {
     content.innerHTML = html;
     selectedResultIndex = -1;
   };
+
+  /* 结果卡点击走事件委托读 data-url：URL 只经 HTML 属性转义进 DOM，
+     不再拼进 onclick 的 JS 字符串上下文（实体解码后单引号逃逸的潜伏通道在此根除）。 */
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('button[data-url]') : null;
+      var item = e.target && e.target.closest ? e.target.closest('.spotlight-item[data-url]') : null;
+      var el = btn || item;
+      if (!el) return;
+      var url = el.getAttribute('data-url') || '';
+      if (!url) return;
+      if (el.getAttribute('data-openlist') === '1') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else {
+        location.href = url;
+      }
+    });
+  }
 
   window.__onSpotlightKeydown = function (e) {
     var items = document.querySelectorAll('.spotlight-item');

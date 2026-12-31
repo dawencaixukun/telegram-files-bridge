@@ -37,10 +37,18 @@ async def rename_config_get():
     return {"ok": True, "config": rs.public_config()}
 
 
+def _bad_body(msg: str = "请求体格式错误") -> JSONResponse:
+    return JSONResponse({"ok": False, "message": msg}, status_code=400)
+
+
 @router.post("/api/rename/config")
 async def rename_config_save(request: Request):
-    body = await request.json()
-    body = body or {}
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _bad_body("请求体不是合法 JSON")
+    if not isinstance(body, dict):
+        return _bad_body()
     def _opt(k):  # 字段缺席 = 不改已存值（设置页/乱码页各存一半）
         return str(body.get(k)) if body.get(k) is not None else None
     name_spec = _opt("name_spec")
@@ -80,7 +88,7 @@ async def rename_models(request: Request):
         body = await request.json()
     except Exception:
         pass
-    body = body or {}
+    body = body if isinstance(body, dict) else {}
     return await rs.fetch_models(str(body.get("base_url") or ""),
                                  str(body.get("api_key") or "") or None)
 
@@ -92,7 +100,7 @@ async def rename_scan(request: Request):
         body = await request.json()
     except Exception:
         pass
-    body = body or {}
+    body = body if isinstance(body, dict) else {}
     return await rs.scan(str(body.get("root") or ""),
                          source=_effective_source(str(body.get("source") or "")),
                          local_dir=str(body.get("local_root") or ""))
@@ -113,7 +121,12 @@ async def rename_start():
 
 @router.post("/api/rename/confirm")
 async def rename_confirm(request: Request):
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _bad_body("请求体不是合法 JSON")
+    if not isinstance(body, dict):
+        return _bad_body()
     return await rs.confirm_rename(str(body.get("id") or ""),
                                    str(body.get("newName") or ""))
 
@@ -126,7 +139,7 @@ async def rename_apply(request: Request):
         body = await request.json()
     except Exception:
         pass
-    body = body or {}
+    body = body if isinstance(body, dict) else {}
     return await rs.apply_batch(body.get("items") or [])
 
 
