@@ -67,7 +67,10 @@ async def rename_spec_preview(request: Request):
     except Exception:
         pass
     body = body if isinstance(body, dict) else {}
-    return rs.spec_preview(str(body.get("template") or ""))
+    # name 可选（规则测试，spec §5.2）：透传；不带 name 的旧调用（设置页）行为不变
+    _nm = body.get("name")
+    return rs.spec_preview(str(body.get("template") or ""),
+                           name=(str(_nm) if _nm is not None else None))
 
 
 @router.post("/api/rename/models")

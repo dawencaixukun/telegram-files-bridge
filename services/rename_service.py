@@ -1451,31 +1451,67 @@ async def undo_last() -> Dict[str, Any]:
 
 # ---------------- 命名规格实时预览 ----------------
 
-def spec_preview(template: str, samples: Optional[List[str]] = None) -> Dict[str, Any]:
+def spec_preview(template: str, samples: Optional[List[str]] = None,
+                 name: Optional[str] = None) -> Dict[str, Any]:
     """设置页「命名规格」实时示例：校验模板 + 用最近一次扫描的真实文件名判定。
 
     samples 不传时自动取最近扫描样本（recent_scan_names()）。判定统一
     classify_name(name, template) is None；去重取 3 条，若既有命中又有不命中，
     两种都展示（先各取 1 条再补足到 3 条）。模板非法 → ok=false、samples 空。
+
+    name（可选，规则测试）：给定时对单个测试文本跑完整判定（内置优先于模板，
+    必须走 classify_name，不许只看模板匹配）并回 test 字段；
+    不传 name 时返回与旧版逐字一致（设置页老调用不变）。
     """
     tpl = str(template or "")
     err = spec_error(tpl)
     if err:
         return {"ok": False, "valid": False, "active": False, "error": err,
-                "samples": []}
+                "samples": [], "test": None}
     active = bool(tpl.strip())
     if samples is None:
         samples = recent_scan_names()
     rows: List[Dict[str, Any]] = []
     seen = set()
-    for name in samples:
-        nm = str(name or "").strip()
+    for _sname in samples:  # 不能用 name：会覆盖下面规则测试入参 name（DirPicker 污染样本即触发）
+        nm = str(_sname or "").strip()
         if not nm or nm in seen:
             continue
         seen.add(nm)
         rows.append({"name": nm, "match": classify_name(nm, tpl) is None})
-    return {"ok": True, "valid": True, "active": active, "error": "",
-            "samples": _pick_samples(rows)}
+    test_obj = None
+    if name is not None and str(name).strip():
+        nm = str(name).strip()
+        tpls = spec_templates(tpl)
+        cat = classify_name(nm, tpl)
+        # 命中模板的选择（spec §5.2 示例与 §10 清单一致口径）：多条都命中时取
+        # 「最具体」的一条（字面量字符最长，如 优优-{描述} 胜过 {作者}-{描述}），
+        # 平手取最早一条。注意 spec §5.2 行文写「第一条命中」，但其两个具体示例
+        # （index=2 / 符合模板 2）只有按最具体才成立，已在交付报告里向 designer 报备。
+        idx = None
+        tpl_text = ""
+        _best_lit = -1
+        for i, t in enumerate(tpls, 1):
+            if not _spec_matches_one(nm, t):
+                continue
+            _lit = len(_SPEC_TOKEN_RE.sub("", t))
+            if _lit > _best_lit:
+                _best_lit = _lit
+                idx = i
+                tpl_text = t
+        if cat is None:
+            result = "match" if tpls else "builtin_clean"
+        elif cat == "spec":
+            result = "spec_miss"
+        else:
+            result = "builtin_hit"
+        test_obj = {"name": nm, "result": result, "matchedIndex": idx,
+                    "matchedTemplate": tpl_text, "category": cat or ""}
+    out = {"ok": True, "valid": True, "active": active, "error": "",
+           "samples": _pick_samples(rows)}
+    if name is not None:
+        out["test"] = test_obj
+    return out
 
 
 def _pick_samples(rows: List[Dict[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:

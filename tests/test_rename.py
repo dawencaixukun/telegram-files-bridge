@@ -665,11 +665,17 @@ class NasRenameAcceptanceTest(unittest.TestCase):
     def test_rename_page_has_spec_block(self):
         rename = (pathlib.Path(__file__).parent.parent
                   / "templates/rename.html").read_text(encoding="utf-8")
-        for label in ('id="rn-spec-pill"', 'id="rn-spec"', "内置规则 · 未自定义",
-                      "自定义规格已启用", "保存命名规则", "还原内置规则",
-                      "一行一个模板", "符合任意一个就跳过", "/api/rename/spec/preview",
+        # 图二重做后：旧 textarea/pill/两按钮删除，新 DOM（逐行列表/开关/测试区）就位
+        for label in ('id="rn-tpl-list"', 'id="rn-spec-status"', 'id="rn-spec-switch"',
+                      'id="rn-test-input"', 'id="rn-test-result"', 'id="rn-spec-cancel"',
+                      "使用内置乱码判定规则", "点击插入占位符", "规则测试",
+                      "保存配置", "模板匹配规则与示例",
+                      "/api/rename/spec/preview",
                       "RN_FORCE_LOCAL", "命名规格已更新，重新扫描后生效"):
             self.assertIn(label, rename)
+        self.assertNotIn('id="rn-spec"', rename)
+        self.assertNotIn("保存命名规则", rename)
+        self.assertNotIn("还原内置规则", rename)
 
     def test_router_forces_local_in_nas(self):
         from routers import rename as r
@@ -1234,6 +1240,32 @@ class NameSpecApiTest(unittest.TestCase):
         self.assertFalse(out["active"])
         self.assertIn("不认识的占位符", out["error"])
         self.assertEqual(out["samples"], [])
+
+    def test_preview_name_test_cases(self):
+        # spec §5.2 六例：判定必须走 classify_name（内置优先），不许只看模板匹配
+        tpl = "{作者}-{描述}" + chr(10) + "优优-{描述}"
+        def _t(name, template=tpl):
+            from routers import rename as r
+            return asyncio.run(r.rename_spec_preview(self._Req({"template": template, "name": name})))
+        out = _t("优优-夏日海滩.jpg")
+        self.assertEqual(out["test"]["result"], "match")
+        self.assertEqual(out["test"]["matchedIndex"], 2)
+        self.assertEqual(out["test"]["matchedTemplate"], "优优-{描述}")
+        self.assertEqual(_t("乱码123xyz")["test"]["result"], "spec_miss")
+        out = _t("ScreenRecording_20250101-123456.mp4", "{描述}")
+        self.assertEqual(out["test"]["result"], "builtin_hit")
+        self.assertEqual(out["test"]["category"], "recording")
+        self.assertEqual(_t("优优-夏日海滩.jpg", "")["test"]["result"], "builtin_clean")
+        out = _t("IMG_1249.MP4", "")
+        self.assertEqual(out["test"]["result"], "builtin_hit")
+        self.assertEqual(out["test"]["category"], "serial")
+        out = _t("x.mp4", "{名名}")
+        self.assertFalse(out["valid"])
+        self.assertIsNone(out.get("test"))
+        # 不带 name 的老请求：无 test 判定、旧字段不变（设置页回归）
+        out = self._preview(tpl)
+        self.assertNotIn("test", out)
+        self.assertIn("samples", out)
 
     def test_preview_with_real_samples(self):
         rs._items = [

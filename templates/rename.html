@@ -46,6 +46,71 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
 .rn-spec-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rn-spec-chips button.chip { cursor: pointer; }
 .rn-spec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* 命名规格图二重做（docs/spec-rename-template-redesign.md）：只用现有 token，不照搬浅色稿 Hex */
+.rn-spec-title-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.rn-spec-title-main { display:flex; gap:10px; align-items:flex-start; min-width:0; }
+.rn-spec-ico { flex:none; }
+.rn-spec-title-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.rn-spec-title { font-size:15px; font-weight:600; color:var(--text-1); }
+.rn-spec-sub { font-size:12px; color:var(--text-3); margin-top:2px; }
+#rn-spec-status.st-configuring { color:var(--amber); background:var(--amber-wash); border-color:var(--amber-line); }
+#rn-spec-status.st-builtin { color:var(--text-3); }
+#rn-spec-status.st-error { color:var(--err); background:var(--err-bg); }
+.rn-spec-switch-wrap { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-2); margin-left:auto; }
+.rn-help-btn { width:18px; height:18px; border-radius:50%; border:1px solid var(--border); background:var(--surface-2); color:var(--text-3); font-size:11px; line-height:1; cursor:pointer; padding:0; flex:none; }
+.rn-help-btn:hover, .rn-help-btn:focus-visible { color:var(--text-1); border-color:var(--border-hover); }
+.rn-spec-field-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px; }
+.rn-spec-insert-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:var(--surface-2); border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:8px 10px; margin-top:10px; }
+.rn-spec-insert-label { font-size:12px; color:var(--text-3); }
+.rn-spec-insert-note { font-size:12px; color:var(--text-3); }
+button.rn-token-chip { cursor:pointer; font-family:var(--font-mono); }
+button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration:underline; }
+.rn-token-author { color:var(--brand); background:var(--brand-wash); }
+.rn-token-desc { color:var(--violet); background:color-mix(in srgb, var(--violet) 14%, transparent); }
+.rn-spec-block.is-builtin .rn-spec-insert-bar { opacity:.55; }
+.rn-tpl-list { border:1px solid var(--border-subtle); border-radius:var(--radius-md); margin-top:10px; overflow:hidden; background:var(--surface-1); }
+.rn-tpl-row { display:flex; align-items:center; gap:8px; padding:4px 8px 4px 0; border-bottom:1px solid var(--border-subtle); }
+.rn-tpl-row:last-child { border-bottom:0; }
+.rn-tpl-row.focused { background:var(--brand-wash); }
+.rn-tpl-row.err { box-shadow:inset 0 0 0 1px var(--err); }
+.rn-spec-block.is-builtin .rn-tpl-row { opacity:.55; }
+.rn-tpl-no { width:30px; flex:none; text-align:right; font-size:12px; font-family:var(--font-mono); font-variant-numeric:tabular-nums; color:var(--text-3); }
+.rn-tpl-field { position:relative; flex:1; min-width:0; }
+.rn-tpl-input { width:100%; color:transparent; caret-color:var(--text-1); background:transparent; position:relative; z-index:1; }
+.rn-tpl-input::selection { color:transparent; }
+.rn-tpl-mirror { position:absolute; inset:0; display:block; overflow:hidden; white-space:pre; font-family:var(--font-mono); font-size:13px; line-height:1.45; padding:8px 12px; color:var(--text-1); pointer-events:none; }
+.rn-tpl-mirror .tok-author { color:var(--brand); background:var(--brand-wash); border-radius:4px; }
+.rn-tpl-mirror .tok-desc { color:var(--violet); background:color-mix(in srgb, var(--violet) 14%, transparent); border-radius:4px; }
+.rn-tpl-del { flex:none; width:26px; height:26px; border-radius:8px; border:0; background:transparent; color:var(--text-3); font-size:15px; line-height:1; cursor:pointer; opacity:0; }
+.rn-tpl-row:hover .rn-tpl-del, .rn-tpl-row:focus-within .rn-tpl-del { opacity:1; }
+.rn-tpl-del:hover, .rn-tpl-del:focus-visible { color:var(--err); background:var(--hover-bg); }
+@media (hover:none) { .rn-tpl-del { opacity:1; } }
+.rn-tpl-add { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 0; cursor:pointer; color:var(--text-3); font-size:13px; }
+.rn-tpl-add:hover { color:var(--text-1); }
+.rn-spec-block.is-builtin .rn-tpl-add { cursor:default; }
+.rn-spec-footline { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:8px; font-size:12px; }
+#rn-spec-count { color:var(--text-3); }
+#rn-spec-format { color:var(--text-3); }
+#rn-spec-format.fmt-ok { color:var(--ok); }
+#rn-spec-format.fmt-err { color:var(--err); }
+.rn-spec-guide { background:var(--surface-2); border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:10px 12px; margin-top:12px; }
+.rn-spec-guide-title { font-size:13px; font-weight:600; color:var(--text-1); margin-bottom:6px; }
+.rn-spec-guide ul { margin:0; padding-left:18px; }
+.rn-spec-guide li { font-size:12px; color:var(--text-2); line-height:1.7; }
+.rn-test-block { margin-top:14px; }
+.rn-test-row { display:flex; gap:8px; align-items:stretch; flex-wrap:wrap; margin-top:8px; }
+.rn-test-row .input { flex:1 1 260px; min-width:0; }
+.rn-test-result { flex:1 1 260px; min-height:38px; display:flex; align-items:center; padding:8px 12px; border-radius:var(--radius-md); font-size:13px; border:1px solid transparent; }
+.rn-test-result .rn-test-idle { color:var(--text-3); }
+.rn-test-result.res-ok { color:var(--ok); background:var(--ok-bg); border-color:var(--ok-bg); }
+.rn-test-result.res-warn { color:var(--warn); background:var(--amber-wash); border-color:var(--amber-line); }
+.rn-test-result.res-err { color:var(--err); background:var(--err-bg); }
+.rn-spec-actions { justify-content:flex-end; margin-top:12px; }
+@media (max-width:719px) {
+  .rn-spec-switch-wrap { margin-left:0; width:100%; justify-content:flex-end; }
+  .rn-test-row { flex-direction:column; }
+  .rn-test-result { flex:none; }
+}
 .rn-dirs { gap: 4px 22px; }
 .rn-dirs .field { margin-bottom: 12px; }
 .rn-input-row { display: flex; gap: 8px; align-items: stretch; }
@@ -183,24 +248,71 @@ a.chip:hover { color: var(--text-1); border-color: var(--border-hover); }
       <a class="chip rn-vision-link" href="/settings#vision-model" title="前往系统设置配置视觉模型 base_url / model / api_key"><svg><use href="#ic-key"/></svg>视觉模型在设置页配置</a>
     </div>
 
-    <!-- 命名规则：自定义规格模板（固定规则管「哪些算异类」，自定义规则管「改成什么样」） -->
-    <div class="rn-spec-block">
-      <div class="rn-spec-head">
-        <span class="rn-field-label">命名规则（每行一个模板）</span>
-        <span class="chip" id="rn-spec-pill">内置规则 · 未自定义</span>
+    <!-- 命名规格（图二重做，docs/spec-rename-template-redesign.md）：逐行模板列表 + 规则测试 -->
+    <div class="rn-spec-block" id="rnSpecBlock">
+      <div class="rn-spec-title-row">
+        <div class="rn-spec-title-main">
+          <span class="icon-orb amber rn-spec-ico"><svg><use href="#ic-shield"/></svg></span>
+          <div style="min-width:0;">
+            <div class="rn-spec-title-line">
+              <span class="rn-spec-title">命名规格</span>
+              <span class="chip st-builtin" id="rn-spec-status">使用内置规则</span>
+            </div>
+            <div class="rn-spec-sub">内置明确乱名优先列为异类；其余不符合规格的也算异类，交给 AI 按规格拟名</div>
+          </div>
+        </div>
+        <div class="rn-spec-switch-wrap">
+          <label class="set-switch" title="使用内置乱码判定规则">
+            <span class="switch"><input type="checkbox" id="rn-spec-switch" role="switch" checked onchange="rnSpecToggleSwitch(this)"><span class="track"></span></span>
+            <span class="sr-only">使用内置乱码判定规则</span>
+          </label>
+          <span>使用内置乱码判定规则</span>
+          <button type="button" class="rn-help-btn" aria-label="使用内置乱码判定规则说明" id="rn-spec-info-btn" title="开：只用内置乱码判定规则（下方模板不生效，保存后清空自定义模板）。关：内置明确乱名仍优先列为异类，其余文件按下方模板判定，不符合模板的交给 AI。">?</button>
+        </div>
       </div>
-      <textarea class="input" id="rn-spec" rows="3" oninput="rnSpecOnInput()" placeholder="留空 = 用内置乱码判定" autocomplete="off" spellcheck="false" aria-label="命名规格模板"></textarea>
-      <span class="hint">一行一个模板，可写多个；符合任意一个就跳过（不再判为乱码）。占位符只有 {作者} {描述}，其余字符按字面匹配。</span>
+
+      <div class="rn-spec-field-head">
+        <span class="rn-field-label">命名规格模板</span>
+        <span class="chip">多模板支持</span>
+        <button type="button" class="rn-help-btn" aria-label="多模板支持说明" id="rn-spec-help-btn" title="留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过，全不符才判异类交给 AI。">?</button>
+      </div>
+      <span class="hint">留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过，全不符才判异类交给 AI。</span>
+
+      <div class="rn-spec-insert-bar" id="rn-spec-insert-bar">
+        <span class="rn-spec-insert-label">点击插入占位符：</span>
+        <button type="button" class="chip rn-token-chip rn-token-author" onclick="rnSpecInsertToken('{作者}')" data-token="{作者}">{作者}</button>
+        <button type="button" class="chip rn-token-chip rn-token-desc" onclick="rnSpecInsertToken('{描述}')" data-token="{描述}">{描述}</button>
+        <span class="rn-spec-insert-note">支持字符原样匹配（含固定前缀、分隔符）</span>
+      </div>
+
+      <div class="rn-tpl-list" id="rn-tpl-list"></div>
+      <div class="rn-spec-footline">
+        <span id="rn-spec-count">已输入 0 条模板</span>
+        <span id="rn-spec-format">使用内置规则</span>
+      </div>
       <div class="rn-err rn-spec-err" id="rn-spec-err" role="alert" hidden></div>
-      <div class="rn-spec-chips">
-        <span class="rn-spec-insert-label">点一下插入：</span>
-        <button class="chip" type="button" onclick="rnSpecPreset('{作者}-{描述}')">{作者}-{描述}</button>
-        <button class="chip" type="button" onclick="rnSpecPreset('{作者} {描述}')">{作者} {描述}</button>
-        <button class="chip" type="button" onclick="rnSpecPreset('{描述}')">{描述}</button>
+
+      <div class="rn-spec-guide">
+        <div class="rn-spec-guide-title">模板匹配规则与示例</div>
+        <ul>
+          <li>多行匹配：一行一个模板，符合任意一个规则即视为合规（跳过 AI 重命名）</li>
+          <li>占位符规则：{作者}、{描述} 会自动识别对应字段，其他字符（如连字符、固定前缀等）原样严格匹配</li>
+          <li>示例：输入‘优优-{描述}’，将匹配‘优优-风景照’、‘优优-人像’等名称</li>
+        </ul>
       </div>
+
+      <div class="rn-test-block">
+        <div class="rn-field-label">规则测试</div>
+        <div class="hint">输入测试文本，实时验证匹配效果</div>
+        <div class="rn-test-row">
+          <input class="input" id="rn-test-input" placeholder="如：优优-夏日海滩.jpg" aria-label="规则测试文本" autocomplete="off" spellcheck="false">
+          <div class="rn-test-result" id="rn-test-result" aria-live="polite"><span class="rn-test-idle">输入文件名后实时显示判定结果</span></div>
+        </div>
+      </div>
+
       <div class="rn-spec-actions">
-        <button class="btn sm primary" id="rn-spec-save" type="button" onclick="rnSpecSave()">保存命名规则</button>
-        <button class="btn sm ghost" type="button" onclick="rnSpecReset()">还原内置规则</button>
+        <button class="btn sm ghost" type="button" id="rn-spec-cancel" onclick="rnSpecCancel()">取消</button>
+        <button class="btn sm primary" type="button" id="rn-spec-save" onclick="rnSpecSave()">保存配置</button>
       </div>
     </div>
 
@@ -351,11 +463,27 @@ function rnSetSummary(text, isErr) {
   el.classList.toggle('is-err', !!isErr);
 }
 
-/* ---- 自定义命名规则（⑤A）：防抖 250ms 预览，照抄设置页 nameSpecCard 的 seq 防乱序 ---- */
-var rnSpecSeq = 0, rnSpecTimer = null, rnSpecValid = true;
-function rnSpecPill(active) {
-  var p = document.getElementById('rn-spec-pill');
-  if (p) p.textContent = active ? '自定义规格已启用' : '内置规则 · 未自定义';
+/* ---- 命名规格图二重做：逐行模板列表 + 服务端校验/规则测试（docs/spec-rename-template-redesign.md）----
+   数据源唯一口径：rows.map(trim).filter(非空).join('\n')；判定一律走服务端 preview（前端不复刻匹配逻辑）。 */
+var rnSpecRows = [''];          /* 编辑态行数组（每行一个模板，原始值不 trim，出口统一 trim） */
+var rnSpecSaved = '';           /* 已保存快照（序列化字符串），取消时还原到它 */
+var rnSpecBuiltin = true;       /* 开关派生态：true=使用内置（有效模板为空且未手动拨开编辑） */
+var rnSpecAllowEmptyOff = false;/* 手动把开关拨到关后、还没输入的空态窗口，避免派生逻辑立刻拨回去 */
+var rnSpecValid = true;
+var rnSpecErrLine = 0;          /* 服务端报错的有效行序（1-based），0=无 */
+var rnSpecSeq = 0, rnSpecTimer = null;
+var rnSpecLastFocusIdx = -1;    /* 最近聚焦的编辑行下标（插入占位符落点） */
+
+function rnSpecEffective() {
+  var eff = [];
+  for (var i = 0; i < rnSpecRows.length; i++) {
+    var t = String(rnSpecRows[i] || '').trim();
+    if (t) eff.push({ idx: i, text: t });
+  }
+  return eff;
+}
+function rnSpecSerialize() {
+  return rnSpecEffective().map(function (r) { return r.text; }).join('\n');
 }
 function rnSpecShowErr(text) {
   var e = document.getElementById('rn-spec-err');
@@ -363,58 +491,248 @@ function rnSpecShowErr(text) {
   e.hidden = !text;
   e.textContent = text || '';
 }
+function rnSpecErrIdxFromMsg(msg) {
+  var m = /第(\d+)行/.exec(String(msg || ''));
+  var n = m ? (parseInt(m[1], 10) || 0) : 0;
+  if (!n) return 0;
+  var eff = rnSpecEffective();
+  return (n >= 1 && n <= eff.length) ? eff[n - 1].idx : -1;  // -1: 解析不到具体行则不标行
+}
+/* 镜像层高亮：只认成对的 {作者} / {描述}，逐段转义后包 span（不进 DOM 文本语义） */
+function rnSpecHighlightHtml(v) {
+  var re = /\{(作者|描述)\}/g, out = '', last = 0, m;
+  while ((m = re.exec(v))) {
+    out += esc(v.slice(last, m.index));
+    out += '<span class="' + (m[1] === '作者' ? 'tok-author' : 'tok-desc') + '">' + esc(m[0]) + '</span>';
+    last = m.index + m[0].length;
+  }
+  out += esc(v.slice(last));
+  return out || esc(v);
+}
+function rnSpecSyncMirror(rowEl) {
+  if (!rowEl) return;
+  var inp = rowEl.querySelector('.rn-tpl-input');
+  var mir = rowEl.querySelector('.rn-tpl-mirror');
+  if (!inp) return;
+  if (mir) {
+    mir.innerHTML = rnSpecHighlightHtml(inp.value) + ' ';
+    mir.scrollLeft = inp.scrollLeft;
+  }
+}
+function rnSpecRowEls() {
+  var list = document.getElementById('rn-tpl-list');
+  return list ? list.querySelectorAll('.rn-tpl-row') : [];
+}
+function rnSpecFocusRow(idx, caretEnd) {
+  var rows = rnSpecRowEls();
+  var el = rows[idx];
+  var inp = el ? el.querySelector('.rn-tpl-input') : null;
+  if (!inp) return;
+  try {
+    inp.focus();
+    if (caretEnd) inp.setSelectionRange(inp.value.length, inp.value.length);
+  } catch (e) { /* 忽略 */ }
+}
+function rnSpecRender(focusIdx, caretEnd) {
+  var list = document.getElementById('rn-tpl-list');
+  if (!list) return;
+  if (!rnSpecRows.length) rnSpecRows = [''];
+  var effOrd = {};  // raw idx -> 有效序（供红边定位）
+  rnSpecEffective().forEach(function (r, i) { effOrd[r.idx] = i + 1; });
+  var html = '';
+  for (var i = 0; i < rnSpecRows.length; i++) {
+    var dis = rnSpecBuiltin ? ' disabled' : '';
+    var errCls = (rnSpecErrLine > 0 && rnSpecErrLine - 1 === i) ? '' : '';
+    html += '<div class="rn-tpl-row' + (i === rnSpecLastFocusIdx ? ' focused' : '') + '" data-idx="' + i + '">' +
+      '<span class="rn-tpl-no">' + (i + 1) + '</span>' +
+      '<span class="rn-tpl-field">' +
+        '<code class="rn-tpl-mirror" aria-hidden="true"></code>' +
+        '<input class="input rn-tpl-input" data-idx="' + i + '" value="' + esc(rnSpecRows[i]) + '" autocomplete="off" spellcheck="false" aria-label="第' + (i + 1) + '条模板"' + dis + '>' +
+      '</span>' +
+      '<button type="button" class="rn-tpl-del" data-idx="' + i + '" aria-label="删除第' + (i + 1) + '条模板"' + dis + '>\u00D7</button>' +
+    '</div>';
+  }
+  var addDis = rnSpecBuiltin ? ' style="opacity:.55;pointer-events:none;"' : '';
+  html += '<div class="rn-tpl-add" id="rn-tpl-add"' + (rnSpecBuiltin ? ' aria-disabled="true"' : '') + addDis + '><span style="width:30px;flex:none;text-align:right;">+</span><span>点击添加新模板规则\u2026</span></div>';
+  list.innerHTML = html;
+  var rows = rnSpecRowEls();
+  for (var r = 0; r < rows.length; r++) rnSpecSyncMirror(rows[r]);
+  rnSpecApplyErrLine();
+  rnSpecRefreshDerived();
+  if (focusIdx !== null && focusIdx !== undefined && focusIdx >= 0) rnSpecFocusRow(focusIdx, caretEnd);
+}
+function rnSpecApplyErrLine() {
+  var rows = rnSpecRowEls();
+  for (var i = 0; i < rows.length; i++) {
+    var on = rnSpecErrLine > 0 && rows[i].getAttribute('data-idx') === String(rnSpecErrLine - 1);
+    rows[i].classList.toggle('err', on);
+  }
+}
+function rnSpecRefreshDerived() {
+  var eff = rnSpecEffective();
+  var n = eff.length;
+  var block = document.getElementById('rnSpecBlock');
+  if (block) block.classList.toggle('is-builtin', rnSpecBuiltin);
+  var sw = document.getElementById('rn-spec-switch');
+  if (sw && document.activeElement !== sw) sw.checked = rnSpecBuiltin;
+  var cnt = document.getElementById('rn-spec-count');
+  if (cnt) cnt.textContent = '已输入 ' + n + ' 条模板';
+  var fmt = document.getElementById('rn-spec-format');
+  if (fmt) {
+    if (!rnSpecValid) { fmt.textContent = '\u2717 格式有误'; fmt.className = 'fmt-err'; }
+    else if (n === 0) { fmt.textContent = '使用内置规则'; fmt.className = ''; }
+    else { fmt.textContent = '\u2713 格式正确'; fmt.className = 'fmt-ok'; }
+  }
+  var st = document.getElementById('rn-spec-status');
+  if (st) {
+    if (!rnSpecValid) { st.textContent = '格式有误'; st.className = 'chip st-error'; }
+    else if (n > 0) { st.textContent = '配置中'; st.className = 'chip st-configuring'; }
+    else { st.textContent = '使用内置规则'; st.className = 'chip st-builtin'; }
+  }
+  var bar = document.getElementById('rn-spec-insert-bar');
+  if (bar) {
+    bar.querySelectorAll('button').forEach(function (b) { b.disabled = rnSpecBuiltin; });
+    bar.style.opacity = rnSpecBuiltin ? '.55' : '';
+  }
+  var saveBtn = document.getElementById('rn-spec-save');
+  if (saveBtn) saveBtn.disabled = !rnSpecValid;
+}
+/* 开关派生：输入后重算内置态（删空\u2192开；打出非空\u2192关；手动拨关后的空窗口不立刻拨回） */
+function rnSpecAfterEdit() {
+  var n = rnSpecEffective().length;
+  if (n > 0) { rnSpecBuiltin = false; rnSpecAllowEmptyOff = false; }
+  else if (!rnSpecAllowEmptyOff) rnSpecBuiltin = true;
+  rnSpecRefreshDerived();
+}
+function rnSpecChanged() {
+  rnSpecAfterEdit();
+  if (rnSpecTimer) clearTimeout(rnSpecTimer);
+  rnSpecTimer = setTimeout(rnSpecPreview, 250);
+}
+function rnSpecTestName() {
+  var el = document.getElementById('rn-test-input');
+  return el ? (el.value || '') : '';
+}
+function rnSpecRenderTest(d) {
+  var box = document.getElementById('rn-test-result');
+  if (!box) return;
+  var name = rnSpecTestName().trim();
+  box.className = 'rn-test-result';
+  if (!name) { box.innerHTML = '<span class="rn-test-idle">输入文件名后实时显示判定结果</span>'; return; }
+  if (!d || !d.test) {
+    box.classList.add('res-err');
+    box.textContent = rnSpecValid ? '暂无判定结果' : '请先修正模板格式';
+    return;
+  }
+  var t = d.test;
+  if (t.result === 'match') {
+    box.classList.add('res-ok');
+    box.textContent = '\u2713 匹配成功（符合模板 ' + t.matchedIndex + '：' + t.matchedTemplate + '）';
+  } else if (t.result === 'builtin_clean') {
+    box.classList.add('res-ok');
+    box.textContent = '\u2713 内置规则未命中 \u00B7 正常文件名（不交 AI）';
+  } else if (t.result === 'builtin_hit') {
+    box.classList.add('res-warn');
+    box.textContent = '\u26A0 判定为异类 \u2192 将交由 AI 处理（内置乱名命中）';
+  } else {
+    box.classList.add('res-warn');
+    box.textContent = '\u26A0 判定为异类 \u2192 将交由 AI 处理';
+  }
+}
 async function rnSpecPreview() {
-  var ta = document.getElementById('rn-spec');
-  if (!ta) return;
+  var name = rnSpecTestName();
   var seq = ++rnSpecSeq;
   var d;
-  try { d = await rnPost('/api/rename/spec/preview', { template: ta.value }); }
+  try { d = await rnPost('/api/rename/spec/preview', { template: rnSpecSerialize(), name: name }); }
   catch (e) {
     if (seq !== rnSpecSeq) return;
     rnSpecValid = false;
     rnSpecShowErr('校验失败：网络错误 ' + (e && e.message || e));
-    var b0 = document.getElementById('rn-spec-save'); if (b0) b0.disabled = true;
+    rnSpecRefreshDerived();
+    var box = document.getElementById('rn-test-result');
+    if (box && name.trim()) { box.className = 'rn-test-result res-err'; box.textContent = '校验失败：网络错误'; }
     return;
   }
-  if (seq !== rnSpecSeq) return;  // 只认最后一次请求的结果
+  if (seq !== rnSpecSeq) return;
   d = d || {};
   rnSpecValid = !!d.valid;
-  rnSpecShowErr(d.valid ? '' : (d.error || '模板不合法'));
-  var b = document.getElementById('rn-spec-save');
-  if (b) b.disabled = !rnSpecValid;
+  var errText = d.valid ? '' : (d.error || '模板不合法');
+  rnSpecErrLine = d.valid ? 0 : rnSpecErrIdxFromMsg(errText) + 1;
+  if (!d.valid && rnSpecErrLine === 1) rnSpecErrLine = 0;  // 解析不到具体行（-1+1=0）不标行
+  rnSpecShowErr(errText);
+  rnSpecRenderTest(d);
+  rnSpecRefreshDerived();
+  rnSpecApplyErrLine();
 }
-function rnSpecOnInput() {
-  if (rnSpecTimer) clearTimeout(rnSpecTimer);
-  rnSpecTimer = setTimeout(rnSpecPreview, 250);
-}
-function rnSpecPreset(t) {  // 预置 chips：插入到光标处（空框/光标不在框内则追加到末尾并补换行），不覆盖已写内容、不自动保存
-  var ta = document.getElementById('rn-spec');
-  if (ta) {
-    var v = ta.value || '';
-    var focused = document.activeElement === ta;
-    var s = focused && typeof ta.selectionStart === 'number' ? ta.selectionStart : v.length;
-    var e = focused && typeof ta.selectionEnd === 'number' ? ta.selectionEnd : v.length;
-    if (s === null || s === undefined || s < 0) s = v.length;
-    if (e === null || e === undefined || e < s) e = s;
-    var before = v.slice(0, s), after = v.slice(e);
-    var NL = String.fromCharCode(10);
-    var prefix = (before && before.slice(-1) !== NL) ? NL : '';
-    var suffix = (after && after.slice(0, 1) !== NL) ? NL : '';
-    var ins = prefix + t + suffix;
-    ta.value = before + ins + after;
-    var caret = (before + ins).length - (suffix ? 1 : 0);
-    try { ta.focus(); ta.setSelectionRange(caret, caret); } catch (err) { /* 忽略 */ }
+function rnSpecInsertToken(token) {
+  if (rnSpecBuiltin) return;
+  var rows = rnSpecRowEls();
+  var active = document.activeElement;
+  var idx = -1, inp = null;
+  if (active && active.classList && active.classList.contains('rn-tpl-input')) {
+    idx = parseInt(active.getAttribute('data-idx'), 10);
+    inp = active;
+  } else if (rnSpecLastFocusIdx >= 0 && rnSpecLastFocusIdx < rnSpecRows.length) {
+    idx = rnSpecLastFocusIdx;
+  } else {
+    for (var i = 0; i < rnSpecRows.length; i++) { if (!String(rnSpecRows[i] || '').trim()) { idx = i; break; } }
+    if (idx < 0) idx = rnSpecRows.length - 1;
   }
+  if (idx < 0) idx = 0;
+  if (!inp) {
+    var el = rows[idx];
+    inp = el ? el.querySelector('.rn-tpl-input') : null;
+  }
+  var v = String(rnSpecRows[idx] || '');
+  var s = v.length, e = v.length;
+  if (inp && document.activeElement === inp && typeof inp.selectionStart === 'number') {
+    s = inp.selectionStart; e = inp.selectionEnd;
+  }
+  rnSpecRows[idx] = v.slice(0, s) + token + v.slice(e);
+  rnSpecLastFocusIdx = idx;
+  rnSpecRender(idx, false);
+  var el2 = rnSpecRowEls()[idx];
+  var inp2 = el2 ? el2.querySelector('.rn-tpl-input') : null;
+  if (inp2) {
+    try { inp2.focus(); var c = s + token.length; inp2.setSelectionRange(c, c); } catch (err) {}
+  }
+  rnSpecChanged();
+}
+function rnSpecToggleSwitch(el) {
+  if (el.checked) {
+    rnSpecBuiltin = true;
+    rnSpecAllowEmptyOff = false;
+    rnSpecRows = [''];  // 明示取舍：丢弃未保存编辑（保存值走取消还原）
+    rnSpecLastFocusIdx = -1;
+    rnSpecRender(null, false);
+  } else {
+    rnSpecBuiltin = false;
+    rnSpecAllowEmptyOff = true;
+    rnSpecRender(0, false);
+  }
+  rnSpecChanged();
+}
+function rnSpecCancel() {
+  rnSpecRows = rnSpecSaved ? rnSpecSaved.split('\n') : [''];
+  rnSpecBuiltin = !rnSpecEffective().length;
+  rnSpecAllowEmptyOff = false;
+  rnSpecLastFocusIdx = -1;
+  rnSpecErrLine = 0;
+  rnSpecValid = true;
+  var ti = document.getElementById('rn-test-input');
+  if (ti) ti.value = '';
+  rnSpecShowErr('');
+  rnSpecRender(null, false);
   rnSpecPreview();
 }
 async function rnSpecSave() {
-  var ta = document.getElementById('rn-spec');
-  if (!ta || !rnSpecValid) return;
+  if (!rnSpecValid) return;
+  var ser = rnSpecSerialize();
   var d;
-  try { d = await rnPost('/api/rename/config', { name_spec: ta.value || '' }); }
+  try { d = await rnPost('/api/rename/config', { name_spec: ser }); }
   catch (e) { rnSpecShowErr('保存失败：' + (e && e.message || e)); return; }
   if (d && d.ok) {
-    rnSpecPill(!!String(ta.value || '').trim());
+    rnSpecSaved = ser;
     rnSpecShowErr('');
     if (window.__toast) window.__toast('命名规格已更新，重新扫描后生效', 'success');
     rnMsg('命名规格已更新，重新扫描后生效');
@@ -422,24 +740,96 @@ async function rnSpecSave() {
     rnSpecShowErr((d && d.message) || '保存失败');
   }
 }
-async function rnSpecReset() {
-  var ta = document.getElementById('rn-spec');
-  var d;
-  try { d = await rnPost('/api/rename/config', { name_spec: '' }); }
-  catch (e) { rnSpecShowErr('保存失败：' + (e && e.message || e)); return; }
-  if (d && d.ok) {
-    if (ta) ta.value = '';
-    rnSpecSeq++;
-    rnSpecValid = true;
-    rnSpecShowErr('');
-    var b = document.getElementById('rn-spec-save'); if (b) b.disabled = false;
-    rnSpecPill(false);
-    if (window.__toast) window.__toast('已还原内置规则，重新扫描后生效', 'success');
-    rnMsg('已还原内置规则，重新扫描后生效');
-  } else {
-    rnSpecShowErr((d && d.message) || '保存失败');
-  }
+function rnSpecLoadFrom(saved) {
+  rnSpecSaved = String(saved || '');
+  rnSpecRows = rnSpecSaved ? rnSpecSaved.split('\n') : [''];
+  rnSpecBuiltin = !rnSpecEffective().length;
+  rnSpecAllowEmptyOff = false;
+  rnSpecLastFocusIdx = -1;
+  rnSpecErrLine = 0;
+  rnSpecValid = true;
+  rnSpecRender(null, false);
+  rnSpecPreview();
 }
+/* 列表事件委托：输入同步镜像不重渲染；Enter 新行；空行 Backspace 删行；\u00D7 删行 */
+(function () {
+  var list = null;
+  function bind() {
+    list = document.getElementById('rn-tpl-list');
+    if (!list || list._rnBound) return;
+    list._rnBound = true;
+    list.addEventListener('focusin', function (ev) {
+      var inp = ev.target && ev.target.classList && ev.target.classList.contains('rn-tpl-input') ? ev.target : null;
+      if (!inp) return;
+      rnSpecLastFocusIdx = parseInt(inp.getAttribute('data-idx'), 10);
+      var rows = rnSpecRowEls();
+      for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('focused', i === rnSpecLastFocusIdx);
+    });
+    list.addEventListener('input', function (ev) {
+      var inp = ev.target;
+      if (!inp || !inp.classList || !inp.classList.contains('rn-tpl-input')) return;
+      var idx = parseInt(inp.getAttribute('data-idx'), 10);
+      rnSpecRows[idx] = inp.value;
+      rnSpecLastFocusIdx = idx;
+      var row = inp.closest('.rn-tpl-row');
+      rnSpecSyncMirror(row);
+      rnSpecChanged();
+    });
+    list.addEventListener('scroll', function (ev) {
+      var inp = ev.target;
+      if (inp && inp.classList && inp.classList.contains('rn-tpl-input')) rnSpecSyncMirror(inp.closest('.rn-tpl-row'));
+    }, true);
+    list.addEventListener('keydown', function (ev) {
+      var inp = ev.target;
+      if (!inp || !inp.classList || !inp.classList.contains('rn-tpl-input')) return;
+      var idx = parseInt(inp.getAttribute('data-idx'), 10);
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        rnSpecRows.splice(idx + 1, 0, '');
+        rnSpecRender(idx + 1, false);
+      } else if (ev.key === 'Backspace' && inp.value === '') {
+        ev.preventDefault();
+        if (rnSpecRows.length <= 1) { rnSpecRows = ['']; rnSpecRender(0, false); return; }
+        var delIdx = idx;
+        rnSpecRows.splice(delIdx, 1);
+        rnSpecAllowEmptyOff = false;
+        rnSpecRender(delIdx > 0 ? delIdx - 1 : 0, true);
+        rnSpecChanged();
+        return;
+      }
+      rnSpecChanged();
+    });
+    list.addEventListener('click', function (ev) {
+      var add = ev.target.closest ? ev.target.closest('#rn-tpl-add') : null;
+      if (add) {
+        if (rnSpecBuiltin) return;
+        rnSpecRows.push('');
+        rnSpecRender(rnSpecRows.length - 1, false);
+        return;
+      }
+      var del = ev.target.closest ? ev.target.closest('.rn-tpl-del') : null;
+      if (del && !del.disabled) {
+        var idx = parseInt(del.getAttribute('data-idx'), 10);
+        if (rnSpecRows.length <= 1) { rnSpecRows = ['']; rnSpecRender(0, false); }
+        else {
+          rnSpecRows.splice(idx, 1);
+          rnSpecAllowEmptyOff = false;
+          rnSpecRender(idx > 0 ? idx - 1 : 0, true);
+        }
+        rnSpecChanged();
+      }
+    });
+    var ti = document.getElementById('rn-test-input');
+    if (ti) {
+      ti.addEventListener('input', function () {
+        if (!ti.value.trim()) rnSpecRenderTest(null);
+        rnSpecChanged();
+      });
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
+  else bind();
+})();
 
 async function rnLoadCfg() {
   try {
@@ -453,9 +843,7 @@ async function rnLoadCfg() {
       var src = c.source === 'local' ? 'local' : 'cloud';
       document.querySelectorAll('input[name=rn-source]').forEach(function (r) { r.checked = r.value === src; });
     }
-    var specEl = document.getElementById('rn-spec');
-    if (specEl) specEl.value = c.name_spec || '';
-    rnSpecPill(!!(c.name_spec && String(c.name_spec).trim()));
+    rnSpecLoadFrom(c.name_spec || '');
     rnKeyState(!!c.has_key);
     rnModeTag();
   } catch (e) { rnMsg('读取配置失败：' + (e && e.message || e)); }
