@@ -279,3 +279,97 @@ valid: true, error: '', saving: false, samples: [], _seq: 0, _timer: null,   // 
 - [ ] 取消/保存：改行点 `取消` → 行/开关/pill 恢复已保存值、测试清空、无保存请求；`保存配置` 只发 `{name_spec: 序列化值}`、成功 toast `规格已更新，重新扫描后生效`、重进页面读回同值；服务端拒存（直发非法）→ 显示 message、保存禁用、已存值不变；保存不触发扫描；还原内置路径通（拨开→保存→重进为内置）。
 - [ ] 主题与窄屏：深、浅两主题截图无图二 Hex 硬编码、绿/黄/灰三态可读；≤767px 开关组整行、测试上下堆叠、底部钮不重叠不溢出；键盘 Tab 可达所有行与钮、focus 环可见；设置页其它卡（视觉模型/代理等）不受新 CSS 污染（截图回归一屏）。
 - [ ] 回归：`tests/test_rename.py` 全绿（含同步的新 DOM 断言）；rename 页形态不变（抽查其命名规格区仍正常）；VPS 先行、NAS 同 DOM 抽查、Windows 冒烟过一遍本卡保存往返。
+
+---
+
+## 12. 去重修订（owner 2026-12-31 20:01：两页重复设置合并到设置页）
+
+**本节优先级最高，与 §1~§9 冲突处以本节为准。** owner 原话口径：重命名页「规则配置」卡里的命名规格整套与设置页命名规格卡内容重复——**图一（`rename.html` 现命名规格整套）的全部编辑功能搬到设置页，设置页原那张旧卡整张换掉；`rename.html` 的重复命名规格区块整块删除，重命名页不再维护命名规格。** 本节逐条点名替换/废止的旧条文：
+
+| 被废止/改写 | 原文位置 | 本节裁决 |
+|---|---|---|
+| 样例区保留、移位到测试区下、可点填入测试框 | §1 表「样例区」行、§6.2、§6.3、§6.4 排序、§9「样例区保留」勾选项 | **整段废止**。设置页不留样例区（本节 §12.2/§12.3），§9 该勾选项作废，以 §12.8 为准 |
+| preview「每次防抖照发」的理由是兼带样例刷新 | §4 第 1 条 | 理由作废（不再刷样例）；**行为保留**：设置页仍每次防抖到期照发，不把 rename 页「模板没变且测试为空就跳过请求」（`rnSpecLastTplSent`）搬进来——见 §12.3 |
+| 取消/保存后、`insertToken` 后「刷样例」 | §3.5 第 4 步、§5 两处 | 改读为「刷校验+测试结果」（同一次 preview 响应，不再读 `samples`） |
+| 说明一行沿用现 `.sr-desc`  expanded 文案 | §3.2 第 2 条 | 改用图一 hint 原文（§12.2 第 3 项） |
+| `rename.html` 本轮不动、两页同构共用 | 文首背景段、§8 | **反转**：rename 页的命名规格区块本轮整块删除（§12.4），从此只有设置页一张卡维护命名规格，rename §1~§10 以后只作设置页的历史出处引用 |
+| `samples` 状态字段、`fillTest()` 方法 | §2 | 删除（§12.3） |
+
+其余条文继续有效：§2 Alpine 红线四条、§3.1 标题行/开关组、§3.3 插入 bar+逐行列表+计数行、§3.4 开关等价、§3.5 插入落点（除第 4 步注记外）、§4 响应处理（只认 `valid/error/errorRow/test`）、§4.1 规则测试文案配色、§5 取消=还原快照与保存语义（除回调注记外）、§6.1 说明卡三条原文、§7 token 表与窄屏口径（`ns-samples*` CSS 删除见 §12.3）。**后端仍零改动**（§12.6 已复核）。
+
+### 12.1 图一元素逐项落点（裁决总表，developer 照此施工，禁自由发挥）
+
+| 图一元素（rename.html 现物） | 设置页（唯一维护点） | rename 页 |
+|---|---|---|
+| 处理流程行 | **不搬**（§12.5） | **保留原位**（`.rn-mode-row`，含「视觉模型在设置页配置」chip） |
+| 状态pill / 使用内置乱码判定规则开关+? / 多模板支持 badge+? | 按 §3.1/§3.2 落到卡头与字段头（id 前缀 `ns-`） | 随区块整删 |
+| 命名规格模板字段头 + 说明一行 | §3.2 落点，说明一行改图一 hint 原文（§12.2-3） | 随区块整删 |
+| 点击插入占位符 bar（`{作者}`/`{描述}`） | §3.3，CSS 以 `ns-` 前缀抄 rename 现值（rename 副本本轮删除后设置页副本即唯一口径，禁两边各留一份） | 随区块整删 |
+| 逐行模板列表（行号/镜面高亮/×删除/＋添加行）+ 已输入 N 条 + 格式正确/有误 | §3.3，Alpine 落法见 §2 红线 | 随区块整删 |
+| 模板匹配规则与示例卡 | §6.1，三条原文照抄 | 随区块整删 |
+| 规则测试（输入框+实时结果位） | §4.1 | 随区块整删 |
+| 取消 + 保存配置 两钮 | §5（左副文右钮组，`保存后不自动重新扫描，重新扫描后生效` 保留） | 随区块整删；rename 页只留 `保存目录`（管 root/local_root/source，与 name_spec 无关，见 §12.4） |
+| 错误行 | §4 错误行（`#vm-name-spec-err` 沿现 id，补 `role="alert"`） | 随区块整删 |
+| 最近扫描真实文件名样例区 | **不存在**（旧设置页有，图一没有，本轮按 owner「全部换成图1」删除） | 不存在（本就没有） |
+
+### 12.2 设置页命名规格卡最终结构（自上而下，与 §6.4 的差别仅为删样例区）
+
+卡外壳沿现物：`<div class="card" x-data="nameSpecCard()" x-init="init()">`（settings.html:1599）。
+
+1. **卡头** `.set-card-head`：icon-orb amber `#ic-check` + `st-text`（标题行：`.st-title`「命名规格」+ 状态 pill `#ns-spec-status`，三态规则/类名同 §3.1；副行 `.st-sub` 现文案「内置明确乱名优先判为异类；…」**一字保留**，不改 rename 页「列为」版）；右侧 `.st-aside` 开关组（「使用内置乱码判定规则」+ `#ns-spec-switch` + `?`，tooltip 全文同 §3.1）.
+2. **模板字段头**：label「命名规格模板」+ badge「多模板支持」+ `?`（全文同 §3.2）。
+3. **说明一行**（12px `--text-3`）：改用图一 hint 原文 `留空 = 使用内置乱码判定规则；一行一个模板，可写多个，符合任意一个就跳过，全不符才判异类交给 AI。`。现 `.sr-desc` 的 expanded 尾巴（「可用占位符 {作者} {描述}，其余字符…原样匹配」）**删除**——该信息已由第 4 项插入 bar 的尾注「支持字符原样匹配（含固定前缀、分隔符）」覆盖，留着是图一没有的第二遍说明。
+4. **插入 bar**：`点击插入占位符：` + `{作者}`/`{描述}` 两 chip（`ns-token-*`，色值同 rename 现 `.rn-token-*`）+ 尾注，`@mousedown.prevent` 落点同 §3.5。
+5. **逐行列表框** `.ns-tpl-box`（`x-ref="nsTplList"`）：x-for 行（行号+镜面/输入+删除钮，行 class/键盘行为同 §3.3）+ 添加行 `#ns-tpl-add` + 计数行（左 `#ns-spec-count`「已输入 N 条模板」，右 `#ns-spec-format` 三态同 §3.3）。
+6. **错误行** `#vm-name-spec-err`（`role="alert"`，样式吃现 `.rn-error.ns-error`）。
+7. **说明卡** `.ns-spec-guide`「模板匹配规则与示例」三条（§6.1 原文）。
+8. **规则测试**：标题「规则测试」+ 副行「输入测试文本，实时验证匹配效果」+ `#ns-test-input` + 结果位 `#ns-test-result`（文案配色同 §4.1，`aria-live="polite"`）。
+9. **底部行** `.row.set-actions`：左 `.set-mini`「保存后不自动重新扫描，重新扫描后生效」+ 右钮组 取消 `#ns-spec-cancel`（ghost）/保存配置 `#ns-spec-save`（primary，`Saving` 转圈同 §5）。
+
+### 12.3 设置页 JS/CSS 连带删除与改写（在 §2/§3/§4/§5/§7 落法之上增量）
+
+- **状态**：删 `samples`、`fillTest`；`preview()` 响应处理删 `self.samples = …` 一行，**前端不再读 `d.samples`**（后端照常返回，前端忽略；同理 `d.active` 继续不读，§1 已定）。网络失败分支删 `samples=[]`，只置 `valid=false/error/test=null`。
+- **防抖行为保留、理由改写**：行输入与测试输入共用一个 `onInput()` 防抖 250ms、到期照发 preview（不引入 rename 的空测试跳过优化）。改写理由仅一句：设置页无样例刷新需求后该请求只剩校验+测试两用，照发是最简正确口径，省一次 POST 不值得在 Alpine 侧再养一份 `lastTplSent` 状态。
+- **回调文案改写**：§3.5 第 4 步、`cancel()`、`save()` 成功分支三处「刷样例」一律改为「`preview()` 刷校验/测试结果」；`save()` 成功 `preview()` 后快照/编辑行不变（§5 原口径不变）。
+- **DOM 删除**：现 `.ns-samples` 整块（含标题「用最近一次扫描的真实文件名试一下」、样例行 template、`.ns-empty` 空态提示「先到「乱码重命名」页扫描一次…」）整删，不留空态占位。删后 `samples.length` 相关 `x-show` 绑定零残留（grep 验收）。
+- **CSS 删除**：`.settings-wrap .ns-samples/.ns-samples-title/.ns-sample/.ns-sample-name/.ns-empty` 五条（现 settings.html:118-122）整删；§7 已定的「删 `.ns-field` 对 textarea 的规则」不变。
+
+### 12.4 rename.html 删除清单（`templates/rename.html`，按锚点删，不按行号缝补）
+
+**删 DOM**：从注释 `<!-- 命名规格（图二重做，docs/spec-rename-template-redesign.md）：逐行模板列表 + 规则测试 -->` 起、到 `<div class="rn-spec-block" id="rnSpecBlock">…</div>` 的闭合 `</div>`止整删（其后紧跟 `<!-- 扫描来源：… -->` 注释，保留）。删除范围含：标题行（状态 pill `#rn-spec-status`、开关 `#rn-spec-switch`、两个 `?` 钮）、字段头+hint、插入 bar（`#rn-spec-insert-bar`）、列表框（`#rn-tpl-list`、计数行 `#rn-spec-count/#rn-spec-format`）、错误行 `#rn-spec-err`、说明卡 `.rn-spec-guide`、规则测试块（`#rn-test-input/#rn-test-result`）、两钮行 `#rn-spec-cancel/#rn-spec-save`。
+
+**删 JS**（同一 `<script>` 内连续段）：顶部状态 vars（`rnSpecRows/rnSpecSaved/rnSpecBuiltin/rnSpecAllowEmptyOff/rnSpecValid/rnSpecErrLine/rnSpecSeq/rnSpecTimer/rnSpecLastTplSent/rnSpecLastFocusIdx` 及其注释段）+ 全部 `rnSpec*` 函数（`rnSpecEffective/rnSpecSerialize/rnSpecShowErr/rnSpecErrLineFromRow/rnSpecHighlightHtml/rnSpecSyncMirror/rnSpecRowEls/rnSpecFocusRow/rnSpecRender/rnSpecApplyErrLine/rnSpecRefreshDerived/rnSpecAfterEdit/rnSpecChanged/rnSpecTestName/rnSpecRenderTest/rnSpecPreview/rnSpecInsertToken/rnSpecToggleSwitch/rnSpecCancel/rnSpecSave/rnSpecLoadFrom`）+ 列表事件委托 IIFE（含测试输入监听，止于 `async function rnLoadCfg()` 之前）整删；并删 `rnLoadCfg()` 内一行调用 `rnSpecLoadFrom(c.name_spec || '');`（GET config 仍返回 `name_spec`，rename 页自此不读该字段，无报错）。**确认无其他调用点**：`rnSave()` 的 POST body 只有 `root/local_root/source`（已核现物），删后保存目录天然不带 `name_spec`。
+
+**删 CSS**（页内 `<style>`）：`.rn-spec-block/.rn-spec-head/.rn-spec-err/.rn-spec-chips/.rn-spec-actions`（含 justify 版）、`.rn-spec-title-row/.rn-spec-title-main/.rn-spec-ico/.rn-spec-title-line/.rn-spec-title/.rn-spec-sub`、`#rn-spec-status.*`、`.rn-spec-switch-wrap`、`.rn-help-btn`（仅规格区两钮使用，grep 确认无他处）、`.rn-spec-field-head`、`.rn-spec-insert-bar/.rn-spec-insert-label`（含文件头那条重复定义的同名规则）、`.rn-spec-insert-note`、`button.rn-token-chip/.rn-token-author/.rn-token-desc`、`.rn-tpl-*` 全套（box/list/row/no/field/input/mirror/del/add）、`.rn-spec-footline`、`#rn-spec-count/#rn-spec-format(.fmt-ok/.fmt-err)`、`.rn-spec-guide*`、`.rn-test-block/.rn-test-row/.rn-test-result(.res-ok/.res-warn/.res-err/.rn-test-idle)`、以及 `@media (max-width:719px)` 内规格三条，连空行一并清掉，禁留注释墓碑。
+
+**保留不动（rename 页其余功能零回归面）**：`.rn-config-card` 卡头（标题「规则配置」+ 副行「扫描来源目录与视觉模型拟名配置」+ key pill + 折叠钮）、**处理流程行 `.rn-mode-row`**（§12.5）、扫描来源行（NAS 下不渲染的既有条件不变）、云端/本地扫描目录双字段、卡脚 `.rn-config-foot`（key 状态 + `保存目录` 钮）、待重命名列表/扫描/拟名/撤销（§11 已验收形态）全部不动。副行文案「扫描来源目录与视觉模型拟名配置」与现物一致，保留二字不改（删规格后该行仍准确描述本卡剩余内容）。
+
+**入口缺口（明示接受，不在本轮施工）**：删块后重命名页无任何「命名规格去哪改」的直达链接，只有处理流程行的「视觉模型在设置页配置」chip 指向视觉模型卡，用户需自行进设置找命名规格卡。本轮按「纯去重删除」收口不新增链；后续可选小步（单独立项）：设置页命名规格卡加 `id="set-name-spec"` 并在 `applyDeepLink()` 白名单加 `name-spec` 分支（同 `vision-model` 先例，先切 naming 分类再 `revealDeepCard`），rename 页处理流程行尾加一枚同款 chip「命名规格在设置页配置」链 `/settings#name-spec`。写在此处防遗忘，不许 developer 本轮顺手做。
+
+### 12.5 处理流程行裁决：不搬进设置页，留 rename 页原位
+
+- 任务口径里图一元素后的「处理流程行?」问号在此裁决：**不单独拷进设置页命名规格卡**。
+- 理由三条：① 它是 rename 页的操作管线说明（编码修复→抽帧拟名→逐个确认），描述的动作发生在重命名页，设置页卡是静态配置项，搬入无操作对象、易误读为设置项；② 行尾 chip「视觉模型在设置页配置」是**跨页跳转**语义，搬到设置页内变成自指（文案在设置页里说「在设置页配置」自相矛盾）；③ owner 20:01 要去重的是命名规格编辑控件在两页各一份，处理流程行只在 rename 页出现一次，本就不在重复之列。
+- 备选（仅当 owner 验收时明确要求搬才启用，不默认施工）：在设置页卡内标题行之下、字段头之上加一行静态文字 `处理流程：乱码编码修复 → 抽 4 帧拼图拟名 → 逐个确认（不删文件）`（**不带** chip、不可点），其余结构不变。
+
+### 12.6 后端零改动复核（已核现物，developer/evaluator 照此验收）
+
+- 保存是部分保存：`POST /api/rename/config`（`routers/rename.py:40-57`）对缺席字段走 `_opt()` 返回 `None`，`name_spec=None` 时 `services/rename_service.py:467-468` 保留已存值——故 rename 页 `保存目录`（不带 `name_spec`）与设置页 `保存配置`（只带 `name_spec`）互不覆盖，删 rename 侧维护面后无串写风险。`save_config` 对 `name_spec` 做 `.strip()` 后落盘（:475），空串=回内置。
+- `POST /api/rename/spec/preview`（`services/rename_service.py:1457`）恒返回 `samples`，带 `name` 才回 `test`、非法回 `errorRow`+`test=null`——设置页本轮只消费 `valid/error/errorRow/test`，rename 页删块后该接口只剩设置页一个调用方，**仍零改动**（不收窄返回字段，防连带回归）。
+- 判定链不变：扫描时后端 `load_config()["name_spec"]` 读唯一已存值（`classify_name` 内置优先），重命名页删编辑面不影响已存规格生效。
+
+### 12.7 两页去重后最终结构
+
+**设置页**（`设置 → 文件处理（naming）→ 命名规格` 卡，唯一维护命名规格处）：卡头（标题+状态pill+副标题 | 内置开关组）→ 字段头（模板+多模板支持+?）→ 说明一行（图一 hint）→ 插入 bar → 逐行列表框（含添加行+计数行）→ 错误行 → 模板匹配规则与示例卡 → 规则测试（输入+结果位）→ 底部行（左副文 + 取消/保存配置）。无样例区、无处理流程行。
+
+**重命名页**（`规则配置` 卡 `.rn-config-card`）：卡头（标题+副行+key pill+折叠钮）→ 处理流程行（+视觉模型在设置页配置 chip）→ 扫描来源行（NAS 不渲染）→ 扫描目录字段组（云端/本地，NAS 只本地）→ 卡脚（key 状态 + 保存目录）。**无任何命名规格编辑元素**；命名规格的当前值只经后端扫描判定生效，本页不读不写。
+
+### 12.8 更新验收清单（替代 §9 中已废止条目，其余条目照 §9；顺序 VPS ＞ NAS ＞ Windows，先推 vps1 给 owner 肉眼对照图一）
+
+- [ ] **去重总验收**：设置页命名规格卡结构与 §12.2 九项逐项同序同名；页面内 grep 无 `#vm-name-spec`（textarea 已删）、无「保存命名规格」、无 `.ns-samples/.ns-empty` 元素与 CSS、无 `fillTest`、无 `d.samples` 读取；`保存配置` 在位。
+- [ ] **rename 页删净（grep 证据附报告）**：`templates/rename.html` 全文无 `rn-spec-block`、`rnSpec`、`rn-tpl-`、`rn-test-`、`rn-token`、`#rn-spec-`、`点击插入占位符` 残留（CSS/JS/DOM 三处均无，含注释）；处理流程行、扫描来源、双目录字段、`保存目录` 钮健在。
+- [ ] **互不覆盖回归（关键）**：设置页设规格 `{作者}-{描述}` 保存 → 去 rename 页改目录点 `保存目录` → GET `/api/rename/config` 的 `name_spec` 不变；再回 rename 页扫描，判定仍按该规格（异类名单与保存前一致）；反向在 rename 页保存目录不清空设置页规格。
+- [ ] **设置页功能回归**：§9 的加载/逐行/插入占位符/开关等价/高亮/校验标红/计数/规则测试/取消保存/主题窄屏条目逐条照验（口径不变），其中 preview Network 只需见 `template+name` 往返，不再验样例刷新。
+- [ ] **样例区已死**：设置页改模板时无任何真实文件名样例行出现；未扫描过的新环境进设置页也不出现「先去扫描一次」类空态提示（该文案随样例区一并删除）。
+- [ ] **rename 页其余功能回归**：折叠/展开配置卡、切换扫描来源、选目录、扫描、拟名、撤销钮（§11）全正常；NAS 形态下配置卡只剩本地目录且无空行残留。
+- [ ] `tests/` 同步：断言 `vm-name-spec`/`保存命名规格`/样例区文案的旧用例删除或改写到新结构与 rename 页无规格块断言；`tests/test_rename.py` 全绿。
