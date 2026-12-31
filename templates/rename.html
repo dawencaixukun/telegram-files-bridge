@@ -68,7 +68,8 @@ button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration
 .rn-token-author { color:var(--brand); background:var(--brand-wash); }
 .rn-token-desc { color:var(--violet); background:color-mix(in srgb, var(--violet) 14%, transparent); }
 .rn-spec-block.is-builtin .rn-spec-insert-bar { opacity:.55; }
-.rn-tpl-list { border:1px solid var(--border-subtle); border-radius:var(--radius-md); margin-top:10px; overflow:hidden; background:var(--surface-1); }
+.rn-tpl-box { border:1px solid var(--border-subtle); border-radius:var(--radius-md); margin-top:10px; overflow:hidden; background:var(--surface-1); }
+.rn-tpl-list { }
 .rn-tpl-row { display:flex; align-items:center; gap:8px; padding:4px 8px 4px 0; border-bottom:1px solid var(--border-subtle); }
 .rn-tpl-row:last-child { border-bottom:0; }
 .rn-tpl-row.focused { background:var(--brand-wash); }
@@ -76,19 +77,23 @@ button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration
 .rn-spec-block.is-builtin .rn-tpl-row { opacity:.55; }
 .rn-tpl-no { width:30px; flex:none; text-align:right; font-size:12px; font-family:var(--font-mono); font-variant-numeric:tabular-nums; color:var(--text-3); }
 .rn-tpl-field { position:relative; flex:1; min-width:0; }
-.rn-tpl-input { width:100%; color:transparent; caret-color:var(--text-1); background:transparent; position:relative; z-index:1; }
+.rn-tpl-input.input { width:100%; color:transparent; caret-color:var(--text-1); background:transparent; position:relative; z-index:1; font-family:var(--font-mono); font-size:13px; line-height:1.45; padding:9px 12px; border:0; border-radius:0; box-shadow:none; }
+.rn-tpl-input.input:hover { border-color:transparent; }
+.rn-tpl-input.input:focus { background:transparent; border-color:transparent; box-shadow:none; outline:none; }
 .rn-tpl-input::selection { color:transparent; }
-.rn-tpl-mirror { position:absolute; inset:0; display:block; overflow:hidden; white-space:pre; font-family:var(--font-mono); font-size:13px; line-height:1.45; padding:8px 12px; color:var(--text-1); pointer-events:none; }
+.rn-tpl-mirror { position:absolute; inset:0; display:block; overflow:hidden; white-space:pre; font-family:var(--font-mono); font-size:13px; line-height:1.45; padding:9px 12px; color:var(--text-1); pointer-events:none; }
 .rn-tpl-mirror .tok-author { color:var(--brand); background:var(--brand-wash); border-radius:4px; }
 .rn-tpl-mirror .tok-desc { color:var(--violet); background:color-mix(in srgb, var(--violet) 14%, transparent); border-radius:4px; }
 .rn-tpl-del { flex:none; width:26px; height:26px; border-radius:8px; border:0; background:transparent; color:var(--text-3); font-size:15px; line-height:1; cursor:pointer; opacity:0; }
 .rn-tpl-row:hover .rn-tpl-del, .rn-tpl-row:focus-within .rn-tpl-del { opacity:1; }
 .rn-tpl-del:hover, .rn-tpl-del:focus-visible { color:var(--err); background:var(--hover-bg); }
 @media (hover:none) { .rn-tpl-del { opacity:1; } }
-.rn-tpl-add { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 0; cursor:pointer; color:var(--text-3); font-size:13px; }
+.rn-tpl-add { display:flex; align-items:center; gap:8px; width:100%; padding:8px 8px 8px 0; cursor:pointer; color:var(--text-3); font-size:13px; background:transparent; border:0; font-family:inherit; text-align:left; }
 .rn-tpl-add:hover { color:var(--text-1); }
-.rn-spec-block.is-builtin .rn-tpl-add { cursor:default; }
-.rn-spec-footline { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:8px; font-size:12px; }
+.rn-tpl-add:focus-visible { outline:2px solid var(--brand); outline-offset:-2px; }
+.rn-tpl-add:disabled { cursor:default; opacity:.55; }
+.rn-spec-block.is-builtin .rn-tpl-add { cursor:default; pointer-events:none; }
+.rn-spec-footline { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 12px; border-top:1px solid var(--border-subtle); font-size:12px; }
 #rn-spec-count { color:var(--text-3); }
 #rn-spec-format { color:var(--text-3); }
 #rn-spec-format.fmt-ok { color:var(--ok); }
@@ -262,11 +267,10 @@ button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration
           </div>
         </div>
         <div class="rn-spec-switch-wrap">
-          <label class="set-switch" title="使用内置乱码判定规则">
+          <label class="set-switch">
             <span class="switch"><input type="checkbox" id="rn-spec-switch" role="switch" checked onchange="rnSpecToggleSwitch(this)"><span class="track"></span></span>
-            <span class="sr-only">使用内置乱码判定规则</span>
+            <span>使用内置乱码判定规则</span>
           </label>
-          <span>使用内置乱码判定规则</span>
           <button type="button" class="rn-help-btn" aria-label="使用内置乱码判定规则说明" id="rn-spec-info-btn" title="开：只用内置乱码判定规则（下方模板不生效，保存后清空自定义模板）。关：内置明确乱名仍优先列为异类，其余文件按下方模板判定，不符合模板的交给 AI。">?</button>
         </div>
       </div>
@@ -285,10 +289,12 @@ button.rn-token-chip:hover, button.rn-token-chip:focus-visible { text-decoration
         <span class="rn-spec-insert-note">支持字符原样匹配（含固定前缀、分隔符）</span>
       </div>
 
-      <div class="rn-tpl-list" id="rn-tpl-list"></div>
-      <div class="rn-spec-footline">
-        <span id="rn-spec-count">已输入 0 条模板</span>
-        <span id="rn-spec-format">使用内置规则</span>
+      <div class="rn-tpl-box">
+        <div class="rn-tpl-list" id="rn-tpl-list"></div>
+        <div class="rn-spec-footline">
+          <span id="rn-spec-count">已输入 0 条模板</span>
+          <span id="rn-spec-format">使用内置规则</span>
+        </div>
       </div>
       <div class="rn-err rn-spec-err" id="rn-spec-err" role="alert" hidden></div>
 
@@ -472,6 +478,7 @@ var rnSpecAllowEmptyOff = false;/* 手动把开关拨到关后、还没输入的
 var rnSpecValid = true;
 var rnSpecErrLine = 0;          /* 服务端报错的有效行序（1-based），0=无 */
 var rnSpecSeq = 0, rnSpecTimer = null;
+var rnSpecLastTplSent = null;   /* 上次已发 preview 的序列化模板（测试文本为空且模板没变时不重发，见 §5.3） */
 var rnSpecLastFocusIdx = -1;    /* 最近聚焦的编辑行下标（插入占位符落点） */
 
 function rnSpecEffective() {
@@ -491,23 +498,22 @@ function rnSpecShowErr(text) {
   e.hidden = !text;
   e.textContent = text || '';
 }
-function rnSpecErrIdxFromMsg(msg) {
-  var m = /第(\d+)行/.exec(String(msg || ''));
-  var n = m ? (parseInt(m[1], 10) || 0) : 0;
-  if (!n) return 0;
-  var eff = rnSpecEffective();
-  return (n >= 1 && n <= eff.length) ? eff[n - 1].idx : -1;  // -1: 解析不到具体行则不标行
+/* 裁决二：标红只认后端结构化 errorRow（有效序行号）→ 映射到视觉行序（内部存 rnSpecErrLine，
+   rnSpecApplyErrLine 按其 effOrd 定位）。前端绝不解析错误文案里的行号。 */
+function rnSpecErrLineFromRow(er) {
+  var n = parseInt(er, 10) || 0;
+  return (n >= 1 && n <= rnSpecEffective().length) ? n : 0;
 }
-/* 镜像层高亮：只认成对的 {作者} / {描述}，逐段转义后包 span（不进 DOM 文本语义） */
+/* 镜像层高亮（纯视觉渲染）：只认成对的 {作者} / {描述} 字面串，逐段转义后包 span（不进 DOM 文本语义、不参与任何判定） */
 function rnSpecHighlightHtml(v) {
-  var re = /\{(作者|描述)\}/g, out = '', last = 0, m;
-  while ((m = re.exec(v))) {
-    out += esc(v.slice(last, m.index));
-    out += '<span class="' + (m[1] === '作者' ? 'tok-author' : 'tok-desc') + '">' + esc(m[0]) + '</span>';
-    last = m.index + m[0].length;
+  var A = '{作者}', D = '{描述}', out = '', i = 0;
+  v = String(v || '');
+  while (i < v.length) {
+    if (v.slice(i, i + A.length) === A) { out += '<span class="tok-author">' + esc(A) + '</span>'; i += A.length; }
+    else if (v.slice(i, i + D.length) === D) { out += '<span class="tok-desc">' + esc(D) + '</span>'; i += D.length; }
+    else { out += esc(v.charAt(i)); i++; }
   }
-  out += esc(v.slice(last));
-  return out || esc(v);
+  return out;
 }
 function rnSpecSyncMirror(rowEl) {
   if (!rowEl) return;
@@ -537,12 +543,9 @@ function rnSpecRender(focusIdx, caretEnd) {
   var list = document.getElementById('rn-tpl-list');
   if (!list) return;
   if (!rnSpecRows.length) rnSpecRows = [''];
-  var effOrd = {};  // raw idx -> 有效序（供红边定位）
-  rnSpecEffective().forEach(function (r, i) { effOrd[r.idx] = i + 1; });
   var html = '';
   for (var i = 0; i < rnSpecRows.length; i++) {
     var dis = rnSpecBuiltin ? ' disabled' : '';
-    var errCls = (rnSpecErrLine > 0 && rnSpecErrLine - 1 === i) ? '' : '';
     html += '<div class="rn-tpl-row' + (i === rnSpecLastFocusIdx ? ' focused' : '') + '" data-idx="' + i + '">' +
       '<span class="rn-tpl-no">' + (i + 1) + '</span>' +
       '<span class="rn-tpl-field">' +
@@ -552,8 +555,7 @@ function rnSpecRender(focusIdx, caretEnd) {
       '<button type="button" class="rn-tpl-del" data-idx="' + i + '" aria-label="删除第' + (i + 1) + '条模板"' + dis + '>\u00D7</button>' +
     '</div>';
   }
-  var addDis = rnSpecBuiltin ? ' style="opacity:.55;pointer-events:none;"' : '';
-  html += '<div class="rn-tpl-add" id="rn-tpl-add"' + (rnSpecBuiltin ? ' aria-disabled="true"' : '') + addDis + '><span style="width:30px;flex:none;text-align:right;">+</span><span>点击添加新模板规则\u2026</span></div>';
+  html += '<button type="button" class="rn-tpl-add" id="rn-tpl-add"' + (rnSpecBuiltin ? ' disabled' : '') + '><span style="width:30px;flex:none;text-align:right;">+</span><span>点击添加新模板规则\u2026</span></button>';
   list.innerHTML = html;
   var rows = rnSpecRowEls();
   for (var r = 0; r < rows.length; r++) rnSpecSyncMirror(rows[r]);
@@ -562,9 +564,15 @@ function rnSpecRender(focusIdx, caretEnd) {
   if (focusIdx !== null && focusIdx !== undefined && focusIdx >= 0) rnSpecFocusRow(focusIdx, caretEnd);
 }
 function rnSpecApplyErrLine() {
+  /* rnSpecErrLine 是有效行序（1-based，空行不计）；DOM 行按视觉序排，定位前先映射回视觉下标 */
+  var rawIdx = -1;
+  if (rnSpecErrLine > 0) {
+    var eff = rnSpecEffective();
+    if (rnSpecErrLine <= eff.length) rawIdx = eff[rnSpecErrLine - 1].idx;
+  }
   var rows = rnSpecRowEls();
   for (var i = 0; i < rows.length; i++) {
-    var on = rnSpecErrLine > 0 && rows[i].getAttribute('data-idx') === String(rnSpecErrLine - 1);
+    var on = rawIdx >= 0 && rows[i].getAttribute('data-idx') === String(rawIdx);
     rows[i].classList.toggle('err', on);
   }
 }
@@ -593,6 +601,11 @@ function rnSpecRefreshDerived() {
   if (bar) {
     bar.querySelectorAll('button').forEach(function (b) { b.disabled = rnSpecBuiltin; });
     bar.style.opacity = rnSpecBuiltin ? '.55' : '';
+  }
+  /* 内置态模板区整体不可编辑（删空自动开/手动拨开同一状态）：输入/删除/添加行同步 disabled，不只变灰 */
+  var tplList = document.getElementById('rn-tpl-list');
+  if (tplList) {
+    tplList.querySelectorAll('.rn-tpl-input, .rn-tpl-del, #rn-tpl-add').forEach(function (el) { el.disabled = rnSpecBuiltin; });
   }
   var saveBtn = document.getElementById('rn-spec-save');
   if (saveBtn) saveBtn.disabled = !rnSpecValid;
@@ -640,10 +653,14 @@ function rnSpecRenderTest(d) {
   }
 }
 async function rnSpecPreview() {
-  var name = rnSpecTestName();
+  var tpl = rnSpecSerialize();
+  var name = rnSpecTestName().trim();
+  /* 测试文本为空且模板序列化与上次已发请求相同 → 不发请求（§5.3），只清结果位为弱提示 */
+  if (!name && rnSpecLastTplSent === tpl) { rnSpecRenderTest(null); return; }
+  rnSpecLastTplSent = tpl;
   var seq = ++rnSpecSeq;
   var d;
-  try { d = await rnPost('/api/rename/spec/preview', { template: rnSpecSerialize(), name: name }); }
+  try { d = await rnPost('/api/rename/spec/preview', { template: tpl, name: name }); }
   catch (e) {
     if (seq !== rnSpecSeq) return;
     rnSpecValid = false;
@@ -657,8 +674,7 @@ async function rnSpecPreview() {
   d = d || {};
   rnSpecValid = !!d.valid;
   var errText = d.valid ? '' : (d.error || '模板不合法');
-  rnSpecErrLine = d.valid ? 0 : rnSpecErrIdxFromMsg(errText) + 1;
-  if (!d.valid && rnSpecErrLine === 1) rnSpecErrLine = 0;  // 解析不到具体行（-1+1=0）不标行
+  rnSpecErrLine = d.valid ? 0 : rnSpecErrLineFromRow(d.errorRow);  // errorRow 缺失/越界不标行（§4 裁决二）
   rnSpecShowErr(errText);
   rnSpecRenderTest(d);
   rnSpecRefreshDerived();
@@ -708,7 +724,9 @@ function rnSpecToggleSwitch(el) {
   } else {
     rnSpecBuiltin = false;
     rnSpecAllowEmptyOff = true;
-    rnSpecRender(0, false);
+    var fIdx = 0;
+    for (var i = 0; i < rnSpecRows.length; i++) { if (!String(rnSpecRows[i] || '').trim()) { fIdx = i; break; } }
+    rnSpecRender(fIdx, false);
   }
   rnSpecChanged();
 }
@@ -722,6 +740,7 @@ function rnSpecCancel() {
   var ti = document.getElementById('rn-test-input');
   if (ti) ti.value = '';
   rnSpecShowErr('');
+  rnSpecLastTplSent = null;  /* 取消后立即重校验还原值（§6），绕过「测试为空不重发」跳过 */
   rnSpecRender(null, false);
   rnSpecPreview();
 }
@@ -730,14 +749,24 @@ async function rnSpecSave() {
   var ser = rnSpecSerialize();
   var d;
   try { d = await rnPost('/api/rename/config', { name_spec: ser }); }
-  catch (e) { rnSpecShowErr('保存失败：' + (e && e.message || e)); return; }
+  catch (e) {
+    rnSpecValid = false;
+    rnSpecShowErr('保存失败：' + (e && e.message || e));
+    rnSpecRefreshDerived();
+    return;
+  }
   if (d && d.ok) {
     rnSpecSaved = ser;
     rnSpecShowErr('');
     if (window.__toast) window.__toast('命名规格已更新，重新扫描后生效', 'success');
     rnMsg('命名规格已更新，重新扫描后生效');
   } else {
+    /* 服务端拒存：错误行显示 message、格式转红、保存禁用；快照与编辑行不变（§6/§10） */
+    rnSpecValid = false;
+    rnSpecErrLine = 0;  // 保存接口不带 errorRow：不解析 message 行号标红（§6 裁决二）
     rnSpecShowErr((d && d.message) || '保存失败');
+    rnSpecRefreshDerived();
+    rnSpecApplyErrLine();
   }
 }
 function rnSpecLoadFrom(saved) {

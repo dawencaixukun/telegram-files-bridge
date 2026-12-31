@@ -1082,7 +1082,8 @@ class NameSpecTest(unittest.TestCase):
         self.assertEqual(rs.spec_error("{作者}-{描述}}"), "")
         err = rs.spec_error("{服装}-{描述}")
         self.assertIn("不认识的占位符", err)
-        self.assertEqual(err, "不认识的占位符 {服装}，只支持 {作者} {描述}")
+        # 裁决二：只要有错必带有效序行号前缀（单行也带）
+        self.assertEqual(err, "第1行：不认识的占位符 {服装}，只支持 {作者} {描述}")
         err2 = rs.spec_error("优优-")
         self.assertIn("至少要包含一个占位符", err2)
         # 多模板：一行一个，逐行校验；多行报错带行号，单模板文案与旧版一致
@@ -1243,6 +1244,9 @@ class NameSpecApiTest(unittest.TestCase):
 
     def test_preview_name_test_cases(self):
         # spec §5.2 六例：判定必须走 classify_name（内置优先），不许只看模板匹配
+        # 先放一条扫描样本污染全局：samples 非空时 test 仍须用传入的 name（防循环变量遮蔽回归）
+        rs._items = [{"id": "p", "name": "别名-样本.mp4", "status": "pending"}]
+        rs._items_loaded = True
         tpl = "{作者}-{描述}" + chr(10) + "优优-{描述}"
         def _t(name, template=tpl):
             from routers import rename as r
@@ -1262,10 +1266,37 @@ class NameSpecApiTest(unittest.TestCase):
         out = _t("x.mp4", "{名名}")
         self.assertFalse(out["valid"])
         self.assertIsNone(out.get("test"))
-        # 不带 name 的老请求：无 test 判定、旧字段不变（设置页回归）
+        # 不带 name 的老请求：无 test 判定、旧字段不变（设置页回归，合法/非法模板均然）
         out = self._preview(tpl)
         self.assertNotIn("test", out)
         self.assertIn("samples", out)
+        out = self._preview("{服装}-{描述}")
+        self.assertFalse(out["valid"])
+        self.assertNotIn("test", out)
+        # 裁决二：不带 name 的响应也多出 errorRow（旧字段不变，设置页不读该字段）；单行也带第1行前缀
+        self.assertEqual(set(out), {"ok", "valid", "active", "error", "samples", "errorRow"})
+        self.assertEqual(out["errorRow"], 1)
+        self.assertTrue(out["error"].startswith("第1行："))
+        # 裁决二四例：行号一律有效序（空行不占号）
+        out = self._preview("{作者}-{描述}" + chr(10) + chr(10) + "{服装}-{描述}")
+        self.assertEqual(out["errorRow"], 2)
+        self.assertTrue(out["error"].startswith("第2行：不认识的占位符 {服装}"), out["error"])
+        out = self._preview(chr(10) + "{服装}-{描述}" + chr(10) + "优优-{描述}")
+        self.assertEqual(out["errorRow"], 1)
+        self.assertTrue(out["error"].startswith("第1行："), out["error"])
+        out = self._preview(chr(10) + "{服装}-{描述}" + chr(10))
+        self.assertEqual(out["errorRow"], 1)
+        out = self._preview(tpl)
+        self.assertIsNone(out["errorRow"])
+        # 裁决一专项：交换顺序仍报最具体那条（优优-{描述}），平手取最早
+        out = _t("优优-夏日海滩.jpg", "优优-{描述}" + chr(10) + "{作者}-{描述}")
+        self.assertEqual(out["test"]["matchedIndex"], 1)
+        out = _t("甲-乙.jpg", "{作者}-{描述}" + chr(10) + "{描述}-{作者}")
+        self.assertEqual(out["test"]["matchedIndex"], 1)
+        # 带 name 但 trim 后为空：test=null、校验仍正常
+        out = _t("   ")
+        self.assertTrue(out["valid"])
+        self.assertIsNone(out["test"])
 
     def test_preview_with_real_samples(self):
         rs._items = [

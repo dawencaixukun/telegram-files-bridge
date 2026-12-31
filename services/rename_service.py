@@ -211,23 +211,26 @@ def spec_templates(spec: Any) -> List[str]:
     return [ln.strip() for ln in str(spec or "").splitlines() if ln.strip()]
 
 
+def _spec_error_detail(spec: Any):
+    """裁决二结构化版：(错误文案, 出错行有效序|None)。
+    行号=trim去空后有效序(1-based)，只要有错必带「第N行：」前缀；与 errorRow 同源同值，
+    前端标红只认 errorRow、不许解析文案。"""
+    todo = [ln.strip() for ln in str(spec or "").splitlines() if ln.strip()]
+    for eff_idx, s in enumerate(todo, 1):
+        prefix = f"第{eff_idx}行："
+        for ph in _SPEC_PLACEHOLDER_RE.findall(s):
+            if ph not in _SPEC_TOKENS:
+                return f"{prefix}不认识的占位符 {{{ph}}}，只支持 {{作者}} {{描述}}", eff_idx
+        if not any(tok in s for tok in _SPEC_TOKENS):
+            return f"{prefix}模板至少要包含一个占位符 {{作者}} 或 {{描述}}", eff_idx
+    return "", None
+
+
 def spec_error(spec: Any) -> str:
     """校验命名规格模板（可多行，一行一个）；合法（含留空）返回 ""，否则返回中文错误文案。
-    每行都查：非法占位符报错；非空但无占位符报错。多行时错误带行号（按实际行序），
-    单模板时文案与旧版完全一致。不成对的单个 { / } 当字面量，不报错。"""
-    lines = str(spec or "").splitlines()
-    todo = [(i + 1, ln.strip()) for i, ln in enumerate(lines) if ln.strip()]
-    if not todo:
-        return ""
-    multi = len(todo) > 1
-    for lineno, s in todo:
-        prefix = f"第{lineno}行：" if multi else ""
-        for name in _SPEC_PLACEHOLDER_RE.findall(s):
-            if name not in _SPEC_TOKENS:
-                return f"{prefix}不认识的占位符 {{{name}}}，只支持 {{作者}} {{描述}}"
-        if not any(tok in s for tok in _SPEC_TOKENS):
-            return f"{prefix}模板至少要包含一个占位符 {{作者}} 或 {{描述}}"
-    return ""
+    行号为有效序（见 _spec_error_detail）。不成对的单个 { / } 当字面量，不报错。"""
+    msg, _row = _spec_error_detail(spec)
+    return msg
 
 
 def spec_matches(name: str, spec: str) -> bool:
@@ -1464,10 +1467,13 @@ def spec_preview(template: str, samples: Optional[List[str]] = None,
     不传 name 时返回与旧版逐字一致（设置页老调用不变）。
     """
     tpl = str(template or "")
-    err = spec_error(tpl)
+    err, err_row = _spec_error_detail(tpl)
     if err:
-        return {"ok": False, "valid": False, "active": False, "error": err,
-                "samples": [], "test": None}
+        out_err = {"ok": False, "valid": False, "active": False, "error": err,
+                   "samples": [], "errorRow": err_row}
+        if name is not None:  # 带 name 的请求才回 test（非法模板 test=null）
+            out_err["test"] = None
+        return out_err
     active = bool(tpl.strip())
     if samples is None:
         samples = recent_scan_names()
@@ -1494,7 +1500,7 @@ def spec_preview(template: str, samples: Optional[List[str]] = None,
         for i, t in enumerate(tpls, 1):
             if not _spec_matches_one(nm, t):
                 continue
-            _lit = len(_SPEC_TOKEN_RE.sub("", t))
+            _lit = len(_SPEC_TOKEN_RE.sub("", t).strip())
             if _lit > _best_lit:
                 _best_lit = _lit
                 idx = i
@@ -1508,7 +1514,7 @@ def spec_preview(template: str, samples: Optional[List[str]] = None,
         test_obj = {"name": nm, "result": result, "matchedIndex": idx,
                     "matchedTemplate": tpl_text, "category": cat or ""}
     out = {"ok": True, "valid": True, "active": active, "error": "",
-           "samples": _pick_samples(rows)}
+           "samples": _pick_samples(rows), "errorRow": None}
     if name is not None:
         out["test"] = test_obj
     return out
