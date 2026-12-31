@@ -9,6 +9,7 @@
 import asyncio
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -143,3 +144,137 @@ class NoUnguardedFetchTest(unittest.TestCase):
             risky.append(ln)
         self.assertEqual(risky, [])
         self.assertEqual(src.count("_ssrf_guarded_get("), 1 + 6)  # 定义 + 6 处调用
+
+
+# ---------------------------------------------------------------------
+# worker 级：用真实 is_ssrf_safe_url（不 mock 护栏本身），字面量 IP 不走 DNS。
+# 公网入口用字面量公网 IP，避免测试环境 DNS 差异；内网目标一旦被真正请求，
+# _FakeClient 会在 seen 里留痕——断言失败时 seen 必须不含内网 URL。
+# ---------------------------------------------------------------------
+_PUBLIC = "https://104.21.4.37"
+_LOOPBACK = "http://127.0.0.1:8123"
+_METADATA = "http://169.254.169.254"
+
+
+def _env_without_local_bypass():
+    env = {k: v for k, v in os.environ.items() if k != "EXT_M3U8_ALLOW_LOCAL"}
+    return env
+
+
+class WorkerSsrfTest(unittest.TestCase):
+    def _run_worker(self, task_url, responses):
+        seen = []
+        task_id = "ssrfworker1"
+        task = {
+            "id": task_id, "url": task_url, "title": "", "filename": "x.mp4",
+            "state": "queued", "headers": {}, "phase": "queued", "updated_at": 0,
+        }
+        orig_sem = ms._M3U8_SEMAPHORE
+        with tempfile.TemporaryDirectory(prefix="tgb-m3u8ssrf-") as td, \
+             mock.patch.dict(os.environ, _env_without_local_bypass(), clear=True), \
+             mock.patch.object(ms, "_M3U8_TASKS", {task_id: task}), \
+             mock.patch.object(ms, "_m3u8_tasks_save", lambda: None), \
+             mock.patch.object(ms, "_dl_dir", lambda: td), \
+             _patch_httpx(responses, seen):
+            ms._M3U8_SEMAPHORE = None
+            try:
+                asyncio.run(ms._download_worker(task_id))
+            finally:
+                ms._M3U8_SEMAPHORE = orig_sem
+        return task, seen
+
+    def _assert_blocked(self, task, seen, fetched):
+        self.assertEqual(task.get("state"), "failed", task)
+        self.assertIn("SSRF", task.get("error") or "")
+        self.assertEqual(seen, fetched)
+        for url in seen:
+            self.assertNotIn("127.0.0.1", url)
+            self.assertNotIn("169.254.169.254", url)
+
+    def test_variant_playlist_pointing_to_loopback_is_blocked(self):
+        master_url = f"{_PUBLIC}/master.m3u8"
+        master = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n"
+                  f"{_LOOPBACK}/variant.m3u8\n")
+        task, seen = self._run_worker(
+            master_url, {master_url: _Resp(200, text=master)})
+        self._assert_blocked(task, seen, [master_url])
+
+    def test_segment_pointing_to_cloud_metadata_is_blocked(self):
+        playlist_url = f"{_PUBLIC}/media.m3u8"
+        media = (f"#EXTM3U\n#EXTINF:1.0,\n"
+                 f"{_METADATA}/latest/meta-data/seg.ts\n")
+        task, seen = self._run_worker(
+            playlist_url, {playlist_url: _Resp(200, text=media)})
+        self._assert_blocked(task, seen, [playlist_url])
+
+    def test_key_pointing_to_loopback_is_blocked(self):
+        playlist_url = f"{_PUBLIC}/media.m3u8"
+        media = ("#EXTM3U\n"
+                 f'#EXT-X-KEY:METHOD=AES-128,URI="{_LOOPBACK}/key.bin"\n'
+                 "#EXTINF:1.0,\nseg.ts\n")
+        task, seen = self._run_worker(
+            playlist_url, {playlist_url: _Resp(200, text=media)})
+        self._assert_blocked(task, seen, [playlist_url])
+
+    def test_init_segment_pointing_to_metadata_is_blocked(self):
+        playlist_url = f"{_PUBLIC}/media.m3u8"
+        media = ("#EXTM3U\n"
+                 f'#EXT-X-MAP:URI="{_METADATA}/init.mp4"\n'
+                 "#EXTINF:1.0,\nseg.ts\n")
+        task, seen = self._run_worker(
+            playlist_url, {playlist_url: _Resp(200, text=media)})
+        self._assert_blocked(task, seen, [playlist_url])
+
+    def test_playlist_redirect_to_loopback_is_blocked_without_fetching_it(self):
+        playlist_url = f"{_PUBLIC}/media.m3u8"
+        task, seen = self._run_worker(
+            playlist_url,
+            {playlist_url: _Resp(302, location=f"{_LOOPBACK}/media.m3u8")})
+        self._assert_blocked(task, seen, [playlist_url])
+
+    def test_segment_redirect_to_loopback_is_blocked_without_fetching_it(self):
+        playlist_url = f"{_PUBLIC}/media.m3u8"
+        seg_url = f"{_PUBLIC}/seg.ts"
+        media = "#EXTM3U\n#EXTINF:1.0,\nseg.ts\n"
+        task, seen = self._run_worker(
+            playlist_url,
+            {playlist_url: _Resp(200, text=media),
+             seg_url: _Resp(302, location=f"{_LOOPBACK}/secret.ts")})
+        self._assert_blocked(task, seen, [playlist_url, seg_url])
+
+
+class ResolveSsrfTest(unittest.TestCase):
+    """resolve 入口：内网入口直接 400 不发请求；公网播放列表（含一跳重定向）仍可解析。"""
+
+    def _run_resolve(self, url, responses):
+        seen = []
+        with mock.patch.dict(os.environ, _env_without_local_bypass(), clear=True), \
+             _patch_httpx(responses, seen):
+            out = asyncio.run(ms.resolve_m3u8(url))
+        return out, seen
+
+    def test_loopback_entry_rejected_without_any_fetch(self):
+        (ok, status, data), seen = self._run_resolve(f"{_LOOPBACK}/x.m3u8", {})
+        self.assertFalse(ok)
+        self.assertEqual(status, 400)
+        self.assertIn("SSRF", data.get("message") or "")
+        self.assertEqual(seen, [])
+
+    def test_metadata_entry_rejected_without_any_fetch(self):
+        (ok, status, data), seen = self._run_resolve(f"{_METADATA}/x.m3u8", {})
+        self.assertFalse(ok)
+        self.assertEqual(status, 400)
+        self.assertEqual(seen, [])
+
+    def test_public_playlist_after_public_redirect_still_resolves(self):
+        first = f"{_PUBLIC}/a.m3u8"
+        second = f"{_PUBLIC}/b.m3u8"
+        media = "#EXTM3U\n#EXTINF:1.0,\nseg.ts\n"
+        (ok, status, data), seen = self._run_resolve(
+            first,
+            {first: _Resp(302, location=second),
+             second: _Resp(200, text=media)})
+        self.assertTrue(ok, data)
+        self.assertEqual(status, 200)
+        self.assertEqual(data.get("kind"), "media")
+        self.assertEqual(seen, [first, second])

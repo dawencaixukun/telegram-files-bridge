@@ -140,14 +140,20 @@ class InitPasswordMinLengthTest(unittest.TestCase):
 
 class ChangePasswordMinLengthTest(unittest.TestCase):
     def _run_change(self, new_pwd):
+        from core import auth as core_auth
         from routers import auth as auth_router
 
         fake = _FakeBackend()
         tmpdir = tempfile.mkdtemp(prefix="tgb-pw6-")
+        secret_file = os.path.join(tmpdir, "secrets", ".bridge_secret")
+        # P1-1 后改密轮换走 core.auth 单一真源（rotate_portal_secret 写
+        # core_auth._SECRET_FILE 并改 core_auth._PORTAL_SECRET）：必须 patch 真源
+        # 并在用例后还原进程内密钥，否则本测试会轮换真实密钥文件、污染同进程用例。
         with mock.patch.object(auth_router, "BACKEND", fake), \
              mock.patch.object(auth_router, "_save_backend_credentials"), \
-             mock.patch.object(auth_router, "_SECRET_FILE",
-                               os.path.join(tmpdir, "secrets", ".bridge_secret")):
+             mock.patch.object(auth_router, "_SECRET_FILE", secret_file), \
+             mock.patch.object(core_auth, "_SECRET_FILE", secret_file), \
+             mock.patch.object(core_auth, "_PORTAL_SECRET", core_auth._PORTAL_SECRET):
             out = asyncio.run(auth_router.auth_password(
                 _json_req("/auth/password", {"currentPassword": "oldpass1", "newPassword": new_pwd})))
         return out, fake
