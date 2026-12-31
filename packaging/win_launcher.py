@@ -138,10 +138,18 @@ def sidecar_commands(program_dir: str, data_dir: str):
     if os.path.exists(rqbit):
         sess = os.path.join(data_dir, "backends", "rqbit-session")
         dl = os.path.join(data_dir, "downloads", "tg")
-        out.append(("rqbit", 3030,
-                    [rqbit, "--http-api-listen-addr", "127.0.0.1:3030",
-                     "server", "start", "--persistence-location", sess, dl],
-                    "rqbit.log", [sess, dl]))
+        rq_args = [rqbit, "--http-api-listen-addr", "127.0.0.1:3030"]
+        # 做种上传限速（spec ④b）：rqbit 只认启动参数，没有运行期接口 → 每次拉起时读配置带上
+        try:
+            import json as _json
+            with open(os.path.join(data_dir, "state", ".bt_config.json"), "r", encoding="utf-8") as _f:
+                _mbps = float((_json.load(_f) or {}).get("btUploadLimitMBps") or 0)
+            if _mbps > 0:
+                rq_args += ["--ratelimit-upload", str(int(_mbps * 1024 * 1024))]
+        except Exception:
+            pass
+        rq_args += ["server", "start", "--persistence-location", sess, dl]
+        out.append(("rqbit", 3030, rq_args, "rqbit.log", [sess, dl]))
     return out
 
 

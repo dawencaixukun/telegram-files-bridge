@@ -101,6 +101,8 @@ _BT_DEFAULT_CONFIG: Dict[str, Any] = {
     "maxActive": 3,
     "maxQueue": 50,
     "trackers": list(_BT_DEFAULT_TRACKERS),
+    # 做种上传限速（spec ④b）：MB/s，0=不限；None=未设过 → NAS 缺省 2 / VPS 0
+    "btUploadLimitMBps": None,
 }
 
 _STATE_ACTIVE = ("queued", "downloading", "paused")
@@ -174,14 +176,69 @@ async def fetch_trackers_from_url(url: str) -> List[str]:
     return parse_trackers_text(r.text[:200000])
 
 
+def _bt_limit_norm(v: Any) -> float:
+    """做种上传限速归一：<=0/非法按 0（不限），上限 1000 MB/s。"""
+    if v is None or v == "":
+        return 0.0
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if f != f or f <= 0:
+        return 0.0
+    return min(f, 1000.0)
+
+
+def bt_upload_limit_mbps() -> float:
+    """做种上传限速 MB/s（0=不限）：NAS 缺省 2，VPS 缺省 0；用户显式设 0 不被改回。"""
+    v = bt_config_load().get("btUploadLimitMBps")
+    if v is None:
+        try:
+            from core.state import deployment_mode
+            return 2.0 if deployment_mode() == "nas" else 0.0
+        except Exception:  # noqa: BLE001
+            return 0.0
+    return _bt_limit_norm(v)
+
+
+def _sync_rqbit_ratelimit_env() -> None:
+    """把做种上传限速写进 rqbit.env（RQBIT_RATELIMIT_UPLOAD，字节/秒）。
+
+    rqbit 9.1.0 只有启动参数/环境变量，没有运行期接口 → 写了文件也要重启 rqbit 才生效；
+    写不进去只记日志，不影响配置保存。
+    """
+    try:
+        path = paths.secrets("rqbit.env")
+        if not os.path.exists(path):
+            return
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        lines = [ln for ln in lines if not ln.startswith("RQBIT_RATELIMIT_UPLOAD=")]
+        bps = int(round(bt_upload_limit_mbps() * 1024 * 1024))
+        lines.append("RQBIT_RATELIMIT_UPLOAD=" + str(bps))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (chr(10).join(lines) + chr(10)).encode())
+        finally:
+            os.close(fd)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        log.warning("写 rqbit.env（上传限速）失败: %s", e)
+
+
 def _bt_config_clean(raw: Any) -> Dict[str, Any]:
     src = raw if isinstance(raw, dict) else {}
+    lim = src.get("btUploadLimitMBps")
     return {
         "autoArchive": bool(src.get("autoArchive", True)),
         "keepHours": _bt_int(src.get("keepHours", 12), 12, 1, 720),
         "maxActive": _bt_int(src.get("maxActive", 3), 3, 1, 10),
         "maxQueue": _bt_int(src.get("maxQueue", 50), 50, 1, 200),
         "trackers": _bt_trackers_clean(src.get("trackers")),
+        "btUploadLimitMBps": None if lim is None else _bt_limit_norm(lim),
     }
 
 
@@ -195,6 +252,17 @@ def bt_config_load() -> Dict[str, Any]:
     except (OSError, ValueError):
         data = {}
     _BT_CONFIG = _bt_config_clean(data)
+    # 旧配置缺 btUploadLimitMBps：按当前形态补缺省并落盘（独立于任何一次性迁移标记）
+    if _BT_CONFIG.get("btUploadLimitMBps") is None:
+        try:
+            from core.state import deployment_mode
+            _BT_CONFIG["btUploadLimitMBps"] = 2.0 if deployment_mode() == "nas" else 0.0
+        except Exception:  # noqa: BLE001
+            _BT_CONFIG["btUploadLimitMBps"] = 0.0
+        try:
+            save_json(_BT_CONFIG_FILE, _BT_CONFIG, indent=2)
+        except OSError as e:
+            log.warning("BT 配置落盘失败: %s", e)
     return _BT_CONFIG
 
 
@@ -208,11 +276,14 @@ def bt_config_save(patch: Any) -> Dict[str, Any]:
         save_json(_BT_CONFIG_FILE, _BT_CONFIG, indent=2)
     except OSError as e:
         log.warning("BT 配置落盘失败: %s", e)
+    _sync_rqbit_ratelimit_env()  # 尽力同步 rqbit.env；实际生效需重启 rqbit（设置页有提示）
     return dict(_BT_CONFIG)
 
 
 def bt_config_public() -> Dict[str, Any]:
-    return dict(bt_config_load())
+    out = dict(bt_config_load())
+    out["btUploadLimitMBps"] = bt_upload_limit_mbps()  # 缺省按形态展开后的生效配置值
+    return out
 
 
 # ---------------------------------------------------------------------
@@ -745,4 +816,7 @@ async def bt_engine_status() -> Dict[str, Any]:
         "configured": rqbit_available(),
         "alive": await rqbit_ping() if rqbit_available() else False,
         "config": bt_config_public(),
+        # 做种上传限速读回：uploadLimitMBps=设置值；是否已在 rqbit 进程生效无法探测 → null（不瞎报）
+        "uploadLimitMBps": bt_upload_limit_mbps(),
+        "uploadLimitEffective": None,
     }

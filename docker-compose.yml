@@ -82,6 +82,10 @@ services:
       # 在宿主 .env 里设 RQBIT_SOCKS_PROXY_URL 后重建 rqbit 容器才生效（界面保存的代理只写 rqbit.env，
       # Docker 形态读不到那个文件，NAS 上手动填这行 = 宿主机代理地址）
       - RQBIT_SOCKS_PROXY_URL=${RQBIT_SOCKS_PROXY_URL:-}
+      # 做种上传限速（字节/秒，0=不限）：rqbit 9.1.0 只认启动参数/env，没有运行期接口。
+      # 界面保存的值会写进 secrets/rqbit.env，但这里只读宿主环境变量 → 改完需在宿主设
+      # RQBIT_RATELIMIT_UPLOAD 后 `docker compose up -d rqbit` 重建容器才生效。
+      - RQBIT_RATELIMIT_UPLOAD=${RQBIT_RATELIMIT_UPLOAD:-0}
     volumes:
       - ${TGB_DATA_HOST:-./tgb-data}:/data
       # 物理盘（与 tgb 服务同一行）：界面里选了盘上别的目录时，BT 落盘目录要能看见它，

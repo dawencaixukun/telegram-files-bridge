@@ -931,6 +931,31 @@
                 <span class="set-mini">小时后删本地（云端仍保留）</span>
               </div>
             </div>
+            {# 做种上传限速（spec ④b，A 案）：rqbit 只认启动参数/env，保存后需重建 rqbit 才生效 #}
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">做种上传限速</div>
+                <div class="sr-desc">BT 做种的上传速度上限（只限上传，不限下载）。NAS 家用宽带上行常见 30–50 Mbps，建议设为上行的一半左右。</div>
+                <div class="hint" style="margin-top:4px;" x-text="btLimitHint()"></div>
+                <div class="hint" style="margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span>已保存。Docker 部署需在宿主机执行 <code>docker compose up -d rqbit</code> 后生效（docker restart 不会读新值）</span>
+                  <button type="button" class="btn sm ghost" @click="copyRqbitCmd()">复制命令</button>
+                </div>
+              </div>
+              <div class="sr-control upload-limit-ctl">
+                <div class="seg upload-limit-seg" role="group" aria-label="做种上传限速">
+                  <button type="button" :class="!btLimitCustom && !(Number(cfg.btUploadLimitMBps) > 0) ? 'active' : ''" @click="setBtLimit(0)">不限</button>
+                  <button type="button" :class="!btLimitCustom && Number(cfg.btUploadLimitMBps) === 1 ? 'active' : ''" @click="setBtLimit(1)">1</button>
+                  <button type="button" :class="!btLimitCustom && Number(cfg.btUploadLimitMBps) === 2 ? 'active' : ''" @click="setBtLimit(2)">2</button>
+                  <button type="button" :class="!btLimitCustom && Number(cfg.btUploadLimitMBps) === 5 ? 'active' : ''" @click="setBtLimit(5)">5</button>
+                  <button type="button" :class="!btLimitCustom && Number(cfg.btUploadLimitMBps) === 10 ? 'active' : ''" @click="setBtLimit(10)">10</button>
+                  <button type="button" :class="btLimitCustom ? 'active' : ''" @click="setBtLimitCustom()">自定义</button>
+                </div>
+                <input class="input num arch-num" type="number" min="0.1" max="100" step="0.5"
+                       x-show="btLimitCustom" x-model.number="cfg.btUploadLimitMBps" aria-label="自定义做种上传限速（MB/s）">
+                <span class="arch-mini">MB/s</span>
+              </div>
+            </div>
             <div class="set-row">
               <div class="sr-info">
                 <div class="sr-label">同时下载</div>
@@ -1966,11 +1991,35 @@
   /* 种子下载（BT）：独立的 Alpine 组件，卡内自行读写 /api/bt/config */
   function btSettingsCard() {
     return {
-      cfg: { autoArchive: true, keepHours: 12, maxActive: 3, maxQueue: 50, trackers: [] },
+      cfg: { autoArchive: true, keepHours: 12, maxActive: 3, maxQueue: 50, trackers: [], btUploadLimitMBps: 0 },
       trackersText: '',
       trackerUrl: '',
       importing: false,
       alive: false,
+      btLimitCustom: false,
+      normalizeBtLimit: function () {
+        var v = Number(this.cfg.btUploadLimitMBps);
+        if (!isFinite(v) || v < 0) v = 0;
+        this.cfg.btUploadLimitMBps = v;
+        var presets = [0, 1, 2, 5, 10];
+        this.btLimitCustom = !presets.some(function (x) { return Math.abs(x - v) < 1e-9; });
+      },
+      setBtLimit: function (n) { this.btLimitCustom = false; this.cfg.btUploadLimitMBps = Number(n) || 0; this.save(); },
+      setBtLimitCustom: function () {
+        this.btLimitCustom = true;
+        var v = Number(this.cfg.btUploadLimitMBps) || 0;
+        if (v <= 0) this.cfg.btUploadLimitMBps = 2;
+      },
+      btLimitHint: function () {
+        var v = Number(this.cfg.btUploadLimitMBps) || 0;
+        if (!(v > 0)) return '不限速';
+        return '约 ' + Math.round(v * 8) + ' Mbps';
+      },
+      copyRqbitCmd: function () {
+        var cmd = 'docker compose up -d rqbit';
+        try { if (navigator.clipboard) navigator.clipboard.writeText(cmd); } catch (e) {}
+        if (window.__toast) window.__toast('已复制', 'success', cmd);
+      },
       load: function () {
         var self = this;
         fetch('/api/bt/status', { headers: { 'Accept': 'application/json' } })
@@ -1978,6 +2027,7 @@
           .then(function (d) {
             if (d && d.config) {
               self.cfg = d.config;
+              self.normalizeBtLimit();
               self.trackersText = (d.config.trackers || []).join('\n');
             }
             self.alive = !!(d && d.alive);
@@ -1996,11 +2046,13 @@
             keepHours: n(this.cfg.keepHours, 12),
             maxActive: n(this.cfg.maxActive, 3),
             maxQueue: n(this.cfg.maxQueue, 50),
+            btUploadLimitMBps: n(this.cfg.btUploadLimitMBps, 0),
             trackers: this.trackersText.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean)
           })
         }).then(function (r) { return r.json(); }).then(function (d) {
           if (d && d.ok) {
             self.cfg = d.config;
+            self.normalizeBtLimit();
             self.trackersText = (d.config.trackers || []).join('\n');
             if (!silent) window.__toast('种子下载设置已保存', 'success');
           } else {

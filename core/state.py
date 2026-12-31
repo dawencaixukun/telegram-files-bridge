@@ -1118,6 +1118,19 @@ def _nas_local_first_migrate() -> bool:
     return True
 
 
+def _backfill_upload_limit_keys() -> bool:
+    """旧配置缺 uploadLimitMBps 键 → 按当前形态补缺省并落盘（spec ④b 必须做）。
+
+    不看一次性迁移标记（飞牛那台标记已在、但配置里没有这个键）；用户显式设过的值不动。
+    """
+    if _ARCHIVE_CONFIG.get("uploadLimitMBps") is not None:
+        return False
+    _ARCHIVE_CONFIG["uploadLimitMBps"] = 2.0 if deployment_mode() == "nas" else 0.0
+    _archive_config_save()
+    log.info("补缺省 uploadLimitMBps=%s（形态=%s）", _ARCHIVE_CONFIG["uploadLimitMBps"], deployment_mode())
+    return True
+
+
 def dismiss_nas_local_first_prompt() -> None:
     """设置页「知道了」：关掉一次性收敛提示条，之后不再出现。"""
     _ARCHIVE_CONFIG["nasLocalFirstPrompt"] = False
@@ -1603,6 +1616,7 @@ _watch_seen_load()
 _notify_config_load()
 _ui_config_load()
 _nas_local_first_migrate()  # 必须在 _ui_config_load() 之后：deployment_mode() 方能判定 NAS
+_backfill_upload_limit_keys()  # 旧配置缺上传限速键 → 按形态补缺省并落盘（独立于一次性标记）
 _openlist_load()
 _custom_notes_load()
 _downloaded_registry_load()
