@@ -620,6 +620,18 @@ async def backend_status():
         ok, msg = await BACKEND.ping()
         status["healthy"] = bool(ok)
         status["healthMessage"] = msg
+        # ⑦：当前后端尚未初始化（新后端没有 admin 数据）时的明确提示；本地已初始化的
+        # 实例不再被送去 /init（_init_gate_open 恒关），这里给用户一句可行动的说明。
+        status["localInitialized"] = _is_initialized()
+        status["bootstrapRequired"] = False
+        status["bootstrapHint"] = ""
+        try:
+            _bs = await BACKEND.ensure_bootstrap_status()
+            status["bootstrapRequired"] = bool(_bs and _bs.get("required"))
+        except Exception:  # noqa: BLE001
+            status["bootstrapRequired"] = False
+        if status["bootstrapRequired"]:
+            status["bootstrapHint"] = "当前后端尚未初始化，请先在该后端完成账号建立"
         return {"ok": True, **status}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "backend": BACKEND.name,

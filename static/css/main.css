@@ -1073,6 +1073,10 @@ td .mono { font-family: var(--font-mono); font-size: 12px; }
 }
 
 /* ---------- Toast ---------- */
+/* 遮蔽切换的屏幕中间小胶囊（⑥）：只在显式切换时弹 1.5 秒，pointer-events 不挡操作 */
+.mask-hint { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%) scale(.96); z-index:85; pointer-events:none; background:rgba(0,0,0,.84); color:#fff; font-size:14px; line-height:1.4; padding:10px 18px; border-radius:99px; opacity:0; transition:opacity .15s ease, transform .15s ease; }
+.mask-hint.show { opacity:1; transform:translate(-50%,-50%) scale(1); }
+.mask-hint.hide { opacity:0; }
 .toast-stack {
   position: fixed;
   bottom: var(--space-5);

@@ -211,13 +211,18 @@ class SeamlessLoadingWiringTest(unittest.TestCase):
         cls.router = (ROOT / "routers/library.py").read_text(encoding="utf-8")
 
     def test_search_watch_and_load_all_wiring(self):
-        for marker in ("onFilterChange", "ensureAllLoaded", "armSentinel",
-                       "IntersectionObserver", "_loadingAll", "htmx.ajax",
+        # ⑧（2026-12-31）：搜索改服务端化后旧口径失效——ensureAllLoaded 全量分页删除、
+        # 防抖 300ms 改 600ms + composition 门禁；哨兵/watch/清空语义保留。
+        for marker in ("onFilterChange", "armSentinel",
+                       "IntersectionObserver",
                        "$watch", 'x-init="init()"', "clearSearch", "scrollListTop",
-                       "正在自动加载全部分页"):
+                       "runServerSearch", "onCompStart", "onCompEnd", "_debounceSearch",
+                       "searchQ", "_searchSeq"):
             self.assertIn(marker, self.page)
-        # 防抖按 designer 口径 300ms（不是 250ms）
-        self.assertIn("}, 300);", self.page)
+        self.assertNotIn("ensureAllLoaded: async function", self.page)
+        self.assertNotIn("正在自动加载全部分页", self.page)
+        # 防抖按 ⑧ 口径 600ms
+        self.assertIn("}, 600);", self.page)
 
     def test_sentinel_rearmed_after_swap(self):
         self.assertIn("armSentinel()", self.page)
@@ -235,7 +240,7 @@ class SeamlessLoadingWiringTest(unittest.TestCase):
         # 修法：_countEpoch 响应式计数在加载结束/追加卡片后 bump，visibleCount 触它。
         self.assertIn("_countEpoch: 0", self.page)
         self.assertIn("var _epoch = this._countEpoch;", self.page)
-        self.assertIn("this._countEpoch++;  // 全量拉完", self.page)
+        self.assertIn("._countEpoch++;", self.page)  # ⑧ 后 bump 点在 runServerSearch/_reloadCardsArea
         self.assertIn("d._countEpoch++;", self.page)  # afterSwap（手动加载更多）同步
 
     def test_search_clear_button_resets_immediately(self):

@@ -106,12 +106,15 @@ def _is_public(path: str) -> bool:
 
 
 async def _init_gate_open() -> bool:
-    """/init 是否开放：以后端 bootstrap/status 为准，本地标志仅作辅助。
+    """/init 是否开放：本地已初始化则恒不开放；否则以后端 bootstrap/status 为准。
 
-    注意 fail-closed：后端不可达时旧代码 return not local_flag（本地无标志 →
-    放行）。而 PUBLIC_PATHS 含 /init，等于「后端宕机窗口可匿名访问初始化页」。
-    安全策略下必须收窄：状态未知一律视为「不开放」。
+    本地已有 .bridge_initialized 标志 → 恒 False（⑦）。后端切换（新后端 required=True）
+    不再把已登录用户送去 /init；全新实例（无本地标志）仍按后端 required 开放。
+    后端不可达/状态未知时 fail-closed：不开放（PUBLIC_PATHS 含 /init，状态未知放行
+    等于「后端宕机窗口可匿名初始化」）。
     """
+    if _is_initialized():
+        return False
     try:
         from core.backend import BACKEND
         status = await BACKEND.ensure_bootstrap_status()

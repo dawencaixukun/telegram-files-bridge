@@ -53,6 +53,87 @@ def _cloud_groups_full(cloud_files, mounts) -> List[Dict[str, Any]]:
     return groups
 
 
+_CLOUD_VID_EXT = {"mp4", "mkv", "mov", "avi", "webm", "m4v", "flv", "wmv", "mpg", "mpeg", "ts", "m2ts", "3gp", "rmvb", "ogv"}
+_CLOUD_IMG_EXT = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "svg", "tif", "tiff"}
+
+
+def _cloud_filename_of(f: Dict[str, Any]) -> str:
+    """搜索匹配只用文件名 basename（⑧ 8.1）：f.filename 缺失时回落 path 的 basename，
+    回落后比的仍只是那截 basename，目录里的词不算命中。"""
+    fn = str(f.get("filename") or "")
+    if fn:
+        return fn
+    raw = str(f.get("path") or f.get("cloud_path") or f.get("remote_path") or "")
+    return posixpath.basename(raw) if raw else ""
+
+
+def _cloud_mediakind_of(f: Dict[str, Any]) -> str:
+    """与 _cloud_cards.html 的 _kind 同口径（视频/图片/其它）。"""
+    fn = _cloud_filename_of(f)
+    ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
+    if f.get("_frame_selectable") or ext in _CLOUD_VID_EXT:
+        return "video"
+    if ext in _CLOUD_IMG_EXT:
+        return "image"
+    return "file"
+
+
+def _cloud_highlight_html(filename: str, term: str) -> str:
+    """文件名命中词高亮（⑧ 8.6.2）：先按原文找不重叠出现处（大小写不敏感），
+    每段单独 HTML 转义后再包 <mark>，保留原文大小写；data-filename 属性不受影响。"""
+    import html as _html
+    if not term:
+        return _html.escape(filename)
+    low_fn = filename.lower()
+    low_term = term.lower()
+    out: List[str] = []
+    i = 0
+    while True:
+        j = low_fn.find(low_term, i)
+        if j < 0:
+            out.append(_html.escape(filename[i:]))
+            break
+        out.append(_html.escape(filename[i:j]))
+        out.append("<mark>" + _html.escape(filename[j:j + len(term)]) + "</mark>")
+        i = j + len(term)
+    return "".join(out)
+
+
+def _cloud_search_filter(files, q: str = "", drive: str = "", remote_dir: str = "",
+                         status: str = "", fmt: str = ""):
+    """云端搜索/筛选的服务端口径（⑧ 8.1+8.2，AND 组合）。
+
+    q：trim 后非空才生效，只对文件名 basename 做大小写不敏感整串子串匹配
+    （不查路径/目录、不分词、不拆词）；命中行顺带挂 _filename_html 供卡片高亮。
+    drive 含「默认网盘」兼容（与分组口径一致）；remote_dir/status 精确等值；
+    fmt=all 不过滤，否则按 mediakind 等值。
+    """
+    term = str(q or "").strip().lower()
+    drv = str(drive or "")
+    rdir = str(remote_dir or "")
+    st = str(status or "")
+    fm = str(fmt or "all")
+    out: List[Dict[str, Any]] = []
+    for f in files:
+        if term and term not in _cloud_filename_of(f).lower():
+            continue
+        if drv:
+            fd = str(f.get("drive") or "")
+            if fd != drv and not (drv == "默认网盘" and not fd):
+                continue
+        if rdir and str(f.get("remote_dir") or "") != rdir:
+            continue
+        if st and str(f.get("status") or "") != st:
+            continue
+        if fm != "all" and _cloud_mediakind_of(f) != fm:
+            continue
+        out.append(f)
+    if term:
+        for f in out:
+            f["_filename_html"] = _cloud_highlight_html(_cloud_filename_of(f), str(q or "").strip())
+    return out
+
+
 def _cloud_groups_for_page(groups, page_size: int = CLOUD_PAGE_SIZE):
     """把每组截成首屏 page_size 张，并带上 total/rendered 供「加载更多」按钮使用。"""
     out = []
@@ -297,25 +378,46 @@ async def library_cloud_frame_batch_status(batch_id: str):
                             status_code=404)
     return JSONResponse({"ok": True, **status})
 
+def _cloud_is_nas() -> bool:
+    try:
+        return deployment_mode() == "nas"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _cloud_thumb_source(row: Dict[str, Any]) -> str:
     """详情页缩略图来源标注（与卡片渲染优先序一致）。"""
     if row.get("_frame_cached"):
         return "抽帧封面"
-    if row.get("thumb_uid") and row.get("telegramId"):
-        return "TG 缩略图"
-    if row.get("ol_thumb"):
-        return "网盘缩略图"
-    if row.get("thumb"):
-        return "TG 小缩略图"
+    if _cloud_is_nas():
+        # NAS：网盘自己的缩略图优先，TG 只兜底（⑤，防 TG 离线满屏占位 + 冷加载慢）
+        if row.get("ol_thumb"):
+            return "网盘缩略图"
+        if row.get("thumb_uid") and row.get("telegramId"):
+            return "TG 缩略图"
+        if row.get("thumb"):
+            return "TG 小缩略图"
+    else:
+        if row.get("thumb_uid") and row.get("telegramId"):
+            return "TG 缩略图"
+        if row.get("ol_thumb"):
+            return "网盘缩略图"
+        if row.get("thumb"):
+            return "TG 小缩略图"
     if row.get("_frame_thumb_url"):
         return "抽帧补图"
     return "无"
 
 
 def _cloud_preview_url(row: Dict[str, Any]) -> str:
-    """详情大图地址，优先序与卡片模板一致（已选封面/补帧缓存第一）。"""
+    """详情大图地址，优先序与卡片模板一致（已选封面/补帧缓存第一）。
+
+    NAS 时第二顺序换成网盘缩略图（ol_thumb）优先于 TG /preview（⑤⑤同源）。
+    """
     if row.get("_frame_cached") and row.get("_frame_thumb_url"):
         return str(row["_frame_thumb_url"])
+    if _cloud_is_nas() and row.get("ol_thumb"):
+        return str(row["ol_thumb"])
     if row.get("thumb_uid") and row.get("telegramId"):
         url = (f"/preview/{row['telegramId']}/{row['thumb_uid']}"
                f"?chat={row.get('chatId') or ''}&msg={row.get('messageId') or ''}")
@@ -527,7 +629,8 @@ async def library_cloud(request: Request):
 
 
 @router.get("/partials/library-cloud-cards", response_class=HTMLResponse)
-async def partial_library_cloud_cards(request: Request):
+async def partial_library_cloud_cards(request: Request, q: str = "", drive: str = "", remoteDir: str = "",
+                                      status: str = "", fmt: str = "all"):
     """pm-006：云端归档卡片区局部刷新（「校验中」胶囊消失后前端自动停轮询）。
 
     只渲染网盘分组的卡片网格，供 library_cloud.html 里的自动刷新替换 #cloudCardsArea。
@@ -536,7 +639,14 @@ async def partial_library_cloud_cards(request: Request):
     """
     cloud_files, mounts_res = await asyncio.gather(_cloud_archive_rows(), openlist_mounts())
     mounts = list(mounts_res.get("mounts") or [])
-    drive_groups = _cloud_groups_for_page(_cloud_groups_full(cloud_files, mounts))
+    # ⑧：带 q（或任一筛选）时服务端先过滤再分组渲染，只回命中卡片；
+    # 计数用过滤后总数（片段的 cloud_files 即过滤集），不靠前端 DOM 数。
+    _term = str(q or "").strip()
+    _filtered = cloud_files
+    if _term or drive or remoteDir or status or (fmt and fmt != "all"):
+        _filtered = _cloud_search_filter(cloud_files, q=q, drive=drive, remote_dir=remoteDir,
+                                         status=status, fmt=fmt)
+    drive_groups = _cloud_groups_for_page(_cloud_groups_full(_filtered, mounts))
     for _g in drive_groups:
         _attach_cloud_frame_thumb(_g["files"])
     return templates.TemplateResponse("partials/_cloud_groups.html", {
@@ -544,13 +654,18 @@ async def partial_library_cloud_cards(request: Request):
         "drive_groups": drive_groups,
         # 分组片段头部的「共 N 个归档文件」兜底文案靠 cloud_files|length：
         # 不传会渲染成「共 0 个」（pm-006 自动刷新换片段时肉眼可见的假数字）
-        "cloud_files": cloud_files,
+        "cloud_files": _filtered,
+        "search_q": _term,
+        "search_total": len(_filtered) if _term else None,
+        "search_drive": str(drive or ""), "search_remote_dir": str(remoteDir or ""),
+        "search_status": str(status or ""), "search_fmt": str(fmt or "all"),
     })
 
 
 @router.get("/partials/cloud-cards", response_class=HTMLResponse)
 async def partial_cloud_cards(request: Request, drive: str = "", key: int = 0,
-                              offset: int = CLOUD_PAGE_SIZE, limit: int = CLOUD_PAGE_SIZE):
+                              offset: int = CLOUD_PAGE_SIZE, limit: int = CLOUD_PAGE_SIZE,
+                              q: str = "", remoteDir: str = "", status: str = "", fmt: str = "all"):
     """云端归档「加载更多」分片。
 
     返回两段：
@@ -559,6 +674,11 @@ async def partial_cloud_cards(request: Request, drive: str = "", key: int = 0,
     """
     cloud_files, mounts_res = await asyncio.gather(_cloud_archive_rows(), openlist_mounts())
     mounts = list(mounts_res.get("mounts") or [])
+    # ⑧：续载翻的是「过滤后列表」的页，offset/总数都基于过滤集
+    _term = str(q or "").strip()
+    if _term or remoteDir or status or (fmt and fmt != "all"):
+        cloud_files = _cloud_search_filter(cloud_files, q=q, drive="", remote_dir=remoteDir,
+                                           status=status, fmt=fmt)
     groups = _cloud_groups_full(cloud_files, mounts)
     group = next((g for g in groups if g["drive"] == drive), None)
     if group is None and 0 <= key < len(groups):
@@ -587,6 +707,9 @@ async def partial_cloud_cards(request: Request, drive: str = "", key: int = 0,
         "offset": offset + len(page),
         "total": len(rows),
         "oob": True,
+        "search_q": _term,
+        "search_remote_dir": str(remoteDir or ""), "search_status": str(status or ""),
+        "search_fmt": str(fmt or "all"),
     })
 
 

@@ -35,6 +35,11 @@
             {# 已有抽帧补图缓存：优先于网盘/TG 缩略图 #}
             <img class="t-bg" src="{{ f._frame_thumb_url }}" alt="" aria-hidden="true" loading="lazy" decoding="async">
             <img class="t-fg" src="{{ f._frame_thumb_url }}" alt="{{ f.filename }}" loading="lazy" decoding="async">
+            {% elif deployment_mode() == 'nas' and f.ol_thumb %}
+            {# NAS（⑤）：网盘缩略图优先（不依赖 TG 后端）；TG /preview 作 data-fb-src 兜底 #}
+            {% set _tgfb = ("/preview/" ~ f.telegramId ~ "/" ~ f.thumb_uid ~ "?chat=" ~ f.chatId ~ "&msg=" ~ f.messageId ~ ("&heal=1" if f.thumb_heal else "")) if (f.thumb_uid and f.telegramId) else "" %}
+            <img class="t-bg" src="{{ f.ol_thumb }}" alt="" aria-hidden="true" loading="lazy" decoding="async"{% if _tgfb %} data-fb-src="{{ _tgfb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
+            <img class="t-fg" src="{{ f.ol_thumb }}" alt="{{ f.filename }}" loading="lazy" decoding="async"{% if _tgfb %} data-fb-src="{{ _tgfb }}"{% elif f._frame_thumb_url %} data-fb-src="{{ f._frame_thumb_url }}"{% endif %}>
             {% elif f.ol_thumb %}
             {% set _fb = ("/preview/" ~ f.telegramId ~ "/" ~ f.thumb_uid ~ "?chat=" ~ f.chatId ~ "&msg=" ~ f.messageId ~ ("&heal=1" if f.thumb_heal else "")) if (f.thumb_uid and f.telegramId) else "" %}
             {# 首选 TG /preview；网盘原生 thumb 仅作 data-fb-src 兜底 #}
@@ -87,7 +92,7 @@
           </div>
           <div class="t-body">
             <div class="vc-title-row">
-              <div class="t-name cloud-detail-open" title="{{ f.filename }}" onclick="window.__openCloudDetail(this, event)">{{ f.filename }}</div>
+              <div class="t-name cloud-detail-open" title="{{ f.filename }}" onclick="window.__openCloudDetail(this, event)">{{ f._filename_html | safe if f._filename_html else f.filename }}</div>
               {% if f._frame_selectable %}
               <button type="button" class="vc-detail-link" data-cloud-detail-btn
                       data-cloud-path="{{ f.cloud_path }}" data-filename="{{ f.filename }}"

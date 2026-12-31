@@ -1,9 +1,11 @@
 {# pm-006：云端归档网盘分组卡片区（首屏 include + 「校验中」自动刷新局部接口共用） #}
+<span id="cloudSearchMeta" data-q="{{ search_q | default('', true) }}" data-total="{{ search_total if (search_total is defined and search_total is not none) else '' }}" data-active="{{ '1' if (search_q | default('', true)) else '0' }}" hidden></span>
   {% for g in drive_groups|default([], true) %}
         <option value="{{ g.drive }}">{{ g.drive }}</option>
         {% endfor %}
       </select>
-      <span class="cloud-count tnum" x-text="'共 ' + visibleCount() + ' 个归档文件'">共 {{ cloud_files|length }} 个归档文件</span>
+      <span class="cloud-count tnum" x-show="searchQ" x-cloak>找到 {{ search_total if (search_total is defined and search_total is not none) else (cloud_files|length) }} 个</span>
+      <span class="cloud-count tnum" x-show="!searchQ">共 {{ cloud_files|length }} 个归档文件</span>
 
       <div class="cloud-fmt-pills" role="tablist" aria-label="媒体格式筛选">
         <button type="button" class="fpill" role="tab" :class="{'active': fmt === 'all'}" :aria-selected="fmt === 'all' ? 'true' : 'false'" @click="fmt = 'all'">全部</button>
@@ -16,7 +18,7 @@
           <use href="#ic-search"/>
         </svg>
         <input class="input" id="cloudSearch" type="text"
-               x-model="q" placeholder="搜索云端文件…" aria-label="搜索文件名">
+               x-model="q" @compositionstart="onCompStart()" @compositionend="onCompEnd($event)" placeholder="搜索云端文件…" aria-label="搜索文件名">
         <button type="button" x-show="q" @click="clearSearch()" class="icon-btn xs cloud-search-clear" aria-label="清空搜索" x-cloak>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;"><use href="#ic-x"/></svg>
         </button>
@@ -117,7 +119,11 @@
       </div>
       {% with key = g.key|default(loop.index0), drive = g.drive,
               offset = g.rendered|default(files|length),
-              total = g.total|default(files|length) %}
+              total = g.total|default(files|length),
+              search_q = search_q | default('', true),
+              search_remote_dir = search_remote_dir | default('', true),
+              search_status = search_status | default('', true),
+              search_fmt = search_fmt | default('all', true) %}
       {% include "partials/_cloud_more.html" %}
       {% endwith %}
     </div>

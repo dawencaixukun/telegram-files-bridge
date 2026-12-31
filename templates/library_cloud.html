@@ -18,6 +18,10 @@ window.cloudLibrary = function cloudLibrary() {
     statusFilter: '',
     fmt: 'all',            /* 媒体格式：all / video / image */
     sortBy: 'time_desc',   /* 真实 DOM 排序：归档时间 / 大小 / 文件名 */
+    searchQ: '',           /* ⑧：已生效的服务端搜索词（请求发出时同步） */
+    searchTotal: null,     /* ⑧：服务端过滤后总数（计数不数 DOM） */
+    _composing: false,     /* ⑧：输入法组词中（compositionstart/end 门禁） */
+    _searchSeq: 0,         /* ⑧：搜索请求序号守卫（旧响应不得覆盖新结果） */
     view: 'grid',          /* 视图：grid 网格 / list 列表 */
     /* 高级筛选（网盘/状态/目录）收进可展开面板，由工具栏「筛选」按钮开关 */
     filtersOpen: false,
@@ -29,10 +33,9 @@ window.cloudLibrary = function cloudLibrary() {
       return n;
     },
     totalCount: {{ cloud_files|length if cloud_files else 0 }},
-    /* 无感加载：搜索/筛选防抖后把剩余分页自动拉完再过滤（不再靠手点「加载更多」才出结果）；
-       滚动到底由哨兵自动续载。_loadingAll 时搜索触发不重入。 */
+    /* 无感加载（⑧ 前）：搜索/筛选防抖后把剩余分页自动拉完再过滤；⑧ 改服务端过滤后该路已删，
+       搜索走服务端（⑧）；滚动到底由哨兵自动续载（搜索态除外）。 */
     _searchTimer: null,
-    _loadingAll: false,
     _loadAllSeq: 0,
     _sentinelIO: null,
     _sentinelBusy: false,
@@ -364,7 +367,8 @@ window.cloudLibrary = function cloudLibrary() {
 
     matches: function (el) {
       if (!el || !el.getAttribute) return true;
-      var term = (this.q || '').trim().toLowerCase();
+      /* ⑧：服务端搜索已生效时结果已过滤，搜索词本身不再前端过滤（服务端只对 f.filename 整串子串匹配，见 8.1）。 */
+      var term = this.searchQ ? '' : (this.q || '').trim().toLowerCase();
       var d = this.drive || '';
       var rdir = this.remoteDir || '';
       var st = this.statusFilter || '';
@@ -430,6 +434,7 @@ window.cloudLibrary = function cloudLibrary() {
       var rdir = this.remoteDir || '';
       var st = this.statusFilter || '';
       var fmt = this.fmt || 'all';
+      if (this.searchQ) return (this.searchTotal === null || this.searchTotal === undefined) ? this.totalCount : this.searchTotal;
       if (!term && !d && !rdir && !st && fmt === 'all') return this.totalCount;
       var rows = document.querySelectorAll('[data-cloud-file]');
       var c = 0;
@@ -452,12 +457,16 @@ window.cloudLibrary = function cloudLibrary() {
                  || this.statusFilter || (this.fmt && this.fmt !== 'all'));
     },
 
-    /* 点 × 清空：立即重置，不等防抖（其余筛选仍生效时直接按剩余条件拉全量） */
+    /* 点 × 清空：立即回原浏览（⑧：不等防抖、不走 ensureAllLoaded、作废在途搜索响应） */
     clearSearch: function () {
       if (this._searchTimer) { clearTimeout(this._searchTimer); this._searchTimer = null; }
+      this._searchSeq++;
       this.q = '';
+      this.searchQ = '';
+      this.searchTotal = null;
+      this._composing = false;
       this.scrollListTop();
-      if (this.filterActive()) this.ensureAllLoaded();
+      this._reloadCardsArea();
     },
 
     scrollListTop: function () {
@@ -465,50 +474,115 @@ window.cloudLibrary = function cloudLibrary() {
       if (area && area.scrollIntoView) area.scrollIntoView({ block: 'start' });
     },
 
-    /* 搜索/筛选变化：防抖 300ms 后把还没加载的分页全部拉完并回到列表顶部——
-       搜索只过滤已加载卡片的老行为下，未加载页里的匹配项要点「加载更多」才出现
-       （owner 实测）。拉完后 matches()/visibleCount() 的口径与全量一致。 */
-    onFilterChange: function () {
+    _searchParams: function () {
+      return { q: (this.q || '').trim(), drive: this.drive || '', remoteDir: this.remoteDir || '',
+               status: this.statusFilter || '', fmt: this.fmt || 'all' };
+    },
+    _searchUrl: function (p) {
+      return '/partials/library-cloud-cards?q=' + encodeURIComponent(p.q || '') +
+        '&drive=' + encodeURIComponent(p.drive || '') +
+        '&remoteDir=' + encodeURIComponent(p.remoteDir || '') +
+        '&status=' + encodeURIComponent(p.status || '') +
+        '&fmt=' + encodeURIComponent(p.fmt || 'all');
+    },
+
+    /* ⑧ 服务端搜索：带 q+全部过滤打 /partials/library-cloud-cards，服务端先过滤再渲染；
+       只回命中卡片，前端不再 ensureAllLoaded 拉全量、不二次按词过滤。序号守卫防旧响应覆盖。 */
+    runServerSearch: async function () {
+      var self = this;
+      var p = this._searchParams();
+      var seq = ++this._searchSeq;
+      try {
+        var r = await fetch(this._searchUrl(p), { headers: { 'Accept': 'text/html', 'HX-Request': 'true' }, credentials: 'same-origin' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        var html = await r.text();
+        if (seq !== self._searchSeq) return;
+        var area = self.$el ? self.$el.querySelector('#cloudCardsArea') : null;
+        if (!area) return;
+        var hadClosed = {};
+        area.querySelectorAll('details.archived-folder[data-drive-group]').forEach(function (d) {
+          if (!d.open) hadClosed[d.getAttribute('data-drive-group')] = 1;
+        });
+        area.innerHTML = html;
+        area.querySelectorAll('details.archived-folder[data-drive-group]').forEach(function (d) {
+          if (hadClosed[d.getAttribute('data-drive-group')]) d.removeAttribute('open');
+        });
+        if (window.Alpine && window.Alpine.initTree) {
+          try { window.Alpine.initTree(area); } catch (e) {}
+        }
+        var meta = area.querySelector('#cloudSearchMeta');
+        self.searchTotal = meta && meta.dataset.total !== '' && meta.dataset.total !== undefined
+          ? (parseInt(meta.dataset.total, 10) || 0) : null;
+        self.searchQ = p.q || '';
+        self._countEpoch++;
+        self.applySort();
+        self.armSentinel();
+        try { document.dispatchEvent(new CustomEvent('htmx:afterSwap', { detail: { elt: area } })); } catch (e) {}
+      } catch (e) {
+        if (seq === self._searchSeq && window.__toast) window.__toast('搜索失败', 'error', String(e && e.message || e));
+      }
+    },
+
+    /* 无词浏览恢复：带剩余过滤参数重拉卡片区（不再 ensureAllLoaded 拉全量） */
+    _reloadCardsArea: async function () {
+      var self = this;
+      var seq = ++this._searchSeq;
+      var p = this._searchParams();
+      try {
+        var r = await fetch(this._searchUrl(p), { headers: { 'Accept': 'text/html', 'HX-Request': 'true' }, credentials: 'same-origin' });
+        if (!r.ok) return;
+        var html = await r.text();
+        if (seq !== self._searchSeq) return;
+        var area = self.$el ? self.$el.querySelector('#cloudCardsArea') : null;
+        if (!area) return;
+        var hadClosed = {};
+        area.querySelectorAll('details.archived-folder[data-drive-group]').forEach(function (d) {
+          if (!d.open) hadClosed[d.getAttribute('data-drive-group')] = 1;
+        });
+        area.innerHTML = html;
+        area.querySelectorAll('details.archived-folder[data-drive-group]').forEach(function (d) {
+          if (hadClosed[d.getAttribute('data-drive-group')]) d.removeAttribute('open');
+        });
+        if (window.Alpine && window.Alpine.initTree) {
+          try { window.Alpine.initTree(area); } catch (e) {}
+        }
+        self.searchQ = '';
+        self.searchTotal = null;
+        self._countEpoch++;
+        self.applySort();
+        self.armSentinel();
+        try { document.dispatchEvent(new CustomEvent('htmx:afterSwap', { detail: { elt: area } })); } catch (e) {}
+      } catch (e) {}
+    },
+
+    /* ⑧ 输入法组词门禁：组词期间取消挂起定时器、零请求；compositionend 后按最终词防抖 600ms 只搜一次 */
+    onCompStart: function () {
+      this._composing = true;
+      if (this._searchTimer) { clearTimeout(this._searchTimer); this._searchTimer = null; }
+    },
+    onCompEnd: function (ev) {
+      this._composing = false;
+      if (ev && ev.target && typeof ev.target.value === 'string') this.q = ev.target.value;
+      this._debounceSearch();
+    },
+
+    _debounceSearch: function () {
       var self = this;
       if (this._searchTimer) clearTimeout(this._searchTimer);
       this._searchTimer = setTimeout(function () {
+        self._searchTimer = null;
+        if (self._composing) return;
         self.scrollListTop();
-        if (self.filterActive()) self.ensureAllLoaded();
-      }, 300);
+        if ((self.q || '').trim()) self.runServerSearch();
+        else if (self.searchQ) self._reloadCardsArea();
+        else if (self.filterActive()) self._reloadCardsArea();
+      }, 600);
     },
 
-    ensureAllLoaded: async function () {
-      if (this._loadingAll || !window.htmx) return;
-      var root = this.$el;
-      if (!root) return;
-      var self = this;
-      var sigOf = function () {
-        return JSON.stringify([self.q, self.drive, self.remoteDir, self.statusFilter, self.fmt]);
-      };
-      var sig = sigOf();
-      var seq = ++this._loadAllSeq;
-      this._loadingAll = true;
-      try {
-        for (var i = 0; i < 80; i++) {
-          if (seq !== this._loadAllSeq) break;
-          if (i > 0 && sigOf() !== sig) break;  // 筛选又变了：交给新一轮触发
-          var btn = root.querySelector('.cloud-more-row button[hx-get]');
-          if (!btn) break;
-          var url = btn.getAttribute('hx-get');
-          var target = btn.getAttribute('hx-target');
-          if (!url || !target) break;
-          try {
-            var done = window.htmx.ajax('GET', url, { target: target, swap: 'beforeend' });
-            if (done && typeof done.then === 'function') await done;
-            else await new Promise(function (res) { setTimeout(res, 350); });
-          } catch (e) { break; }
-        }
-      } finally {
-        this._loadingAll = false;
-        this._countEpoch++;  // 全量拉完（或中途筛选变更停下）后重算计数/空态
-        this.applySort();
-        this.armSentinel();
-      }
+    /* ⑧ 搜索/筛选变化：组词中只更新框内文本不发请求；稳定后 600ms 防抖走服务端搜索/恢复。 */
+    onFilterChange: function () {
+      if (this._composing) return;
+      this._debounceSearch();
     },
 
     /* 滚动哨兵：各分组「加载更多」行进入视口即自动点按钮续载（复用 htmx 链路，
@@ -522,7 +596,8 @@ window.cloudLibrary = function cloudLibrary() {
         entries.forEach(function (e) {
           if (!e.isIntersecting) return;
           var btn = e.target.querySelector('button[hx-get]');
-          if (!btn || self._sentinelBusy || self._loadingAll) return;
+          if (!btn || self._sentinelBusy) return;
+          if (self.searchQ) return;  /* ⑧ 搜索态不自动续载（手动加载更多仍带 q） */
           self._sentinelBusy = true;
           btn.click();
           setTimeout(function () { self._sentinelBusy = false; }, 3000);  // swap 事件丢失时的兜底复位
@@ -736,7 +811,7 @@ window.cloudLibrary = function cloudLibrary() {
    后端一挂，整页 <img> 全部 404 成空白破图 —— 从用户视角就是「缩略图坏了」，
    和「图片本身有问题」完全无法区分。这里给出明确结论与自检命令，
    免得人对着空白卡片猜。 #}
-{% if not backend_ok %}
+{% if not backend_ok and not (deployment_mode() == 'nas' and openlist_configured()) %}
 <div class="alert error u-mb5" id="backendDownBanner">
   <svg class="a-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><use href="#ic-alert"/></svg>
   <div>
@@ -818,9 +893,6 @@ window.cloudLibrary = function cloudLibrary() {
         {# pm-006：「校验中」胶囊出现时前端会自动局部刷新这个容器 #}
   <div id="cloudCardsArea">
 {% include "partials/_cloud_groups.html" %}
-  </div>
-  <div x-show="_loadingAll" x-cloak class="hint" style="padding:14px 4px;text-align:center;">
-    <span class="spinner" style="vertical-align:-3px;margin-right:6px;"></span>正在自动加载全部分页，结果马上就全…
   </div>
 
   <!-- 无匹配筛选时的空态 -->
@@ -1214,6 +1286,11 @@ window.cloudLibrary = function cloudLibrary() {
     var cur = area();
     if (!cur || !pendingPills().length) return;
     if (inFrameSelect()) { schedule(); return; }  /* 勾选模式暂停（不消耗次数） */
+    try {
+      var rootEl = document.querySelector('.cloud-library');
+      var compData = (rootEl && window.Alpine && window.Alpine.$data) ? window.Alpine.$data(rootEl) : null;
+      if (compData && ((compData.q || '').trim() || compData.searchQ)) { schedule(); return; }  /* ⑧ 搜索中别用整区刷新冲掉结果 */
+    } catch (e) {}
     tries += 1;
     fetch('/partials/library-cloud-cards', { headers: { 'HX-Request': 'true' }, credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })

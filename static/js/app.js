@@ -388,10 +388,38 @@ window.__csrfToken = csrfToken;
     if (maskTimer) clearTimeout(maskTimer);
     maskTimer = setTimeout(function () { maskTimer = null; postMask(maskPending); }, 250);
   }
+  /* 遮蔽小胶囊（⑥）：屏幕中间 1.5 秒提示；连点只留一枚、重置计时；只由 __toggleMask 调用，
+     页面加载同步状态（applyMask 的 firstBoot 路径）不弹。 */
+  var maskHintEl = null, maskHintTimer = null;
+  window.__maskHint = function (on) {
+    try {
+      if (!maskHintEl || !maskHintEl.isConnected) {
+        maskHintEl = document.createElement('div');
+        maskHintEl.className = 'mask-hint';
+        maskHintEl.setAttribute('role', 'status');
+        maskHintEl.setAttribute('aria-live', 'polite');
+        (document.body || document.documentElement).appendChild(maskHintEl);
+      }
+      maskHintEl.textContent = on ? '已开启遮蔽 · 名称和封面已隐藏' : '已解除遮蔽';
+      maskHintEl.classList.remove('hide');
+      // 强制回流后再加 .show，确保淡入过渡生效
+      void maskHintEl.offsetWidth;
+      maskHintEl.classList.add('show');
+      if (maskHintTimer) clearTimeout(maskHintTimer);
+      maskHintTimer = setTimeout(function () {
+        if (maskHintEl) maskHintEl.classList.add('hide');
+        maskHintTimer = setTimeout(function () {
+          if (maskHintEl && maskHintEl.isConnected) maskHintEl.remove();
+          maskHintEl = null; maskHintTimer = null;
+        }, 250);
+      }, 1500);
+    } catch (e) { /* 提示失败不影响遮蔽本身 */ }
+  };
   window.__toggleMask = function () {
     var on = !(document.body && document.body.classList.contains('mask-on'));
     applyMask(on, true);
     queueMaskSync(on);
+    window.__maskHint(on);
   };
   // 首次加载：以服务端渲染的 data-quiet-mask 为准（localStorage 只作兜底），回写 localStorage，
   // 并把 <head> 引导加在 <html> 上的 mask-on 同步到 body、补齐图标 / 标题状态

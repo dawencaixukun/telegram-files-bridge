@@ -4,8 +4,10 @@
 {% set _total = total | default(0) %}
 <div class="cloud-more-row" id="cloudMore-{{ key }}"{% if oob %} hx-swap-oob="true"{% endif %}>
   {% if _offset < _total %}
+  {% set _sq = search_q | default('', true) %}
+  {% set _sqs = ("&q=" ~ (_sq | urlencode) ~ "&remoteDir=" ~ ((search_remote_dir | default('', true)) | urlencode) ~ "&status=" ~ ((search_status | default('', true)) | urlencode) ~ "&fmt=" ~ ((search_fmt | default('all', true)) | urlencode)) if (_sq or (search_remote_dir|default('', true)) or (search_status|default('', true)) or ((search_fmt|default('all', true)) != 'all')) else "" %}
   <button type="button" class="btn sm ghost"
-          hx-get="/partials/cloud-cards?drive={{ drive | urlencode }}&offset={{ _offset }}&limit=60"
+          hx-get="/partials/cloud-cards?drive={{ drive | urlencode }}&offset={{ _offset }}&limit=60{{ _sqs }}"
           hx-target="#cloudGrid-{{ key }}" hx-swap="beforeend"
           hx-indicator="#cloudMoreSpin-{{ key }}">
     加载更多（还有 {{ _total - _offset }} 个）
