@@ -84,30 +84,43 @@ class BtUploadLimitTest(unittest.TestCase):
         bs = self.bs
         from core import paths
         env_path = paths.secrets("rqbit.env")
-        existed = os.path.exists(env_path)
-        old = ""
-        if existed:
-            old = open(env_path, encoding="utf-8").read()
+        dotenv_path = os.path.join(paths.root(), ".env")
+        def _snap(p):
+            return open(p, encoding="utf-8").read() if os.path.exists(p) else None
+        old_env, old_dotenv = _snap(env_path), _snap(dotenv_path)
         os.makedirs(os.path.dirname(env_path), exist_ok=True)
         with open(env_path, "w", encoding="utf-8") as f:
             f.write("RQBIT_SOCKS_PROXY_URL=socks5://127.0.0.1:1080\n")
+        with open(dotenv_path, "w", encoding="utf-8") as f:
+            f.write("TGB_PORT=8000\n# 注释保持原样\nOTHER=1\n")
         try:
             bs.bt_config_save({"btUploadLimitMBps": 5})
+            bps = str(5 * 1024 * 1024)
             lines = open(env_path, encoding="utf-8").read().splitlines()
-            self.assertIn("RQBIT_RATELIMIT_UPLOAD=" + str(5 * 1024 * 1024), lines)
+            self.assertIn("RQBIT_RATELIMIT_UPLOAD=" + bps, lines)
             self.assertIn("RQBIT_SOCKS_PROXY_URL=socks5://127.0.0.1:1080", lines)
+            dot = open(dotenv_path, encoding="utf-8").read().splitlines()
+            self.assertIn("RQBIT_RATELIMIT_UPLOAD=" + bps, dot)
+            self.assertIn("TGB_PORT=8000", dot)
+            self.assertIn("# 注释保持原样", dot)
+            self.assertIn("OTHER=1", dot)
             bs.bt_config_save({"btUploadLimitMBps": 0})
+            dot = open(dotenv_path, encoding="utf-8").read().splitlines()
+            self.assertEqual(sum(1 for x in dot if x.startswith("RQBIT_RATELIMIT_UPLOAD=")), 1)
+            self.assertIn("RQBIT_RATELIMIT_UPLOAD=0", dot)
             lines = open(env_path, encoding="utf-8").read().splitlines()
             self.assertIn("RQBIT_RATELIMIT_UPLOAD=0", lines)
         finally:
-            if existed:
-                with open(env_path, "w", encoding="utf-8") as f:
-                    f.write(old)
-            else:
-                try:
-                    os.remove(env_path)
-                except OSError:
-                    pass
+            for pth, old in ((env_path, old_env), (dotenv_path, old_dotenv)):
+                if old is None:
+                    try:
+                        os.remove(pth)
+                    except OSError:
+                        pass
+                else:
+                    with open(pth, "w", encoding="utf-8") as f:
+                        f.write(old)
+
 
 
 class ArchiveBackfillTest(unittest.TestCase):

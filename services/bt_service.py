@@ -201,12 +201,51 @@ def bt_upload_limit_mbps() -> float:
     return _bt_limit_norm(v)
 
 
-def _sync_rqbit_ratelimit_env() -> None:
-    """把做种上传限速写进 rqbit.env（RQBIT_RATELIMIT_UPLOAD，字节/秒）。
+def _set_dotenv_line(path: str, key: str, value: str) -> bool:
+    """只改/追加一行 KEY=VALUE，其余行原样保留；没有该键就追加、文件不存在就新建。"""
+    lines: List[str] = []
+    try:
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+    except OSError as e:
+        log.warning("读 %s 失败: %s", path, e)
+        return False
+    pref = key + "="
+    out: List[str] = []
+    hit = False
+    for ln in lines:
+        st = ln.strip()
+        if st.startswith(pref) or st.startswith("export " + pref):
+            if not hit:
+                out.append(pref + value)
+                hit = True
+            continue
+        out.append(ln)
+    if not hit:
+        out.append(pref + value)
+    try:
+        NL = chr(10)
+        with open(path, "w", encoding="utf-8", newline=NL) as f:
+            f.write(NL.join(out) + NL)
+        return True
+    except OSError as e:
+        log.warning("写 %s 失败: %s", path, e)
+        return False
 
-    rqbit 9.1.0 只有启动参数/环境变量，没有运行期接口 → 写了文件也要重启 rqbit 才生效；
-    写不进去只记日志，不影响配置保存。
+
+def _sync_rqbit_ratelimit_env() -> None:
+    """把做种上传限速（RQBIT_RATELIMIT_UPLOAD，字节/秒）写进 compose 同目录 .env 和 secrets/rqbit.env。
+
+    rqbit 9.1.0 只有启动参数/环境变量，没有运行期接口 → 写了文件也要重建 rqbit 才生效；
+    写不进去只记日志，不影响配置保存。容器里数据目录就是宿主 compose 目录（/data ↔ /vol1/docker/tgb），
+    所以 .env 写在这里 docker compose 能读到（compose 那行 ${RQBIT_RATELIMIT_UPLOAD:-0}）。
     """
+    try:
+        bps_now = int(round(bt_upload_limit_mbps() * 1024 * 1024))
+        _set_dotenv_line(os.path.join(paths.root(), ".env"), "RQBIT_RATELIMIT_UPLOAD", str(bps_now))
+    except Exception as e:  # noqa: BLE001
+        log.warning("写 compose .env（上传限速）失败: %s", e)
     try:
         path = paths.secrets("rqbit.env")
         if not os.path.exists(path):

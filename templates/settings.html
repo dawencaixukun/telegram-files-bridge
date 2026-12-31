@@ -938,7 +938,7 @@
                 <div class="sr-desc">BT 做种的上传速度上限（只限上传，不限下载）。NAS 家用宽带上行常见 30–50 Mbps，建议设为上行的一半左右。</div>
                 <div class="hint" style="margin-top:4px;" x-text="btLimitHint()"></div>
                 <div class="hint" style="margin-top:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <span>已保存。Docker 部署需在宿主机执行 <code>docker compose up -d rqbit</code> 后生效（docker restart 不会读新值）</span>
+                  <span>已保存。Docker 部署需在宿主机执行 <code>docker compose up -d rqbit</code> 后生效（新值已写进数据目录的 .env，仅当 compose 项目目录就是数据目录时才会被读到）；docker restart 不会读新值；Windows 便携包重启 tgb 后生效；VPS 的 systemd 部署请把同值写进 rqbit.service 的 Environment=</span>
                   <button type="button" class="btn sm ghost" @click="copyRqbitCmd()">复制命令</button>
                 </div>
               </div>
