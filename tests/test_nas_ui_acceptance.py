@@ -108,12 +108,14 @@ class RenameCustomSpecAndNasHideCloudTest(_ModeCase):
             self.assertIn('id="rn-spec-pill"', h, m)
             self.assertIn("保存命名规则", h, m)
             self.assertIn("还原内置规则", h, m)
-            self.assertIn("一行一个模板，可写多个，符合任意一个就跳过", h, m)
+            self.assertIn("一行一个模板，可写多个；符合任意一个就跳过（不再判为乱码）。", h, m)
 
     def test_nas_hides_all_cloud_source_entries(self):
         nas = self._render("rename.html", "nas")
         self.assertIn("var RN_FORCE_LOCAL = true", nas)
-        self.assertIn("扫描来源：本地下载目录", nas)
+        # ③ 后 NAS 连那行静态「扫描来源」也不再渲染（和目录 hint 重复）；vps 的 radio 来源行仍在
+        self.assertNotIn("扫描来源：本地下载目录", nas)
+        self.assertNotIn('class="rn-source-row"', nas)
         self.assertNotIn('value="cloud"', nas)
         self.assertNotIn('id="rn-root"', nas)
         self.assertNotIn("云端扫描目录", nas)

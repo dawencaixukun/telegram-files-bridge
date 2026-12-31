@@ -484,6 +484,9 @@ async def archive_config_post(request: Request):
     # 「上传到网盘」总开关（spec-nas-local-first §3.4）：未带该键时保持原值不动
     if "uploadToCloud" in body:
         _ARCHIVE_CONFIG["uploadToCloud"] = bool(body.get("uploadToCloud"))
+    # 上传限速 MB/s（0=不限）：负数/非数字按 0
+    if "uploadLimitMBps" in body:
+        _ARCHIVE_CONFIG["uploadLimitMBps"] = _upload_limit_norm(body.get("uploadLimitMBps"))
     if "cleanFilename" in body:
         _ARCHIVE_CONFIG["cleanFilename"] = bool(body.get("cleanFilename"))
     if "keywordDirs" in body:

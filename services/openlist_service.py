@@ -878,6 +878,41 @@ class _OpenListAuthErr(Exception):
     """鉴权失效信号：worker/目录接口捕获后重登重试一次。"""
 
 
+# 归档上传限速：模块级共享令牌桶（2 路并发也共用同一个上限，不是每路一份）
+_UPLOAD_THROTTLE_LOCK = asyncio.Lock()
+_UPLOAD_THROTTLE_STATE: Dict[str, float] = {"tokens": 0.0, "last": 0.0}
+
+
+async def _upload_throttle(n_bytes: int) -> None:
+    """上传分块前向共享令牌桶取额度，不够就 sleep（spec-rename-ux-and-upload-limit ④）。
+
+    限速读 core.state.upload_limit_mbps()（MB/s，0=不限，每次现读 → 设置页改完立刻生效，
+    不用重启）；不限时直接返回，零开销。
+    """
+    from core.state import upload_limit_mbps
+    rate_mbps = upload_limit_mbps()
+    st = _UPLOAD_THROTTLE_STATE
+    if rate_mbps <= 0:
+        st["last"] = 0.0  # 回到不限：重置桶，立刻满速
+        return
+    rate = rate_mbps * 1024 * 1024  # bytes/s
+    burst = max(rate * 0.5, float(_UPLOAD_CHUNK))  # 允许半秒突发；至少放一个分块
+    async with _UPLOAD_THROTTLE_LOCK:
+        now = time.monotonic()
+        if st["last"] <= 0.0:
+            st["tokens"] = burst
+            st["last"] = now
+        else:
+            st["tokens"] = min(burst, st["tokens"] + (now - st["last"]) * rate)
+            st["last"] = now
+        st["tokens"] -= n_bytes
+        if st["tokens"] < 0:
+            wait = -st["tokens"] / rate
+            st["tokens"] = 0.0
+            await asyncio.sleep(wait)
+            st["last"] = time.monotonic()
+
+
 async def _openlist_put_once(token: str, job: Dict[str, Any]) -> None:
     """单次流式 PUT。成功返回；业务失败抛 RuntimeError；鉴权失败抛 _OpenListAuthErr。"""
     remote_path = str(job["remote_path"])
@@ -900,6 +935,7 @@ async def _openlist_put_once(token: str, job: Dict[str, Any]) -> None:
                 chunk = await asyncio.to_thread(fh.read, _UPLOAD_CHUNK)
                 if not chunk:
                     break
+                await _upload_throttle(len(chunk))
                 sent += len(chunk)
                 job["progress"] = min(99, int(sent * 100 / max(size, 1)))
                 now = time.monotonic()

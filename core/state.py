@@ -92,6 +92,8 @@ _ARCHIVE_CONFIG: Dict[str, Any] = {
     # nasLocalFirstV1=已跑过一次（之后不再覆盖用户手动值）；nasLocalFirstPrompt=设置页提示条待展示
     "nasLocalFirstV1": False,
     "nasLocalFirstPrompt": False,
+    # 归档上传限速（spec-rename-ux-and-upload-limit ④）：MB/s，0=不限；None=未显式设过 → 按模式取默认
+    "uploadLimitMBps": None,
     "cleanFilename": True,
     # 按文件名关键词分流归档目录：[{id, keyword, dir, enabled}]。
     # 未显式指定目录时生效（插件推送成品、自动归档默认分支）。
@@ -787,6 +789,8 @@ def _archive_config_load() -> None:
                 _ARCHIVE_CONFIG["nasLocalFirstV1"] = bool(d["nasLocalFirstV1"])
             if "nasLocalFirstPrompt" in d:
                 _ARCHIVE_CONFIG["nasLocalFirstPrompt"] = bool(d["nasLocalFirstPrompt"])
+            if "uploadLimitMBps" in d:
+                _ARCHIVE_CONFIG["uploadLimitMBps"] = _upload_limit_norm(d["uploadLimitMBps"])
             if "cleanFilename" in d:
                 _ARCHIVE_CONFIG["cleanFilename"] = bool(d["cleanFilename"])
             if "keywordDirs" in d:
@@ -828,6 +832,7 @@ def _archive_config_public() -> Dict[str, Any]:
         "deleteLocal": bool(_ARCHIVE_CONFIG.get("deleteLocal")),
         # 网盘上传总开关（NAS 本地优先）：按部署形态给默认值，见 upload_to_cloud_enabled()
         "uploadToCloud": upload_to_cloud_enabled(),
+        "uploadLimitMBps": upload_limit_mbps(),
         "deploymentMode": deployment_mode(),
         "nasLocalFirstPrompt": bool(_ARCHIVE_CONFIG.get("nasLocalFirstPrompt")),
         "cleanFilename": bool(_ARCHIVE_CONFIG.get("cleanFilename", True)),
@@ -848,6 +853,31 @@ def _archive_config_public() -> Dict[str, Any]:
             "lastHitAt": float(stats.get("lastHitAt") or 0.0),
         }
     }
+
+
+def _upload_limit_norm(v: Any) -> float:
+    """上传限速归一：非法/负数一律按 0（不限），最多 1000 MB/s（防手滑填出天文数字）。"""
+    if v is None or v == "":
+        return 0.0
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if f != f or f <= 0:  # NaN / <=0 → 不限
+        return 0.0
+    return min(f, 1000.0)
+
+
+def upload_limit_mbps() -> float:
+    """归档上传（本地→OpenList）的总限速 MB/s，0=不限。
+
+    NAS 缺省 2 MB/s（≈16 Mbps，家用上行的半个带宽左右，防顶满被运营商封）；
+    VPS 缺省 0（不限，与旧行为一致）。用户显式设过的值优先，不会被改回。
+    """
+    v = _ARCHIVE_CONFIG.get("uploadLimitMBps")
+    if v is None:
+        return 2.0 if deployment_mode() == "nas" else 0.0
+    return _upload_limit_norm(v)
 
 
 def upload_to_cloud_enabled() -> bool:

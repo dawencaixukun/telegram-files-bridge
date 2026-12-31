@@ -330,7 +330,7 @@ class InlineScriptSyntaxTest(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not available")
-        for rel in ("templates/settings.html", "templates/submit.html"):
+        for rel in ("templates/settings.html", "templates/submit.html", "templates/rename.html"):
             html = open(os.path.join(self._ROOT, rel), encoding="utf-8").read()
             for i, sc in enumerate(re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)):
                 if not sc.strip():

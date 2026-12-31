@@ -2945,6 +2945,7 @@ window.openlistCard = function openlistCard() {
         policy: 'overwrite',
         deleteLocal: false,
         uploadToCloud: true,
+        uploadLimitMBps: 0,
         deploymentMode: 'vps',
         nasLocalFirstPrompt: false,
         cleanFilename: true,
@@ -2960,6 +2961,7 @@ window.openlistCard = function openlistCard() {
       busy: false,
       sweeping: false,
       confirmDeleteLocal: false,
+      uploadLimitCustom: false,
       dirOpen: false,
       browsePath: '/',
       dirs: [],
@@ -3005,6 +3007,7 @@ window.openlistCard = function openlistCard() {
           .then(function (d) {
             if (d && d.ok && d.config) {
               self.cfg = d.config;
+              self.normalizeUploadLimit();
               if (disk) {
                 self.cfg.diskUsagePercent = disk.usage;
                 self.cfg.diskFreeGB = disk.free;
@@ -3058,6 +3061,7 @@ window.openlistCard = function openlistCard() {
           if (d && d.ok) {
             self.cfg = d.config || self.cfg;
             self.normalizeKeywordDirs();
+            self.normalizeUploadLimit();
             if (self.cfg.defaultDir) {
               window.__DEFAULT_ARCH_DIR = self.cfg.defaultDir;
               try { localStorage.setItem('tg-archive-last-dir', self.cfg.defaultDir); } catch (e) {}
@@ -3101,6 +3105,28 @@ window.openlistCard = function openlistCard() {
           self.sweeping = false;
           window.__toast('扫描失败', 'error', '网络错误');
         });
+      },
+      /* 上传限速（④）：预设 不限/1/2/5/10 + 自定义；0 = 不限，值存 _ARCHIVE_CONFIG.uploadLimitMBps */
+      normalizeUploadLimit: function () {
+        var v = Number(this.cfg.uploadLimitMBps);
+        if (!isFinite(v) || v < 0) v = 0;
+        this.cfg.uploadLimitMBps = v;
+        var presets = [0, 1, 2, 5, 10];
+        this.uploadLimitCustom = !presets.some(function (x) { return Math.abs(x - v) < 1e-9; });
+      },
+      setUploadLimit: function (n) {
+        this.uploadLimitCustom = false;
+        this.cfg.uploadLimitMBps = Number(n) || 0;
+      },
+      setUploadLimitCustom: function () {
+        this.uploadLimitCustom = true;
+        var v = Number(this.cfg.uploadLimitMBps) || 0;
+        if (v <= 0) this.cfg.uploadLimitMBps = 2;
+      },
+      uploadLimitHint: function () {
+        var v = Number(this.cfg.uploadLimitMBps) || 0;
+        if (!(v > 0)) return '不限速';
+        return '约 ' + Math.round(v * 8) + ' Mbps';
       },
       /* 归档后删本地：NAS 下打开前先展开行内确认（不弹窗）；VPS 维持一键切换 */
       onDeleteLocalChange: function (e) {

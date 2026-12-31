@@ -1110,6 +1110,28 @@
               </div>
             </div>
 
+            {# 上传限速（spec-rename-ux-and-upload-limit ④）：归档上传总上限，多路并发共用 #}
+            <div class="set-row">
+              <div class="sr-info">
+                <div class="sr-label">上传限速</div>
+                <div class="sr-desc">上传到网盘的总速度上限（多路并发共用这一个上限，不是每路）。NAS 家用宽带上行常见 30–50 Mbps，建议设为上行的一半左右。</div>
+                <div class="hint" style="margin-top:4px;" x-text="uploadLimitHint()"></div>
+              </div>
+              <div class="sr-control upload-limit-ctl">
+                <div class="seg upload-limit-seg" role="group" aria-label="上传限速">
+                  <button type="button" :class="!uploadLimitCustom && !(Number(cfg.uploadLimitMBps) > 0) ? 'active' : ''" @click="setUploadLimit(0)">不限</button>
+                  <button type="button" :class="!uploadLimitCustom && Number(cfg.uploadLimitMBps) === 1 ? 'active' : ''" @click="setUploadLimit(1)">1</button>
+                  <button type="button" :class="!uploadLimitCustom && Number(cfg.uploadLimitMBps) === 2 ? 'active' : ''" @click="setUploadLimit(2)">2</button>
+                  <button type="button" :class="!uploadLimitCustom && Number(cfg.uploadLimitMBps) === 5 ? 'active' : ''" @click="setUploadLimit(5)">5</button>
+                  <button type="button" :class="!uploadLimitCustom && Number(cfg.uploadLimitMBps) === 10 ? 'active' : ''" @click="setUploadLimit(10)">10</button>
+                  <button type="button" :class="uploadLimitCustom ? 'active' : ''" @click="setUploadLimitCustom()">自定义</button>
+                </div>
+                <input class="input num arch-num" type="number" min="0.1" max="100" step="0.5"
+                       x-show="uploadLimitCustom" x-model.number="cfg.uploadLimitMBps" aria-label="自定义上传限速（MB/s）">
+                <span class="arch-mini">MB/s</span>
+              </div>
+            </div>
+
             <div class="set-row">
               <div class="sr-info">
                 <div class="sr-label">同名冲突</div>
