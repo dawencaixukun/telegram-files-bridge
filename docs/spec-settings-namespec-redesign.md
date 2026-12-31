@@ -1,5 +1,15 @@
 # 设置页「命名规格」卡图二重做规格（2026-12-31，templates/settings.html）
 
+> **⚠ 2026-12-31 20:01 owner 合并裁决（覆盖本文件任何旧口径）**
+>
+> 「两边内容重复，把图一功能全部放到设置里，把设置里原有的都换成图 1 功能」→ **命名规则配置只留设置页这一份**：
+> 1. 设置页本卡 = 图一同款「规则配置」卡：**处理流程静态行**（乱码编码修复 → 抽 4 帧拼图拟名 → 逐个确认（不删文件））+ 本文件 §2~§5 的命名规格编辑器整块（逐行模板 / 插入占位符 / 内置开关 / 模板匹配规则与示例 / 规则测试 / 取消·保存配置）。
+> 2. 设置页原有的**样例区删除**（`.ns-samples` / `.ns-empty` 及 §6.2 的「样例区保留」裁决一并作废）——图一里没有它，试跑交给规则测试框；`samples` 字段后端照回、前端不再渲染。
+> 3. **重命名页的 `#rnSpecBlock`（命名规格整块）与处理流程行删除**，改成一行只读摘要 + 去设置页链接，见 `docs/spec-rename-template-redesign.md` §14。
+> 4. 新增深链 `#name-spec`：设置页 `applyDeepLink()` 加分支——`activate('naming', false)` + 滚到本卡（卡加 `id="name-spec-config"`，`scroll-margin-top:92px`），重命名页摘要里的「去设置修改 →」指它。
+> 5. 其余（Alpine 状态模型、DOM id 前缀 `ns-`、preview 一次请求三用、保存只发 `{name_spec}`、判定只认后端 `errorRow`、VPS>NAS>Windows 顺序）全部照旧。
+
+
 **补做背景**：owner 2026-12-31 19:58 指出图二未落地——图二就是设置页命名规格卡，之前
 `e3abfdd`/`16777f5` 只把同款设计做到了 `templates/rename.html`。本规格把
 `docs/spec-rename-template-redesign.md`（下称「rename 规格」）的全部口径移植到设置页卡；
