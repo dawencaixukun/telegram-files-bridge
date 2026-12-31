@@ -6,6 +6,7 @@ core/config.py — 系统全局配置常量、环境变量与基础工具函数
 """
 import os
 import re
+import sys
 import time
 import logging
 import posixpath
@@ -77,8 +78,7 @@ def _check_data_dir(base: str) -> None:
     """
     # 测试进程不拦：conftest/护栏会把 APP_ROOT_DIR 换成临时目录，且本函数跑在
     # 导入期，PYTEST_CURRENT_TEST 那时还没设上 —— 用「是否 pytest 在跑」判定。
-    import sys as _sys
-    if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in _sys.modules:
+    if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
         return
     problems = []
     if not os.path.isdir(base):
@@ -122,10 +122,8 @@ _check_data_dir(APP_ROOT_DIR)
 # 策略（安全优先且不破坏测试）：
 #   * 测试进程中若 TG_DATA_DIR 未指定 → 自动改用独立临时目录（进程退出清理）。
 #   * 测试进程中若 TG_DATA_DIR 明确指向生产目录 → 直接报错中止。
-import sys as _sys
-
 _PROD_DATA_DIR = "/root/tg-files/app-data"
-if "unittest" in _sys.modules:
+if "unittest" in sys.modules:
     if os.path.abspath(APP_ROOT_DIR) == os.path.abspath(_PROD_DATA_DIR):
         if os.environ.get("TG_DATA_DIR"):
             # 显式指定成了生产目录 —— 宁可失败也不许写真实数据

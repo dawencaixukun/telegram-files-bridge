@@ -13,9 +13,15 @@ class ActiveDownloadsDirTest(unittest.TestCase):
         from core import state
         self.state = state
         self.orig_cfg = dict(state._UI_CONFIG)
-        self.orig_env = {k: os.environ.get(k) for k in ("TG_DATA_DIRS", "TG_DOWNLOAD_DIR")}
+        self.orig_env = {k: os.environ.get(k)
+                         for k in ("TG_DATA_DIR", "TG_DATA_DIRS", "TG_DOWNLOAD_DIR")}
         self.root = tempfile.mkdtemp(prefix="tgb-dlroot-")
+        # P0 测试隔离（§3.1）：快照后清空界面选盘与数据目录 env——本类用例都
+        # 自己显式写 data_dirs/TG_DOWNLOAD_DIR，残留的宿主配置只能造成飘测。
+        state._UI_CONFIG["data_dirs"] = []
+        os.environ.pop("TG_DATA_DIR", None)
         os.environ.pop("TG_DATA_DIRS", None)
+        os.environ.pop("TG_DOWNLOAD_DIR", None)
 
     def tearDown(self):
         self.state._UI_CONFIG.clear()

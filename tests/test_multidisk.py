@@ -4,19 +4,53 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from services import multidisk
 
+# --- P0 测试隔离（阶段B-1）：VPS 进程 _UI_CONFIG 在 import 期装载该机真实选盘，
+# local_data_roots() 又以 data_dirs 为最高优先级、TG_DATA_DIR 次之 —— 任一污染
+# 都会让 setUp 设的假盘失效（§3.1）。每个 TestCase 的 setUp 统一快照并清空
+# _UI_CONFIG["data_dirs"] 与 TG_DATA_DIR/TG_DATA_DIRS/TG_DOWNLOAD_DIR，tearDown 还原。
+import copy as _copy
+_ISO_ENV_KEYS = ("TG_DATA_DIR", "TG_DATA_DIRS", "TG_DOWNLOAD_DIR")
+_MISSING = object()
+
+
+def _snapshot_data_env():
+    from core.state import _UI_CONFIG
+    return (_copy.deepcopy(_UI_CONFIG.get("data_dirs", _MISSING)),
+            {k: os.environ.get(k, _MISSING) for k in _ISO_ENV_KEYS})
+
+
+def _clear_data_env():
+    from core.state import _UI_CONFIG
+    _UI_CONFIG["data_dirs"] = []
+    for _k in _ISO_ENV_KEYS:
+        os.environ.pop(_k, None)
+
+
+def _restore_data_env(snap):
+    from core.state import _UI_CONFIG
+    _val, _env = snap
+    if _val is _MISSING:
+        _UI_CONFIG.pop("data_dirs", None)
+    else:
+        _UI_CONFIG["data_dirs"] = _copy.deepcopy(_val)
+    for _k, _v in _env.items():
+        if _v is _MISSING:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+
+
 
 class MultiDiskTest(unittest.TestCase):
     def setUp(self):
+        self._iso_snap = _snapshot_data_env()
+        _clear_data_env()
         self.a = tempfile.mkdtemp(prefix="tgb-disk-a-")
         self.b = tempfile.mkdtemp(prefix="tgb-disk-b-")
-        self._orig = os.environ.get("TG_DATA_DIRS")
         os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
 
     def tearDown(self):
-        if self._orig is None:
-            os.environ.pop("TG_DATA_DIRS", None)
-        else:
-            os.environ["TG_DATA_DIRS"] = self._orig
+        _restore_data_env(self._iso_snap)
         if hasattr(self, "_orig_water"):
             from core.state import _ARCHIVE_CONFIG
             _ARCHIVE_CONFIG.update(self._orig_water)
@@ -123,6 +157,28 @@ class MultiDiskTest(unittest.TestCase):
             got = multidisk.download_base_for(root)
         self.assertEqual(os.path.normpath(got), os.path.normpath(os.path.join(self.b, "downloads", "tg")))
 
+    def test_pollution_probe_is_isolated(self):
+        # 污染探针（§3.1）：先把全局塞成 VPS 形态（假 data_dirs + 三个 env），
+        # 再对一个新实例跑 setUp，断言隔离生效（假根不盖过 setUp 的假盘），
+        # 最后把真实快照还原（新实例 tearDown 会还原成「污染态」，须再覆盖回去）。
+        from core.state import _UI_CONFIG
+        _UI_CONFIG["data_dirs"] = [{"volume": "", "path": "/data"}]
+        os.environ["TG_DATA_DIR"] = "/data"
+        os.environ["TG_DATA_DIRS"] = "/data"
+        os.environ["TG_DOWNLOAD_DIR"] = "/data/downloads/tg"
+        fresh = type(self)(self._testMethodName)
+        fresh.setUp()
+        try:
+            self.assertEqual(_UI_CONFIG.get("data_dirs"), [])
+            self.assertNotIn("TG_DATA_DIR", os.environ)
+            self.assertNotIn("TG_DOWNLOAD_DIR", os.environ)
+            roots = [os.path.normpath(r) for r in multidisk.local_data_roots()]
+            self.assertEqual(roots, [os.path.normpath(fresh.a), os.path.normpath(fresh.b)])
+        finally:
+            fresh.tearDown()
+            _restore_data_env(self._iso_snap)
+            os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
+
     def test_summary_shape(self):
         s = multidisk.disk_summary()
         for k in ("configured", "disks", "total", "used", "free", "usedPct", "anyFull", "anyWarn"):
@@ -137,7 +193,8 @@ class MultiDiskLogicTest(unittest.TestCase):
         self.b = os.path.normpath(tempfile.mkdtemp(prefix="tgb-md-b-"))
         os.makedirs(os.path.join(self.a, "downloads", "tg"), exist_ok=True)
         os.makedirs(os.path.join(self.b, "downloads", "tg"), exist_ok=True)
-        self._orig_dirs = os.environ.get("TG_DATA_DIRS")
+        self._iso_snap = _snapshot_data_env()
+        _clear_data_env()
         os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
         self.GB = 1024 ** 3
         self.dev_patch = mock.patch.object(
@@ -152,10 +209,7 @@ class MultiDiskLogicTest(unittest.TestCase):
         multidisk._wait_migration_for_tests(5.0)
         multidisk._reset_overrides_cache_for_tests()
         self.dev_patch.stop()
-        if self._orig_dirs is None:
-            os.environ.pop("TG_DATA_DIRS", None)
-        else:
-            os.environ["TG_DATA_DIRS"] = self._orig_dirs
+        _restore_data_env(self._iso_snap)
 
     def _stat_map(self, free_a, free_b, total=100 * 1024 ** 3, used=None):
         def fake_stat(root):

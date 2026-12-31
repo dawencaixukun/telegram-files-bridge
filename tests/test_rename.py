@@ -1244,6 +1244,33 @@ class NameSpecApiTest(unittest.TestCase):
         self.assertIn("不认识的占位符", out["error"])
         self.assertEqual(out["samples"], [])
 
+    def test_preview_all_same_class_samples(self):
+        # P0 提前终止后语义不变：600 条全同类样本仍正确取首 3 条（无异类可替换）
+        samples = [f"优优-第{i}期夏日甜点.mp4" for i in range(600)]
+        out = rs.spec_preview("{作者}-{描述}", samples=samples)
+        self.assertTrue(out["ok"])
+        self.assertEqual([s["name"] for s in out["samples"]], samples[:3])
+        self.assertTrue(all(s["match"] for s in out["samples"]))
+        miss = [f"乱码文件第{i}期.mp4" for i in range(50)]
+        out = rs.spec_preview("{作者}-{描述}", samples=miss)
+        self.assertEqual([s["name"] for s in out["samples"]], miss[:3])
+        self.assertTrue(all(not s["match"] for s in out["samples"]))
+
+    def test_preview_early_stop_semantics(self):
+        # 首 3 条已混合 → 立即停（classify 只跑 3 次），结果与全量扫描一致
+        samples = ["优优-夏日.mp4", "无分隔乱码.mp4", "作者君-海滩.mp4"] +                   [f"优优-第{i}期.mp4" for i in range(600)]
+        with mock.patch.object(rs, "classify_name", wraps=rs.classify_name) as spy:
+            out = rs.spec_preview("{作者}-{描述}", samples=samples)
+        self.assertEqual([s["name"] for s in out["samples"]], samples[:3])
+        self.assertEqual(spy.call_count, 3)
+        # 首 3 条全同类、异类在末尾 → 找到第一个异类即停，并替换第 3 条（_pick_samples 语义）
+        samples = [f"优优-第{i}期.mp4" for i in range(599)] + ["无分隔乱码.mp4"]
+        out = rs.spec_preview("{作者}-{描述}", samples=samples)
+        self.assertEqual(out["samples"][0]["name"], samples[0])
+        self.assertEqual(out["samples"][1]["name"], samples[1])
+        self.assertEqual(out["samples"][2]["name"], "无分隔乱码.mp4")
+        self.assertFalse(out["samples"][2]["match"])
+
     def test_preview_name_test_cases(self):
         # spec §5.2 六例：判定必须走 classify_name（内置优先），不许只看模板匹配
         # 先放一条扫描样本污染全局：samples 非空时 test 仍须用传入的 name（防循环变量遮蔽回归）

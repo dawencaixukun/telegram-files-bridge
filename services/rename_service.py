@@ -193,7 +193,7 @@ _SPEC_SEP_CHUNK_RE = re.compile(r"\s*[-—–]\s*")
 
 
 def _spec_literal_pat(chunk: str) -> str:
-    """模板字面段 → 正则：分隔符 -/—/– 两侧的空格放宽为 \s*（「七崽 - Cos」也算符合），
+    r"""模板字面段 → 正则：分隔符 -/—/– 两侧的空格放宽为 \s*（「七崽 - Cos」也算符合），
     其余字符原样字面匹配。"""
     out = []
     for part in _SPEC_SEP_CHUNK_RE.split(chunk):
@@ -234,7 +234,7 @@ def spec_error(spec: Any) -> str:
 
 
 def spec_matches(name: str, spec: str) -> bool:
-    """文件名是否符合任一命名规格模板（多模板一行一个，符合任意一个即算合规）：
+    r"""文件名是否符合任一命名规格模板（多模板一行一个，符合任意一个即算合规）：
     去扩展名 + strip 后整串锚定匹配。字面量 re.escape（分隔符 -/—/– 两侧空格放宽
     为 \s*），{作者} 可含空格但不含 -/—/– 且至少一个非空白字符，{描述} .+，
     大小写敏感。成对的 {作者}/{描述} 才是占位符，不成对的 { / } 当字面量。
@@ -1479,12 +1479,24 @@ def spec_preview(template: str, samples: Optional[List[str]] = None,
         samples = recent_scan_names()
     rows: List[Dict[str, Any]] = []
     seen = set()
+    _n_match = _n_miss = 0
     for _sname in samples:  # 不能用 name：会覆盖下面规则测试入参 name（DirPicker 污染样本即触发）
         nm = str(_sname or "").strip()
         if not nm or nm in seen:
             continue
         seen.add(nm)
-        rows.append({"name": nm, "match": classify_name(nm, tpl) is None})
+        _m = classify_name(nm, tpl) is None
+        rows.append({"name": nm, "match": _m})
+        if _m:
+            _n_match += 1
+        else:
+            _n_miss += 1
+        # 提前终止（P0 性能）：_pick_samples 只需要首 3 条、以及「首 3 条全同类时
+        # 第一个异类」——两者凑齐即停，不必再对剩余样本全量 classify_name。
+        # 语义与全量扫描完全一致：首 3 条已混合时它原样返回首 3 条；全同类时
+        # 找第一个异类替换第 3 条；一直没有异类则扫到尾（全同类情形不可避免）。
+        if len(rows) >= 3 and _n_match and _n_miss:
+            break
     test_obj = None
     if name is not None and str(name).strip():
         nm = str(name).strip()
