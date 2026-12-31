@@ -11,7 +11,7 @@ import hashlib
 import hmac as _hmac
 import secrets
 import ipaddress
-from typing import Dict, List
+from typing import Dict, List, Optional
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from core.config import (
@@ -63,6 +63,29 @@ def _portal_secret() -> bytes:
 
 
 _PORTAL_SECRET = _portal_secret()
+
+
+def rotate_portal_secret() -> Optional[bytes]:
+    """改密后轮换会话密钥：生成新 32 字节密钥、落盘，并切换**本模块**的验签密钥。
+
+    这里是 portal token 验签的唯一真源（`_sign` 读本模块 `_PORTAL_SECRET`）；
+    `core.signed_url` 每次签名/验签都取当前值，所以轮换后立即生效：
+      · 已签发的 portal cookie / CSRF token 立刻失效（不必等进程重启）；
+      · 已签发的 /m/ 媒体签名链接立刻失效。
+    落盘失败（磁盘不可写）时保持旧密钥不动，返回 None，由调用方记日志。
+    """
+    global _PORTAL_SECRET
+    try:
+        data = secrets.token_bytes(32)
+        os.makedirs(os.path.dirname(_SECRET_FILE), exist_ok=True)
+        fd = os.open(_SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    except Exception as e:  # noqa: BLE001
+        log.error("轮换 portal 密钥失败: %s", e)
+        return None
+    _PORTAL_SECRET = data
+    return data
 
 
 def _sign(value: str) -> str:

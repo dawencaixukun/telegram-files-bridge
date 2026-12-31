@@ -53,8 +53,24 @@ def canonical(kind: str, key: str, expires: int) -> str:
     return "%s:%s:%d" % (kind, key, int(expires))
 
 
+def _active_secret() -> bytes:
+    """当前会话密钥（每次都取实时值，不用导入期快照）。
+
+    改密后 core.auth.rotate_portal_secret() 会换掉那把密钥；这里若继续用
+    `_SECRET` 快照，已签发的 /m/ 链接在进程重启前仍然有效（与「改密即吊销」矛盾）。
+    """
+    try:
+        from core import auth as _auth
+        cur = getattr(_auth, "_PORTAL_SECRET", None)
+        if cur:
+            return cur
+    except Exception:  # noqa: BLE001 - 初始化早期/循环导入
+        pass
+    return _SECRET
+
+
 def _digest(msg: str) -> str:
-    raw = hmac.new(_SECRET, msg.encode("utf-8"), hashlib.sha256).digest()
+    raw = hmac.new(_active_secret(), msg.encode("utf-8"), hashlib.sha256).digest()
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 

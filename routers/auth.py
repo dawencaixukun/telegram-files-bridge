@@ -331,17 +331,10 @@ async def auth_password(request: Request):
         except Exception:  # noqa: BLE001
             pass
         relog = await BACKEND.relogin()
-        # 轮换门禁密钥：所有已签发的 portal token / CSRF token 立即失效
-        try:
-            global _PORTAL_SECRET
-            data = secrets.token_bytes(32)
-            os.makedirs(os.path.dirname(_SECRET_FILE), exist_ok=True)
-            fd = os.open(_SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-            _PORTAL_SECRET = data
-        except Exception as e:  # noqa: BLE001
-            log.error("轮换 portal 密钥失败: %s", e)
+        # 轮换门禁密钥：所有已签发的 portal token / CSRF token / /m/ 签名链接立即失效
+        # 必须走 core.auth 的唯一真源（过去只改本模块副本，验签仍用旧密钥 = 不生效）
+        if rotate_portal_secret() is None:
+            log.error("轮换 portal 密钥失败，旧会话密钥仍生效（改密后的旧 cookie 未吊销）")
         return {"ok": True, "relogin": relog}
     except Exception as e:  # noqa: BLE001
         log.error("修改密码失败: %s", e)

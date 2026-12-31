@@ -422,6 +422,36 @@ def _build_upstream_headers(headers: Optional[Dict[str, Any]] = None) -> Dict[st
     return out
 
 
+_M3U8_MAX_REDIRECTS = 5
+
+
+async def _ssrf_guarded_get(url: str, *, headers: Dict[str, str], timeout: float,
+                            what: str = "上游地址"):
+    """带 SSRF 校验的 GET，返回 (resp, 最终 URL)：请求前验一次，每跳 302 再验一次。
+
+    播放列表里的变体/分片/密钥/init URL 全部来自外部文件（提交者可控）。
+    原先只校验入口 URL、拉取时还开着自动跟跳 —— 分片指向
+    http://127.0.0.1:... 或先 302 跳内网都会被服务端拉回来拼进成品文件。
+    这里改成手动跟跳：每一跳都先过 is_ssrf_safe_url，被拦就抛 RuntimeError。
+    """
+    cur = url
+    for _hop in range(_M3U8_MAX_REDIRECTS + 1):
+        ok, reason = is_ssrf_safe_url(cur)
+        if not ok:
+            raise RuntimeError(f"{what}未通过 SSRF 校验：{reason}")
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False,
+                                     **_proxy_kw(cur)) as client:
+            resp = await client.get(cur, headers=headers)
+        if resp.status_code in (301, 302, 303, 307, 308):
+            loc = resp.headers.get("location") or ""
+            if not loc:
+                return resp, cur
+            cur = urllib.parse.urljoin(cur, loc)
+            continue
+        return resp, cur
+    raise RuntimeError(f"{what}重定向次数过多（超过 {_M3U8_MAX_REDIRECTS} 跳）")
+
+
 async def resolve_m3u8(url: str, headers: Optional[Dict[str, Any]] = None) -> Tuple[bool, int, Dict[str, Any]]:
     """探测解析 M3U8 目标地址。返回 (success, status_code, data_or_error_dict)。"""
     safe, reason = is_ssrf_safe_url(url)
@@ -430,11 +460,11 @@ async def resolve_m3u8(url: str, headers: Optional[Dict[str, Any]] = None) -> Tu
 
     req_headers = _build_upstream_headers(headers)
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(url)) as client:
-            resp = await client.get(url, headers=req_headers)
-            if resp.status_code >= 400:
-                return False, 502, {"ok": False, "message": f"上游服务器返回 HTTP {resp.status_code}"}
-            content = resp.text
+        resp, final_url = await _ssrf_guarded_get(
+            url, headers=req_headers, timeout=20.0, what="入口播放列表")
+        if resp.status_code >= 400:
+            return False, 502, {"ok": False, "message": f"上游服务器返回 HTTP {resp.status_code}"}
+        content = resp.text
     except Exception as e:
         return False, 502, {"ok": False, "message": f"连接上游失败: {e}"}
 
@@ -442,7 +472,7 @@ async def resolve_m3u8(url: str, headers: Optional[Dict[str, Any]] = None) -> Tu
         return False, 502, {"ok": False, "message": "上游响应内容不是合法的 M3U8 播放列表"}
 
     try:
-        parsed = parse_m3u8_content(content, url)
+        parsed = parse_m3u8_content(content, final_url)
         res = {"ok": True}
         res.update(parsed)
         return True, 200, res
@@ -617,11 +647,11 @@ async def _download_worker(task_id: str) -> None:
         final_out_path = ""
         try:
             # 1. 获取最新 playlist
-            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(url)) as client:
-                resp = await client.get(url, headers=req_headers)
-                if resp.status_code >= 400:
-                    raise RuntimeError(f"拉取播放列表失败: HTTP {resp.status_code}")
-                content = resp.text
+            resp, url = await _ssrf_guarded_get(
+                url, headers=req_headers, timeout=20.0, what="播放列表")
+            if resp.status_code >= 400:
+                raise RuntimeError(f"拉取播放列表失败: HTTP {resp.status_code}")
+            content = resp.text
 
             # 若为 master 播放列表，自动选择最高清晰度变体
             parsed = parse_m3u8_content(content, url)
@@ -631,11 +661,11 @@ async def _download_worker(task_id: str) -> None:
                     raise RuntimeError("主播放列表无有效清晰度变体")
                 variants.sort(key=lambda v: (v.get("bandwidth") or 0), reverse=True)
                 target_url = variants[0]["url"]
-                async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(target_url)) as client:
-                    resp = await client.get(target_url, headers=req_headers)
-                    if resp.status_code >= 400:
-                        raise RuntimeError(f"拉取变体列表失败: HTTP {resp.status_code}")
-                    content = resp.text
+                resp, target_url = await _ssrf_guarded_get(
+                    target_url, headers=req_headers, timeout=20.0, what="变体播放列表")
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"拉取变体列表失败: HTTP {resp.status_code}")
+                content = resp.text
                 url = target_url
 
             # 2. 逐行详细解析 segments 与 keys
@@ -702,23 +732,23 @@ async def _download_worker(task_id: str) -> None:
                     if kuri:
                         abs_kurl = urllib.parse.urljoin(url, kuri)
                         if abs_kurl not in key_cache:
-                            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, **_proxy_kw(abs_kurl)) as client:
-                                kresp = await client.get(abs_kurl, headers=req_headers)
-                                if kresp.status_code != 200:
-                                    raise RuntimeError(f"拉取解密密钥失败: HTTP {kresp.status_code}")
-                                key_cache[abs_kurl] = kresp.content
+                            kresp, _ = await _ssrf_guarded_get(
+                                abs_kurl, headers=req_headers, timeout=15.0, what="解密密钥")
+                            if kresp.status_code != 200:
+                                raise RuntimeError(f"拉取解密密钥失败: HTTP {kresp.status_code}")
+                            key_cache[abs_kurl] = kresp.content
 
             # 4. 下载 init 分片（若存在）
             init_file = None
             if init_item:
                 init_file = os.path.join(tmp_dir, "init.mp4")
                 if not (os.path.exists(init_file) and os.path.getsize(init_file) > 0):
-                    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, **_proxy_kw(init_item)) as client:
-                        iresp = await client.get(init_item, headers=req_headers)
-                        if iresp.status_code != 200:
-                            raise RuntimeError(f"拉取 init 分片失败: HTTP {iresp.status_code}")
-                        with open(init_file, "wb") as f:
-                            f.write(iresp.content)
+                    iresp, _ = await _ssrf_guarded_get(
+                        init_item, headers=req_headers, timeout=20.0, what="init 分片")
+                    if iresp.status_code != 200:
+                        raise RuntimeError(f"拉取 init 分片失败: HTTP {iresp.status_code}")
+                    with open(init_file, "wb") as f:
+                        f.write(iresp.content)
 
             # 5. 并发下载媒体分片（支持断点续传）
             seg_sem = asyncio.Semaphore(_M3U8_SEGMENT_CONCURRENCY)
@@ -751,11 +781,12 @@ async def _download_worker(task_id: str) -> None:
                     if task_id in _M3U8_CANCELLED_SET or task.get("state") == "cancelled":
                         raise asyncio.CancelledError()
 
-                    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, **_proxy_kw(item["url"])) as client:
-                        sresp = await client.get(item["url"], headers=req_headers)
-                        if sresp.status_code != 200:
-                            raise RuntimeError(f"分片 {item['idx']} 下载失败: HTTP {sresp.status_code}")
-                        data = sresp.content
+                    sresp, _ = await _ssrf_guarded_get(
+                        item["url"], headers=req_headers, timeout=30.0,
+                        what=f"分片 {item['idx']}")
+                    if sresp.status_code != 200:
+                        raise RuntimeError(f"分片 {item['idx']} 下载失败: HTTP {sresp.status_code}")
+                    data = sresp.content
 
                     kinfo = item.get("key_info")
                     if kinfo and kinfo.get("METHOD", "").upper() == "AES-128":
