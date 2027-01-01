@@ -7,6 +7,11 @@ from unittest import mock
 
 from services import multidisk, volumes
 
+_MISSING = object()
+_WATER_KEYS = ("diskLowWatermarkPercent", "diskHighWatermarkPercent", "diskWatermarkGB")
+_WATER_TEST = {"diskLowWatermarkPercent": 75.0, "diskHighWatermarkPercent": 100.0,
+               "diskWatermarkGB": 0.0}
+
 
 class ActiveDownloadsDirTest(unittest.TestCase):
     def setUp(self):
@@ -22,6 +27,13 @@ class ActiveDownloadsDirTest(unittest.TestCase):
         os.environ.pop("TG_DATA_DIR", None)
         os.environ.pop("TG_DATA_DIRS", None)
         os.environ.pop("TG_DOWNLOAD_DIR", None)
+        # 水位阈值同属宿主真机配置：VPS 的 /tmp 是 tmpfs（余 336M）+ 真机
+        # diskWatermarkGB=5.0 → 临时盘被 _state_of 判 full → pick_disk 返回
+        # None，active_downloads_dir 退回默认值，本类 3 条断言全错。
+        # 测试里把余量阈值归零、高水位抬到 100%，tearDown 还原。
+        self.orig_water = {k: state._ARCHIVE_CONFIG.get(k, _MISSING)
+                           for k in _WATER_KEYS}
+        state._ARCHIVE_CONFIG.update(_WATER_TEST)
 
     def tearDown(self):
         self.state._UI_CONFIG.clear()
@@ -31,6 +43,11 @@ class ActiveDownloadsDirTest(unittest.TestCase):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+        for k, v in self.orig_water.items():
+            if v is _MISSING:
+                self.state._ARCHIVE_CONFIG.pop(k, None)
+            else:
+                self.state._ARCHIVE_CONFIG[k] = v
 
     def test_ui_selection_redirects_downloads(self):
         self.state._UI_CONFIG["data_dirs"] = [{"volume": "", "path": self.root}]

@@ -12,11 +12,32 @@ import copy as _copy
 _ISO_ENV_KEYS = ("TG_DATA_DIR", "TG_DATA_DIRS", "TG_DOWNLOAD_DIR")
 _MISSING = object()
 
+# 水位阈值也是「宿主真机配置」的一部分（2027-01-01 VPS 上另 5 条飘测的根因）：
+# VPS 的 /tmp 是 tmpfs（988M、只剩 336M），真机 _ARCHIVE_CONFIG 里
+# diskWatermarkGB=5.0 → _state_of 把 /tmp 下的临时盘一律判 full → pick_disk
+# 返回 None → active_downloads_dir 退回默认值，断言全错。
+# 两类用例取值不同：
+#   · MultiDiskTest 用真实 stat（临时盘）：余量阈值归零、高水位抬到 100%；
+#   · MultiDiskLogicTest 用 fake _stat（1GB/2GB 余量就是要判 full）：钉成出厂默认
+#     75/85/5GB —— 不依赖宿主配置的数值，才谈得上确定。
+_WATER_KEYS = ("diskLowWatermarkPercent", "diskHighWatermarkPercent", "diskWatermarkGB")
+_WATER_REAL_DISK = {"diskLowWatermarkPercent": 75.0, "diskHighWatermarkPercent": 100.0,
+                    "diskWatermarkGB": 0.0}
+_WATER_DEFAULTS = {"diskLowWatermarkPercent": 75.0, "diskHighWatermarkPercent": 85.0,
+                   "diskWatermarkGB": 5.0}
+
 
 def _snapshot_data_env():
-    from core.state import _UI_CONFIG
+    from core.state import _UI_CONFIG, _ARCHIVE_CONFIG
     return (_copy.deepcopy(_UI_CONFIG.get("data_dirs", _MISSING)),
-            {k: os.environ.get(k, _MISSING) for k in _ISO_ENV_KEYS})
+            {k: os.environ.get(k, _MISSING) for k in _ISO_ENV_KEYS},
+            {k: _copy.deepcopy(_ARCHIVE_CONFIG.get(k, _MISSING)) for k in _WATER_KEYS})
+
+
+def _isolate_water(values):
+    """把水位阈值钉成确定值（宿主 config 不动快照里那份，tearDown 还原）。"""
+    from core.state import _ARCHIVE_CONFIG
+    _ARCHIVE_CONFIG.update(values)
 
 
 def _clear_data_env():
@@ -27,8 +48,8 @@ def _clear_data_env():
 
 
 def _restore_data_env(snap):
-    from core.state import _UI_CONFIG
-    _val, _env = snap
+    from core.state import _UI_CONFIG, _ARCHIVE_CONFIG
+    _val, _env, _water = snap
     if _val is _MISSING:
         _UI_CONFIG.pop("data_dirs", None)
     else:
@@ -38,6 +59,11 @@ def _restore_data_env(snap):
             os.environ.pop(_k, None)
         else:
             os.environ[_k] = _v
+    for _k, _v in _water.items():
+        if _v is _MISSING:
+            _ARCHIVE_CONFIG.pop(_k, None)
+        else:
+            _ARCHIVE_CONFIG[_k] = _v
 
 
 
@@ -45,15 +71,13 @@ class MultiDiskTest(unittest.TestCase):
     def setUp(self):
         self._iso_snap = _snapshot_data_env()
         _clear_data_env()
+        _isolate_water(_WATER_REAL_DISK)
         self.a = tempfile.mkdtemp(prefix="tgb-disk-a-")
         self.b = tempfile.mkdtemp(prefix="tgb-disk-b-")
         os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
 
     def tearDown(self):
         _restore_data_env(self._iso_snap)
-        if hasattr(self, "_orig_water"):
-            from core.state import _ARCHIVE_CONFIG
-            _ARCHIVE_CONFIG.update(self._orig_water)
 
     # ---- 7.2 disk identification ----
     def test_same_mount_dirs_merge_into_one(self):
@@ -94,7 +118,7 @@ class MultiDiskTest(unittest.TestCase):
     # ---- 7.3 thresholds from config ----
     def test_thresholds_read_from_config(self):
         from core.state import _ARCHIVE_CONFIG
-        self._orig_water = dict(_ARCHIVE_CONFIG)
+        # 阈值改动的还原由 setUp 快照统一负责（tearDown → _restore_data_env）
         _ARCHIVE_CONFIG["diskLowWatermarkPercent"] = 10.0
         _ARCHIVE_CONFIG["diskHighWatermarkPercent"] = 20.0
         th = multidisk.thresholds()
@@ -179,6 +203,22 @@ class MultiDiskTest(unittest.TestCase):
             _restore_data_env(self._iso_snap)
             os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
 
+    def test_watermark_pollution_probe(self):
+        # 污染探针（2027-01-01 VPS 形态）：宿主把余量阈值设成 1e9（远大于 tmpfs
+        # 剩余 336M）——新实例 setUp 后必须仍能选出盘，否则 test_download_root_follow
+        # 那三条会退回默认目录、test_multidisk 数条判 full。
+        from core.state import _ARCHIVE_CONFIG
+        _ARCHIVE_CONFIG["diskWatermarkGB"] = 1e9
+        fresh = type(self)(self._testMethodName)
+        fresh.setUp()
+        try:
+            self.assertEqual(multidisk.pick_disk(0, preferred=fresh.a), fresh.a)
+            self.assertEqual(_ARCHIVE_CONFIG.get("diskWatermarkGB"), 0.0)
+        finally:
+            fresh.tearDown()
+            _restore_data_env(self._iso_snap)
+            os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
+
     def test_summary_shape(self):
         s = multidisk.disk_summary()
         for k in ("configured", "disks", "total", "used", "free", "usedPct", "anyFull", "anyWarn"):
@@ -195,6 +235,7 @@ class MultiDiskLogicTest(unittest.TestCase):
         os.makedirs(os.path.join(self.b, "downloads", "tg"), exist_ok=True)
         self._iso_snap = _snapshot_data_env()
         _clear_data_env()
+        _isolate_water(_WATER_DEFAULTS)
         os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
         self.GB = 1024 ** 3
         self.dev_patch = mock.patch.object(
