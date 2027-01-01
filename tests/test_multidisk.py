@@ -72,11 +72,18 @@ class MultiDiskTest(unittest.TestCase):
         self._iso_snap = _snapshot_data_env()
         _clear_data_env()
         _isolate_water(_WATER_REAL_DISK)
+        # _margin_bytes() 有硬下限 _MARGIN_MIN=1GiB（max(1GiB, waterGB)）：VPS 的
+        # /tmp 是 tmpfs 只剩 336M，水位归零也过不了 _usable → pick_disk 恒 None。
+        # 本类用真实 stat 的临时盘，余量要求就钉成 0；LogicTest 用 fake stat 自己
+        # 指定 _margin_bytes，不动。
+        self._margin_patch = mock.patch.object(multidisk, "_margin_bytes", return_value=0)
+        self._margin_patch.start()
         self.a = tempfile.mkdtemp(prefix="tgb-disk-a-")
         self.b = tempfile.mkdtemp(prefix="tgb-disk-b-")
         os.environ["TG_DATA_DIRS"] = f"{self.a},{self.b}"
 
     def tearDown(self):
+        self._margin_patch.stop()
         _restore_data_env(self._iso_snap)
 
     # ---- 7.2 disk identification ----

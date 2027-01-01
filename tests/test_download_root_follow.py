@@ -34,8 +34,13 @@ class ActiveDownloadsDirTest(unittest.TestCase):
         self.orig_water = {k: state._ARCHIVE_CONFIG.get(k, _MISSING)
                            for k in _WATER_KEYS}
         state._ARCHIVE_CONFIG.update(_WATER_TEST)
+        # _margin_bytes() 下限是 1GiB（_MARGIN_MIN）：VPS /tmp 只剩 336M，余量要求
+        # 一降到底也不算「可用」。本类要的是「选了盘就落那儿」，余量钉 0。
+        self._margin_patch = mock.patch.object(multidisk, "_margin_bytes", return_value=0)
+        self._margin_patch.start()
 
     def tearDown(self):
+        self._margin_patch.stop()
         self.state._UI_CONFIG.clear()
         self.state._UI_CONFIG.update(self.orig_cfg)
         for k, v in self.orig_env.items():
